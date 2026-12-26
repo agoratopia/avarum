@@ -1,0 +1,26 @@
+Item Class: Body Armours
+Rarity: Unique
+Shavronne's Wrappings
+Occultist's Vestment
+--------
+Quality: +20% (augmented)
+Energy Shield: 356 (augmented)
+--------
+Requirements:
+Level: 62
+Int: 180
+--------
+Sockets: B-B-B-G-R-B 
+--------
+Item Level: 84
+--------
++10% to Spell Damage (implicit)
+--------
+135% increased Energy Shield
+10% faster start of Energy Shield Recharge
++38% to Lightning Resistance
+Reflects 1 to 250 Lightning Damage to Melee Attackers
+Chaos Damage does not bypass Energy Shield
+--------
+Shavronne's apparel became ever more extravagant
+as her body and soul became ever more corrupted.

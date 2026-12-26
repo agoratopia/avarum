@@ -1,0 +1,14 @@
+[application]
+name = "avarum"
+
+[web.app]
+title = "Avarum"
+
+[bundle]
+identifier = "io.avarum.desktop"
+publisher = "agoratopia"
+icon = ["assets/icon.ico", "assets/icon.png"]
+resources = [
+  "assets/fonts/Alegreya-LICENSE.txt",
+  "assets/fonts/IBMPlex-LICENSE.txt",
+]

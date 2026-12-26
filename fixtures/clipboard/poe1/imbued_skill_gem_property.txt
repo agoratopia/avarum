@@ -1,0 +1,22 @@
+Item Class: Skill Gems
+Rarity: Gem
+Arc
+--------
+Spell, Chaining, Lightning
+Level: 21 (Max)
+Cost: 24 Mana
+Cast Time: 0.70 sec
+Critical Strike Chance: 6.00%
+Effectiveness of Added Damage: 120%
+Quality: +20% (augmented)
+Imbued Support: Awakened Spell Echo Support (Level 1)
+--------
+Requirements:
+Level: 72
+Int: 159
+--------
+An arc of lightning stretches from the caster to a targeted enemy and chains on to other nearby enemies.
+--------
+Experience: 342,051,651/342,051,651
+--------
+Corrupted

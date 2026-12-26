@@ -1,0 +1,15 @@
+# Cargo build artifacts.
+/target/
+
+# Generated Tailwind CSS (rebuilt by standalone tailwindcss binary).
+/crates/avarum-desktop/assets/css/tailwind.css
+
+# Local SQLite databases and scratch data.
+*.db
+*.db-wal
+*.db-shm
+/tmp/
+
+# Local environment overrides.
+.env
+.env.*

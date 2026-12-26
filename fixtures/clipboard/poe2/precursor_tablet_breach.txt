@@ -1,0 +1,21 @@
+Item Class: Tablet
+Rarity: Rare
+Rift Chronicle
+Breach Precursor Tablet
+--------
+Item Level: 81
+--------
+{ Implicit Modifier }
+Adds Breaches to a Map
+10(8-10) uses remaining
+--------
+{ Prefix Modifier "Bountiful" (Tier: 1) }
+7(5-8)% increased Quantity of Items found in your Maps
+{ Prefix Modifier "Plentiful" (Tier: 2) }
+24(15-25)% increased number of Rare Monsters in your Maps
+{ Suffix Modifier "of the Breach" (Tier: 1) }
+Maps have 12(8-15)% chance to contain an additional Breach
+{ Suffix Modifier "of Prolonging" (Tier: 1) }
+Breaches in your Maps open and close 18(15-20)% slower
+--------
+Can be used in a personal Map Device to add modifiers to a Map.

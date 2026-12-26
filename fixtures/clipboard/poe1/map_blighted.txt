@@ -1,0 +1,20 @@
+Item Class: Maps
+Rarity: Rare
+Doom Reach
+Blighted Crimson Temple Map
+--------
+Map Tier: 16
+Item Quantity: +92% (augmented)
+Item Rarity: +48% (augmented)
+Monster Pack Size: +28% (augmented)
+Quality: +20% (augmented)
+--------
+Item Level: 83
+--------
+Area is infested with Fungal Growths (implicit)
+Players in Area are 40% Delirious (implicit)
+--------
+Monsters reflect 18% of Elemental Damage
+Players have -12% to all maximum Resistances
+--------
+Travel to this Map by using it in a personal Map Device.

@@ -1,0 +1,31 @@
+Item Class: Helmets
+Rarity: Rare
+Sorrow Bite
+Hubris Circlet
+--------
+Quality: +20% (augmented)
+Energy Shield: 356 (augmented)
+--------
+Requirements:
+Level: 69
+Int: 154
+--------
+Sockets: B-B-B-B 
+--------
+Item Level: 86
+--------
+{ Implicit Modifier — Elemental, Cold }
+8(8-9)% increased Mana Reservation Efficiency of Skills (implicit)
+--------
+{ Fractured Suffix Modifier "of the Magma" (Tier: 1) — Elemental, Fire, Resistance }
++44(42-45)% to Fire Resistance (fractured)
+{ Prefix Modifier "Blazing" (Tier: 1) — Defences, Energy Shield }
++118(101-120) to maximum Energy Shield
+{ Suffix Modifier "of the Tempest" (Tier: 2) — Elemental, Lightning, Resistance }
++38(36-41)% to Lightning Resistance
+{ Master Crafted Prefix Modifier "Upgraded" — Life }
++62(55-70) to maximum Life (crafted)
+--------
+Searing Exarch Item
+Eater of Worlds Item
+Fractured Item

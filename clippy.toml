@@ -1,0 +1,10 @@
+doc-valid-idents = [
+  "..",
+  "GitHub",
+  "PlayStation",
+  "PoB",
+  "PoE",
+  "RePoE",
+  "SQLite",
+  "WebView2",
+]

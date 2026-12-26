@@ -1,0 +1,247 @@
+/* Avarum tokens: the only place a colour, face or duration is written.
+   input.css maps them into Tailwind. Dark theme only, warm charcoal base
+   (OKLCH H = 67.5 deg +/- 0.2 deg). */
+
+/* Alegreya SC and Alegreya: SIL OFL 1.1, see fonts/Alegreya-LICENSE.txt. */
+@font-face {
+  font-family: "Alegreya SC";
+  src: url("../fonts/AlegreyaSC-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Alegreya";
+  src: url("../fonts/Alegreya-Roman.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Alegreya";
+  src: url("../fonts/Alegreya-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* IBM Plex Sans and Mono: SIL OFL 1.1, see fonts/IBMPlex-LICENSE.txt. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../fonts/IBMPlexSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("../fonts/IBMPlexSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("../fonts/IBMPlexMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* OKLCH-locked neutral-warm charcoal surface ladder (H = 67.42 deg - 67.66 deg). */
+  --bg-sunken: #0d0c0b;    /* L 0.155 - wells, board cards, fields, seg tracks */
+  --bg-base: #121110;      /* L 0.178 - app canvas, overlay shell, neutral steps */
+  --bg-raised: #171513;    /* L 0.197 - titlebar, sidebar, thead, DetailPane, chips */
+  --bg-elevated: #1e1b18;  /* L 0.224 - DetailPane window-head, overlay Glance band */
+  --bg-overlay: #171513;   /* docked DetailPane, popovers, toasts */
+  --bg-control: #23201d;   /* L 0.246 - ghost buttons, active nav/seg, notches */
+  --bg-hover: #2b2723;     /* L 0.276 - interactive control hover */
+  --bg-open: #292219;      /* warm brass-tinted active chip / callout fill */
+
+  /* Interactive row & icon tints. */
+  --row-hover: rgb(255 248 236 / 0.03);
+  --row-hover-solid: #141312;
+  --row-selected: rgb(231 180 120 / 0.075);
+  --row-selected-solid: #1d1913;
+  --row-mod-active: rgb(231 180 120 / 0.06);
+  --btn-icon-hover: rgb(255 248 236 / 0.06);
+
+  /* 4-step translucent alpha hairline ladder & WCAG 1.4.11 interactive/input edges. */
+  --hairline-row: rgb(255 248 236 / 0.05);
+  --line: rgb(255 248 236 / 0.08);
+  --line-strong: rgb(255 248 236 / 0.13);
+  --hairline-control: rgb(255 248 236 / 0.35);
+  --hairline-input: rgb(255 248 236 / 0.35);
+  --hairline-checkbox: rgb(255 248 236 / 0.35);
+  --frame-focused: rgb(255 248 236 / 0.14);
+  --frame-unfocused: rgb(255 248 236 / 0.06);
+  --specular-subtle: rgb(255 248 236 / 0.05);
+  --specular: rgb(255 248 236 / 0.07);
+  --specular-strong: rgb(255 248 236 / 0.08);
+  --specular-bronze: rgb(255 236 200 / 0.12);
+
+  /* Trim & brass accents. */
+  --trim-bronze: #8a6a3e;
+  --trim-bronze-hi: #b48a50;
+  --trim-gold: #e7b478;
+  --bronze-edge: rgb(231 180 120 / 0.34);
+  --bronze-edge-hover: rgb(231 180 120 / 0.5);
+  --bronze-edge-soft: rgb(231 180 120 / 0.3);
+  --chip-active-edge: rgb(231 180 120 / 0.38);
+  --chip-active-text: #f0d39f;
+
+  /* Text, WCAG AA & APCA verified on #0d0c0b well, #1e1b18 Glance, and hover. */
+  --text-value: #ede8df; /* L 0.93 - primary values (anti-halation ceiling) */
+  --text-body: #d6d0c6;  /* L 0.86 - body & inactive explicit mods */
+  --text-muted: #b5ada1; /* 58 Lc - secondary metadata & labels */
+  --text-faint: #9e978d; /* 46 Lc, 5.1:1 on hover - captions, axes, muted rows */
+  --text-title: #e7b478; /* L 0.80 - titles & active sort column */
+  --text-label: #b5ada1; /* 58 Lc - routine operational labels & column heads */
+
+  /* Rarity: solid 2px top edge + AA-safe & APCA-verified text steps. */
+  --rarity-normal: #cdc8c0;
+  --rarity-normal-edge: rgb(255 248 236 / 0.2);
+  --rarity-magic: #8888ff;
+  --rarity-magic-text: #a6abff;
+  --rarity-rare: #d8cf6a;
+  --rarity-rare-text: #ede585;
+  --rarity-unique: #af6025;
+  --rarity-unique-text: #e8954f;
+  --rarity-currency: #aa9e82;
+  --rarity-currency-text: #c8ba9a;
+  --rarity-gem: #1ba29b;
+  --rarity-gem-text: #32c7be;
+  --rarity-corrupted: #d20000;
+  --rarity-corrupted-text: #ff9198;
+  --corrupted-tint: rgb(210 0 0 / 0.1);
+  --corrupted-tint-hover: rgb(229 72 77 / 0.14);
+
+  /* PoE modifier semantics. */
+  --mod-fractured: #dfd2a2;
+  --mod-crafted: #8cc6f2;
+  --mod-implicit: var(--text-muted);
+
+  /* Meaning (CVD-safe separation): every one also carries a word, sign or glyph. */
+  --buy: #7baad4;
+  --buy-tint: rgb(123 170 212 / 0.08);
+  --buy-edge: rgb(123 170 212 / 0.24);
+  --sell: #d99166;
+  --sell-tint: rgb(217 145 102 / 0.08);
+  --sell-edge: rgb(217 145 102 / 0.24);
+  --profit: #8ce0cb;
+  --profit-tint: rgb(140 224 203 / 0.1);
+  --profit-edge: #4c7d74;
+  --loss: #f08b84;
+  --loss-tint: rgb(240 139 132 / 0.1);
+  --stale: #9e978d;
+  --warn: #f5be41;
+  --warn-tint: rgb(245 190 65 / 0.1);
+  --warn-edge: #826b3b;
+  --new: #6eb4ea;
+  --new-edge: #24445e;
+  --danger: #e5484d;
+  --danger-edge: #c93b40;
+  --danger-text: #ff9494;
+  --close-hover-bg: rgb(229 72 77 / 0.16);
+  --close-hover-text: #f47c7c;
+  --crimson: #7e121c;
+
+  /* Sockets: the game's socket colours, each always shown with its letter. */
+  --socket-red: #d0614f;
+  --socket-red-text: #e88876;
+  --socket-green: #8fd468;
+  --socket-blue: #6b9be0;
+  --socket-white: #d8d2c4;
+
+  /* Chart series (CVD-verified), in this fixed order, never cycled. */
+  --chart-1: #e6b852;
+  --chart-2: #5a9de6;
+  --chart-3: #d474b8;
+  --chart-4: #cf5536;
+  --chart-5: #4ec7a0;
+  --chart-neutral: #b5ada1;
+  --chart-axis: rgb(255 248 236 / 0.36);
+  --histo-bar: rgb(255 248 236 / 0.20);
+  --histo-bar-crown: rgb(255 248 236 / 0.42);
+  --histo-median: #e7b478;
+
+  /* Component materials (flat fills, alpha hairlines, zero gradients). */
+  --metal-bronze-fill: #30261b;
+  --metal-bronze-fill-hi: #3b2f21;
+  --metal-bronze-fill-active: #261e15;
+  --metal-bronze-edge: var(--bronze-edge);
+  --metal-bronze-text: #f4e4c8;
+  --metal-steel-fill: #22252a;
+  --metal-steel-fill-hi: #2a2e34;
+  --metal-steel-edge: rgb(214 222 232 / 0.22);
+  --metal-steel-text: #e6e8ea;
+  --mod-check-bg: #c99b59;
+  --mod-check-ink: #12100d;
+  --well-edge: var(--hairline-input);
+  --focus-ring: rgb(231 180 120 / 0.18);
+  --knob-edge: var(--hairline-checkbox);
+  --chip-fill: rgb(255 248 236 / 0.03);
+  --tip-fill: rgb(13 12 11 / 0.96);
+  --tip-edge: var(--hairline-control);
+  --tip-underline: #9e978d;
+  --scrollbar-thumb: rgb(255 248 236 / 0.14);
+  --scrollbar-thumb-hover: rgb(255 248 236 / 0.24);
+  --skeleton-fill: rgb(255 248 236 / 0.1);
+
+  /* Faces: bundled Alegreya SC for titles only; bundled Alegreya for prose;
+     IBM Plex Sans for operational chrome and tabular figures; IBM Plex Mono
+     for raw paths. */
+  --face-display: "Alegreya SC", "Alegreya", "IBM Plex Sans", Georgia, serif;
+  --face-body: "Alegreya", "IBM Plex Sans", Georgia, serif;
+  --face-num: "IBM Plex Sans", system-ui, sans-serif;
+  --face-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Depth: shadows only on floating sheets, popovers, and toasts
+     (native frameless windows use OS DWM drop shadow). */
+  --scrim: rgb(0 0 0 / 0.55);
+  --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.65),
+    0 0 0 1px var(--hairline-control);
+
+  /* Layering scale (lowest to highest). Keep all z-index assignments on this ladder. */
+  --z-sticky-cell: 2;
+  --z-sticky-head: 5;
+  --z-sticky-corner: 6;
+  --z-local-scrim: 20;
+  --z-local-popover: 25;
+  --z-scrim: 30;
+  --z-drawer: 40;
+  --z-global-scrim: 45;
+  --z-global-drawer: 48;
+  --z-chrome: 50;
+  --z-modal: 55;
+  --z-popover: 60;
+  --z-resize-corner: 61;
+  --z-toast: 62;
+  --z-flyout: 65;
+  --z-skip-link: 100;
+
+  /* Motion. Reduced motion stops what moves (each rule that moves
+     says how) and keeps colour and opacity fades at these durations. */
+  --dur-scrub: 70ms;
+  --dur-fast: 90ms;
+  --dur-exit: 140ms;
+  --dur-base: 160ms;
+  --dur-enter: 210ms;
+  --dur-slow: 240ms;
+  --dur-pending: 1200ms;
+  --dur-pulse: 1.6s;
+  --dur-tint: 1.5s;
+  --changed-tint: rgb(180 138 80 / 0.1); /* what a refresh changed */
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: var(--motion-ease-out);
+  --ease-exit: var(--motion-ease-exit);
+  --ease-in-out: var(--motion-ease-in-out);
+
+  /* A stale row's images' opacity; the server decides what is stale. */
+  --stale-opacity: 0.55;
+}

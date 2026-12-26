@@ -1,0 +1,12 @@
+Item Class: Belts
+Rarity: Unique
+Heavy Belt
+--------
+Requirements:
+Level: 44
+--------
+Item Level: 85
+--------
++32 to Strength (implicit)
+--------
+Unidentified

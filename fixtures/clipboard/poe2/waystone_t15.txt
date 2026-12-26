@@ -1,0 +1,14 @@
+Item Class: Waystones
+Rarity: Rare
+Ruin Path
+Waystone (Tier 15)
+--------
+Waystone Tier: 15
+Waystone Drop Chance: +280% (augmented)
+--------
+Item Level: 80
+--------
+Players have 40% less Recovery Rate of Life and Energy Shield
+Monsters deal 28% of Damage as Extra Cold
+--------
+Can be used in a Map Device, allowing you to enter a Map.

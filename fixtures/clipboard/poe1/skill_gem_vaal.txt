@@ -1,0 +1,26 @@
+Item Class: Skill Gems
+Rarity: Gem
+Grace
+--------
+Aura, Spell, AoE, Duration, Vaal
+Level: 21 (Max)
+Reservation: 50% Mana
+Quality: +20% (augmented)
+--------
+Requirements:
+Level: 72
+Dex: 159
+--------
+Casts an aura that grants evasion to you and your allies.
+--------
+Experience: 342,051,651/342,051,651
+--------
+Vaal Grace
+--------
+Souls Per Use: 40
+Can Store 1 Use
+Soul Gain Prevention: 12 sec
+--------
+Casts a temporary aura that grants you and your allies a chance to evade attacks.
+--------
+Corrupted

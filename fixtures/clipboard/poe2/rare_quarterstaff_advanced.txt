@@ -1,0 +1,30 @@
+Item Class: Quarterstaves
+Rarity: Rare
+Storm Pillar
+Expert Gothic Quarterstaff
+--------
+Quality: +20% (augmented)
+Physical Damage: 185-315 (augmented)
+Elemental Damage: 42-88 (augmented)
+Critical Hit Chance: 12.50% (augmented)
+Attacks per Second: 1.55 (augmented)
+--------
+Requirements:
+Level: 78
+Dex: 132
+Int: 132
+--------
+Sockets: S S 
+--------
+Item Level: 82
+--------
+40% increased Physical Damage (rune)
+--------
+{ Prefix Modifier "Merciless" (Tier: 1) — Damage, Physical, Attack }
+168(155-169)% increased Physical Damage
+{ Prefix Modifier "Flaring" (Tier: 2) — Damage, Physical, Attack }
+Adds 28(24-31) to 54(48-60) Physical Damage
+{ Suffix Modifier "of Celebration" (Tier: 1) — Attack, Speed }
+26(25-27)% increased Attack Speed
+{ Desecrated Suffix Modifier — Critical }
++3.20(2.80-3.50)% to Critical Hit Chance (desecrated)

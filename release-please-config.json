@@ -1,0 +1,27 @@
+{
+  "release-type": "rust",
+  "include-component-in-tag": false,
+  "initial-version": "0.1.0",
+  "bump-minor-pre-major": true,
+  "plugins": [
+    {
+      "type": "cargo-workspace",
+      "merge": true,
+      "updatePeerDependencies": true
+    },
+    {
+      "type": "linked-versions",
+      "groupName": "avarum",
+      "components": ["avarum-core", "avarum-desktop"]
+    }
+  ],
+  "packages": {
+    "crates/avarum-core": {
+      "component": "avarum-core",
+      "skip-github-release": true
+    },
+    "crates/avarum-desktop": {
+      "component": "avarum-desktop"
+    }
+  }
+}

@@ -1,0 +1,197 @@
+# Release Please keeps a release PR open that bumps Cargo.toml and
+# CHANGELOG.md. Merging it tags vX.Y.Z and publishes the GitHub Release;
+# the windows-release job then compiles the Windows x64 binary, emits
+# SHA256SUMS.txt, and attaches both to the release.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version to rebuild (X.Y.Z)
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  TAILWIND_VERSION: v4.3.5
+  TAILWIND_SHA256_WINDOWS_X64: 2803583268c53f4713e89943e211081fddb186c0a4a7d07b5c342c6ae853ec95
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs['crates/avarum-desktop--release_created'] }}
+      sha: ${{ steps.release.outputs['crates/avarum-desktop--sha'] }}
+      version: ${{ steps.release.outputs['crates/avarum-desktop--version'] }}
+    steps:
+      # v5.0.4
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc
+
+  windows-release:
+    needs: release-please
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      needs.release-please.outputs.created == 'true')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    concurrency:
+      group: >-
+        windows-release-${{ inputs.version || needs.release-please.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VERSION: >-
+        ${{ inputs.version || needs.release-please.outputs.version }}
+    steps:
+      - name: Validate release version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            if ($env:INPUT_VERSION -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+              throw "inputs.version '$env:INPUT_VERSION' isn't a semver version like 1.2.3"
+            }
+          }
+          if ($env:VERSION -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
+            throw "'$env:VERSION' isn't a version like 1.2.3"
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:RELEASE_SHA -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw "release-please sha '$env:RELEASE_SHA' isn't a 40-char commit SHA"
+          }
+
+      # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: >-
+            ${{ github.event_name == 'push'
+            && needs.release-please.outputs.sha
+            || format('refs/tags/v{0}', inputs.version) }}
+          persist-credentials: false
+
+      # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+
+      - name: Check the release
+        shell: pwsh
+        env:
+          SHA: ${{ needs.release-please.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $head = (git rev-parse HEAD).Trim()
+            if ($head -cne $env:SHA) {
+              throw "checked out $head, not $env:SHA"
+            }
+          }
+          $metadataRaw = cargo metadata --no-deps --format-version 1 --locked
+          $metadata = ($metadataRaw -join "`n") | ConvertFrom-Json
+          $desktopPkgs = @($metadata.packages | Where-Object { $_.name -eq 'avarum-desktop' })
+          if ($desktopPkgs.Count -ne 1) {
+            throw "Expected 1 avarum-desktop package in cargo metadata, found $($desktopPkgs.Count)"
+          }
+          $pkgVersion = $desktopPkgs[0].version
+          if ($pkgVersion -cne $env:VERSION) {
+            throw "$env:VERSION doesn't match avarum-desktop version $pkgVersion"
+          }
+
+      - name: Capture Rust version
+        id: rust
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = ((rustc -V) -split ' ')[1]
+          if (-not $v) {
+            throw "Failed to parse rustc version"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      # v6.1.0
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: >-
+            cargo-reg-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-reg-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Build desktop Tailwind CSS (standalone)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $twUrl = "https://github.com/tailwindlabs/tailwindcss/releases/download/$env:TAILWIND_VERSION/tailwindcss-windows-x64.exe"
+          $twBin = Join-Path $env:RUNNER_TEMP "tailwindcss.exe"
+          Invoke-WebRequest -Uri $twUrl -OutFile $twBin
+          $expected = $env:TAILWIND_SHA256_WINDOWS_X64.ToLowerInvariant()
+          $actual = (Get-FileHash -Path $twBin -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) {
+            throw "Tailwind SHA-256 mismatch: expected $expected, got $actual"
+          }
+          & $twBin `
+            -i crates/avarum-desktop/assets/css/input.css `
+            -o crates/avarum-desktop/assets/css/tailwind.css
+
+      - name: Build Windows release binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked --package avarum-desktop
+
+      - name: Package artifact and SHA-256 checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          Copy-Item target/release/avarum.exe dist/stage/avarum.exe
+          Copy-Item LICENSE dist/stage/LICENSE
+          Copy-Item THIRD_PARTY_NOTICES.md dist/stage/THIRD_PARTY_NOTICES.md
+          $archiveName = "avarum-v$env:VERSION-windows-x64.zip"
+          $archivePath = Join-Path dist $archiveName
+          Compress-Archive -Path dist/stage/* -DestinationPath $archivePath -Force
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path (Resolve-Path dist).ProviderPath "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllText(
+            $sumsPath,
+            "$hash  $archiveName`n",
+            [System.Text.Encoding]::ASCII
+          )
+
+      - name: Upload release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = "dist/avarum-v$env:VERSION-windows-x64.zip"
+          gh release upload "v$env:VERSION" $archive dist/SHA256SUMS.txt --clobber

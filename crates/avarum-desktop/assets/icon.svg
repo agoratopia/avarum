@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="plate-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e1b18"/>
+      <stop offset="100%" stop-color="#0f0e0c"/>
+    </linearGradient>
+    <linearGradient id="bronze-bezel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e7b478"/>
+      <stop offset="35%" stop-color="#b48a50"/>
+      <stop offset="100%" stop-color="#5c4628"/>
+    </linearGradient>
+    <clipPath id="nexus-clip">
+      <polygon points="128,106.5 144.8,128 128,149.5 111.2,128"/>
+    </clipPath>
+  </defs>
+
+  <!-- Dark obsidian plate with machined bronze rim -->
+  <rect x="17.25" y="17.25" width="221.5" height="221.5" rx="46.75" fill="url(#plate-bg)" stroke="url(#bronze-bezel)" stroke-width="6.5"/>
+  <rect x="22.25" y="22.25" width="211.5" height="211.5" rx="42" fill="none" stroke="#0d0c0b" stroke-width="3.5" opacity="0.85"/>
+  <polygon points="128,36 220,128 128,220 36,128" fill="none" stroke="#fff8ec" stroke-opacity="0.065" stroke-width="1.5"/>
+
+  <!-- Left diamond: Buy pewter (#7baad4) -->
+  <g>
+    <polygon points="96,62 96,128 44,128" fill="#9ec6e8"/>
+    <polygon points="96,62 148,128 96,128" fill="#7baad4"/>
+    <polygon points="44,128 96,128 96,194" fill="#5784ad"/>
+    <polygon points="96,128 148,128 96,194" fill="#3d6182"/>
+    <polygon points="96,62 148,128 96,194 44,128" fill="none" stroke="#b8d8f2" stroke-width="3.5" stroke-linejoin="miter"/>
+  </g>
+
+  <!-- Right diamond: Sell copper (#d99166) -->
+  <g>
+    <polygon points="160,62 160,128 108,128" fill="#ebb08a"/>
+    <polygon points="160,62 212,128 160,128" fill="#d99166"/>
+    <polygon points="108,128 160,128 160,194" fill="#b66f46"/>
+    <polygon points="160,128 212,128 160,194" fill="#874e2d"/>
+    <polygon points="160,62 212,128 160,194 108,128" fill="none" stroke="#f4c9aa" stroke-width="3.5" stroke-linejoin="miter"/>
+  </g>
+
+  <!-- Central interlock nexus: Profit gold (#e7b478) with symmetric dark channel -->
+  <polygon points="128,102.6 148,128 128,153.4 108,128" fill="#0d0c0b" stroke="#0d0c0b" stroke-width="5.6" stroke-linejoin="miter"/>
+  <g clip-path="url(#nexus-clip)">
+    <polygon points="128,106.5 128,128 111.2,128" fill="#f7e3bc"/>
+    <polygon points="128,106.5 144.8,128 128,128" fill="#e7b478"/>
+    <polygon points="111.2,128 128,128 128,149.5" fill="#e7b478"/>
+    <polygon points="128,128 144.8,128 128,149.5" fill="#b48a50"/>
+  </g>
+</svg>

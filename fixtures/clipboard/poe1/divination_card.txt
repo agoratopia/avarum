@@ -1,0 +1,9 @@
+Item Class: Divination Cards
+Rarity: Divination Card
+The Doctor
+--------
+Stack Size: 3/8
+--------
+<uniqueitem>{Headhunter}
+--------
+When the Doctor arrives, you'll be wishing for a different kind of cure.
