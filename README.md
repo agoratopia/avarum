@@ -23,10 +23,12 @@ Not affiliated with or endorsed by Grinding Gear Games.
 
 ## Getting Started
 
-1. Download `avarum-v<version>-windows-x64.zip` and `SHA256SUMS.txt` from
-   [GitHub Releases](https://github.com/agoratopia/avarum/releases).
-2. Verify the archive checksum before extracting (see below).
-3. Extract the archive and run `avarum.exe`.
+1. Download `avarum-v<version>-windows-x64-setup.exe` and `SHA256SUMS.txt`
+   from [GitHub Releases](https://github.com/agoratopia/avarum/releases).
+2. Verify the installer checksum before running it (see below).
+3. Run the installer and launch Avarum. By default it installs for your user
+   account without requiring administrator privileges; you can also select an
+   all-users install during setup.
 4. Select your game and league. Avarum connects to `https://api.avarum.io` by
    default; you can point it at another compatible server in
    **Settings -> Connection**.
@@ -34,11 +36,11 @@ Not affiliated with or endorsed by Grinding Gear Games.
 ### Verifying the Download
 
 Each release publishes a `SHA256SUMS.txt` file containing the expected SHA-256
-digest for the Windows archive. From the folder containing both downloaded files
-in PowerShell, compare the computed digest against `SHA256SUMS.txt`:
+digest for the Windows installer. From the folder containing both downloaded
+files in PowerShell, compare the computed digest against `SHA256SUMS.txt`:
 
 ```powershell
-(Get-FileHash .\avarum-v<version>-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\avarum-v<version>-windows-x64-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
 Get-Content .\SHA256SUMS.txt
 ```
 

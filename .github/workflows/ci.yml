@@ -172,3 +172,78 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --locked --package avarum-desktop
+
+      - name: Verify binary VersionInfo and build installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          $metadataRaw = cargo metadata --no-deps --format-version 1 --locked
+          $metadata = ($metadataRaw -join "`n") | ConvertFrom-Json
+          $desktopPkgs = @($metadata.packages | Where-Object { $_.name -eq 'avarum-desktop' })
+          if ($desktopPkgs.Count -ne 1) {
+            throw "Expected 1 avarum-desktop package in cargo metadata, found $($desktopPkgs.Count)"
+          }
+          $pkgVersion = $desktopPkgs[0].version
+          $baseVersion = ($pkgVersion -split '[-+]')[0]
+          $parts = $baseVersion.Split('.')
+          if ($parts.Count -ne 3) {
+            throw "Unexpected avarum-desktop version format: $pkgVersion"
+          }
+          $numericVersion = "$baseVersion.0"
+
+          $exePath = (Resolve-Path target/debug/avarum.exe).ProviderPath
+          $exeInfo = (Get-Item $exePath).VersionInfo
+          if (
+            $exeInfo.ProductName -cne 'Avarum' -or
+            $exeInfo.FileDescription -cne 'Avarum' -or
+            $exeInfo.CompanyName -cne 'agoratopia' -or
+            $exeInfo.OriginalFilename -cne 'avarum.exe' -or
+            $exeInfo.ProductVersion -cne $pkgVersion -or
+            $exeInfo.FileVersion -cne $numericVersion -or
+            $exeInfo.FileMajorPart -ne [int]$parts[0] -or
+            $exeInfo.FileMinorPart -ne [int]$parts[1] -or
+            $exeInfo.FileBuildPart -ne [int]$parts[2]
+          ) {
+            throw "Unexpected avarum.exe VersionInfo: $($exeInfo | Format-List | Out-String)"
+          }
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) {
+              $iscc = $candidate
+            }
+          }
+          if (-not $iscc) {
+            throw "Inno Setup compiler (ISCC.exe) not found on PATH or in Program Files (x86)"
+          }
+
+          $outDir = (New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP "installer")).FullName
+          $baseName = "avarum-v$pkgVersion-windows-x64-setup"
+          & $iscc `
+            "/DAppVersion=$pkgVersion" `
+            "/DAppNumericVersion=$numericVersion" `
+            "/DSourceExe=$exePath" `
+            "/DOutputDir=$outDir" `
+            "/DOutputBaseFilename=$baseName" `
+            packaging/windows/avarum.iss
+
+          $installerPath = Join-Path $outDir "$baseName.exe"
+          if (-not (Test-Path $installerPath) -or (Get-Item $installerPath).Length -le 0) {
+            throw "Expected non-empty installer at $installerPath"
+          }
+          $setupInfo = (Get-Item $installerPath).VersionInfo
+          if (
+            $setupInfo.ProductName.Trim() -cne 'Avarum' -or
+            $setupInfo.CompanyName.Trim() -cne 'agoratopia' -or
+            $setupInfo.FileDescription.Trim() -cne 'Avarum Installer' -or
+            $setupInfo.ProductVersion.Trim() -cne $pkgVersion -or
+            $setupInfo.FileVersion.Trim() -cne $numericVersion -or
+            $setupInfo.FileMajorPart -ne [int]$parts[0] -or
+            $setupInfo.FileMinorPart -ne [int]$parts[1] -or
+            $setupInfo.FileBuildPart -ne [int]$parts[2]
+          ) {
+            throw "Unexpected installer VersionInfo: $($setupInfo | Format-List | Out-String)"
+          }
