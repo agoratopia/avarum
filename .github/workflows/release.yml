@@ -218,10 +218,11 @@ jobs:
           }
           $setupInfo = (Get-Item $installerPath).VersionInfo
           if (
-            $setupInfo.ProductName -cne 'Avarum' -or
-            $setupInfo.CompanyName -cne 'agoratopia' -or
-            $setupInfo.FileDescription -cne 'Avarum Installer' -or
-            $setupInfo.ProductVersion -cne $env:VERSION -or
+            $setupInfo.ProductName.Trim() -cne 'Avarum' -or
+            $setupInfo.CompanyName.Trim() -cne 'agoratopia' -or
+            $setupInfo.FileDescription.Trim() -cne 'Avarum Installer' -or
+            $setupInfo.ProductVersion.Trim() -cne $env:VERSION -or
+            $setupInfo.FileVersion.Trim() -cne $numericVersion -or
             $setupInfo.FileMajorPart -ne [int]$parts[0] -or
             $setupInfo.FileMinorPart -ne [int]$parts[1] -or
             $setupInfo.FileBuildPart -ne [int]$parts[2]
