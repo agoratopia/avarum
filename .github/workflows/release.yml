@@ -1,6 +1,6 @@
 # Release Please keeps a release PR open that bumps Cargo.toml and
 # CHANGELOG.md. Merging it tags vX.Y.Z and publishes the GitHub Release;
-# the windows-release job then compiles the Windows x64 binary, emits
+# the windows-release job then compiles the Windows x64 installer, emits
 # SHA256SUMS.txt, and attaches both to the release.
 name: Release
 
@@ -166,23 +166,74 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --locked --package avarum-desktop
 
-      - name: Package artifact and SHA-256 checksum
+      - name: Build Windows installer and SHA-256 checksum
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          Copy-Item target/release/avarum.exe dist/stage/avarum.exe
-          Copy-Item LICENSE dist/stage/LICENSE
-          Copy-Item THIRD_PARTY_NOTICES.md dist/stage/THIRD_PARTY_NOTICES.md
-          $archiveName = "avarum-v$env:VERSION-windows-x64.zip"
-          $archivePath = Join-Path dist $archiveName
-          Compress-Archive -Path dist/stage/* -DestinationPath $archivePath -Force
-          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $sumsPath = Join-Path (Resolve-Path dist).ProviderPath "SHA256SUMS.txt"
+
+          $exePath = (Resolve-Path target/release/avarum.exe).ProviderPath
+          $exeInfo = (Get-Item $exePath).VersionInfo
+          $numericVersion = "$env:VERSION.0"
+          $parts = $env:VERSION.Split('.')
+          if (
+            $exeInfo.ProductName -cne 'Avarum' -or
+            $exeInfo.FileDescription -cne 'Avarum' -or
+            $exeInfo.CompanyName -cne 'agoratopia' -or
+            $exeInfo.OriginalFilename -cne 'avarum.exe' -or
+            $exeInfo.ProductVersion -cne $env:VERSION -or
+            $exeInfo.FileVersion -cne $numericVersion -or
+            $exeInfo.FileMajorPart -ne [int]$parts[0] -or
+            $exeInfo.FileMinorPart -ne [int]$parts[1] -or
+            $exeInfo.FileBuildPart -ne [int]$parts[2]
+          ) {
+            throw "Unexpected avarum.exe VersionInfo: $($exeInfo | Format-List | Out-String)"
+          }
+
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+          if (-not $iscc) {
+            $candidate = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) {
+              $iscc = $candidate
+            }
+          }
+          if (-not $iscc) {
+            throw "Inno Setup compiler (ISCC.exe) not found on PATH or in Program Files (x86)"
+          }
+
+          $distDir = (New-Item -ItemType Directory -Force -Path dist).FullName
+          $baseName = "avarum-v$env:VERSION-windows-x64-setup"
+          $installerName = "$baseName.exe"
+          & $iscc `
+            "/DAppVersion=$env:VERSION" `
+            "/DAppNumericVersion=$numericVersion" `
+            "/DSourceExe=$exePath" `
+            "/DOutputDir=$distDir" `
+            "/DOutputBaseFilename=$baseName" `
+            packaging/windows/avarum.iss
+
+          $installerPath = Join-Path $distDir $installerName
+          if (-not (Test-Path $installerPath)) {
+            throw "Expected installer not found at $installerPath"
+          }
+          $setupInfo = (Get-Item $installerPath).VersionInfo
+          if (
+            $setupInfo.ProductName -cne 'Avarum' -or
+            $setupInfo.CompanyName -cne 'agoratopia' -or
+            $setupInfo.FileDescription -cne 'Avarum Installer' -or
+            $setupInfo.ProductVersion -cne $env:VERSION -or
+            $setupInfo.FileMajorPart -ne [int]$parts[0] -or
+            $setupInfo.FileMinorPart -ne [int]$parts[1] -or
+            $setupInfo.FileBuildPart -ne [int]$parts[2]
+          ) {
+            throw "Unexpected installer VersionInfo: $($setupInfo | Format-List | Out-String)"
+          }
+
+          $hash = (Get-FileHash -Path $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
           [System.IO.File]::WriteAllText(
             $sumsPath,
-            "$hash  $archiveName`n",
+            "$hash  $installerName`n",
             [System.Text.Encoding]::ASCII
           )
 
@@ -193,5 +244,5 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $archive = "dist/avarum-v$env:VERSION-windows-x64.zip"
-          gh release upload "v$env:VERSION" $archive dist/SHA256SUMS.txt --clobber
+          $installer = "dist/avarum-v$env:VERSION-windows-x64-setup.exe"
+          gh release upload "v$env:VERSION" $installer dist/SHA256SUMS.txt --clobber

@@ -12,6 +12,8 @@ Instructions for building, running, and testing Avarum from source on Windows.
   storage.
 - `fixtures/`: clipboard item samples and item-class metadata used by unit
   tests (tests never touch the network).
+- `packaging/windows/avarum.iss`: Inno Setup 6 script for building the Windows
+  x64 installer.
 - `docs/FILTER_THEMES.md`: guidelines for loot filter colour themes.
 
 ## Prerequisites
@@ -20,6 +22,8 @@ Instructions for building, running, and testing Avarum from source on Windows.
 - The standalone [Tailwind CSS v4](https://github.com/tailwindlabs/tailwindcss/releases)
   CLI binary (`tailwindcss` on `PATH`). No Node.js or npm installation is
   required.
+- Optional, for building the Windows installer locally:
+  [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`ISCC.exe`).
 
 ## Building & Running
 
@@ -29,6 +33,20 @@ tailwindcss -i crates/avarum-desktop/assets/css/input.css -o crates/avarum-deskt
 
 # 2. Launch the desktop client
 cargo run -p avarum-desktop
+```
+
+### Building the Windows Installer
+
+```powershell
+cargo build --release --locked --package avarum-desktop
+New-Item -ItemType Directory -Force -Path dist | Out-Null
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+  /DAppVersion=0.1.0 `
+  /DAppNumericVersion=0.1.0.0 `
+  "/DSourceExe=$((Resolve-Path target\release\avarum.exe).ProviderPath)" `
+  "/DOutputDir=$((Resolve-Path dist).ProviderPath)" `
+  /DOutputBaseFilename=avarum-v0.1.0-windows-x64-setup `
+  packaging\windows\avarum.iss
 ```
 
 ## Verification Checks
