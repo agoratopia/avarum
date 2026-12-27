@@ -10,6 +10,8 @@ Instructions for building, running, and testing Avarum from source on Windows.
 - `crates/avarum-desktop`: native Windows Dioxus Desktop client (`avarum.exe`),
   Tailwind CSS v4 styling, local SQLite cache, and Windows DPAPI credential
   storage.
+- `crates/avarum-release-tool`: internal CLI for generating Ed25519 signing keys
+  and signing or verifying `latest.json` release manifests during CI builds.
 - `fixtures/`: clipboard item samples and item-class metadata used by unit
   tests (tests never touch the network).
 - `packaging/windows/avarum.iss`: Inno Setup 6 script for building the Windows
@@ -47,6 +49,31 @@ New-Item -ItemType Directory -Force -Path dist | Out-Null
   "/DOutputDir=$((Resolve-Path dist).ProviderPath)" `
   /DOutputBaseFilename=avarum-v0.1.0-windows-x64-setup `
   packaging\windows\avarum.iss
+```
+
+### Signing and Verifying Release Manifests
+
+Release builds publish `latest.json` and `latest.json.sig` using
+`avarum-release-tool`:
+
+```sh
+# Generate an Ed25519 keypair (store the private seed in the release secret
+# AVARUM_UPDATE_SIGNING_KEY and embed the public key in avarum-core)
+cargo run -p avarum-release-tool -- keygen
+
+# Sign a built installer manifest using AVARUM_UPDATE_SIGNING_KEY from the environment
+cargo run -p avarum-release-tool -- sign-manifest \
+  --version 0.3.0 \
+  --installer dist/avarum-v0.3.0-windows-x64-setup.exe \
+  --out-manifest dist/latest.json \
+  --out-sig dist/latest.json.sig
+
+# Verify the signed manifest and installer against embedded public keys
+cargo run -p avarum-release-tool -- verify-manifest \
+  --version 0.3.0 \
+  --installer dist/avarum-v0.3.0-windows-x64-setup.exe \
+  --manifest dist/latest.json \
+  --sig dist/latest.json.sig
 ```
 
 ## Verification Checks

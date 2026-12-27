@@ -1,7 +1,8 @@
 # Release Please keeps a release PR open that bumps Cargo.toml and
 # CHANGELOG.md. Merging it tags vX.Y.Z and publishes the GitHub Release;
 # the windows-release job then compiles the Windows x64 installer, emits
-# SHA256SUMS.txt, and attaches both to the release.
+# SHA256SUMS.txt and a signed latest.json manifest, and attaches them to
+# the release.
 name: Release
 
 on:
@@ -50,6 +51,7 @@ jobs:
       !cancelled() && (github.event_name == 'workflow_dispatch' ||
       needs.release-please.outputs.created == 'true')
     runs-on: windows-2025
+    environment: release
     timeout-minutes: 25
     concurrency:
       group: >-
@@ -161,12 +163,12 @@ jobs:
             -i crates/avarum-desktop/assets/css/input.css `
             -o crates/avarum-desktop/assets/css/tailwind.css
 
-      - name: Build Windows release binary
+      - name: Build Windows release binaries
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo build --release --locked --package avarum-desktop
+          cargo build --release --locked --package avarum-desktop --package avarum-release-tool
 
       - name: Build Windows installer and SHA-256 checksum
         shell: pwsh
@@ -240,6 +242,37 @@ jobs:
             [System.Text.Encoding]::ASCII
           )
 
+      - name: Sign release manifest
+        shell: pwsh
+        env:
+          AVARUM_UPDATE_SIGNING_KEY: ${{ secrets.AVARUM_UPDATE_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ([string]::IsNullOrWhiteSpace($env:AVARUM_UPDATE_SIGNING_KEY)) {
+            throw "AVARUM_UPDATE_SIGNING_KEY secret is not configured in the release environment"
+          }
+          $installer = "dist/avarum-v$env:VERSION-windows-x64-setup.exe"
+          & target/release/avarum-release-tool.exe `
+            sign-manifest `
+            --version $env:VERSION `
+            --installer $installer `
+            --out-manifest dist/latest.json `
+            --out-sig dist/latest.json.sig
+
+      - name: Verify release manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installer = "dist/avarum-v$env:VERSION-windows-x64-setup.exe"
+          & target/release/avarum-release-tool.exe `
+            verify-manifest `
+            --version $env:VERSION `
+            --installer $installer `
+            --manifest dist/latest.json `
+            --sig dist/latest.json.sig
+
       # v4.2.2
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
@@ -247,6 +280,8 @@ jobs:
           subject-path: |
             dist/avarum-v${{ env.VERSION }}-windows-x64-setup.exe
             dist/SHA256SUMS.txt
+            dist/latest.json
+            dist/latest.json.sig
 
       - name: Upload release assets
         shell: pwsh
@@ -256,4 +291,4 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $installer = "dist/avarum-v$env:VERSION-windows-x64-setup.exe"
-          gh release upload "v$env:VERSION" $installer dist/SHA256SUMS.txt --clobber
+          gh release upload "v$env:VERSION" $installer dist/SHA256SUMS.txt dist/latest.json dist/latest.json.sig --clobber
