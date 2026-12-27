@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a crash, incorrect calculation, or unexpected behavior in Avarum.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to trigger the issue.
+      placeholder: |
+        1. Open Avarum and select league ...
+        2. Copy item ...
+        3. Trigger price check
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Avarum version
+      placeholder: e.g. v0.2.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows version and Path of Exile version (PoE 1 or PoE 2).
+      placeholder: e.g. Windows 11 24H2, PoE 1
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or item snippet
+      description: Optional error output or copied item text (remove any POESESSID or personal tokens).
+      render: text
+    validations:
+      required: false
