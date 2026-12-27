@@ -1579,7 +1579,7 @@ impl NotificationBus {
         self.api_client.peek().clone()
     }
 
-    /// Returns `true` when an authenticated [`ApiClient`] (non-empty API token) is active.
+    /// Returns `true` when an authenticated [`ApiClient`] is active.
     #[must_use]
     pub fn is_server_authenticated(&self) -> bool {
         self.api_client()
@@ -1624,15 +1624,10 @@ impl NotificationBus {
             if push_cfg.server_24x7_enabled {
                 status.set(Some((
                     false,
-                    "Connect to the Avarum server in Connection settings to enable 24/7 alerts."
-                        .to_owned(),
+                    "Avarum server is unavailable for 24/7 alerts.".to_owned(),
                 )));
             } else {
-                status.set(Some((
-                    false,
-                    "Disabled locally. Reconnect to the server to remove the remote channel."
-                        .to_owned(),
-                )));
+                status.set(Some((false, "Disabled locally.".to_owned())));
             }
             return;
         };
@@ -1640,13 +1635,10 @@ impl NotificationBus {
             if push_cfg.server_24x7_enabled {
                 status.set(Some((
                     false,
-                    "Add an API token in Connection settings to enable 24/7 alerts.".to_owned(),
+                    "24/7 server push alerts are unavailable on public connections.".to_owned(),
                 )));
             } else {
-                status.set(Some((
-                    false,
-                    "Disabled locally. Add an API token to remove the remote channel.".to_owned(),
-                )));
+                status.set(Some((false, "Disabled locally.".to_owned())));
             }
             return;
         }

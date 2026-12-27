@@ -56,7 +56,7 @@ use crate::boss_tracker::use_boss_tracker;
 use crate::client_log::use_client_log_watcher;
 use crate::config::{
     AppConfig, NotificationCategory, default_config_path, format_cleared_credentials_warning,
-    load_config_with_recovery, normalize_server_url, save_config_to, validate_api_token,
+    load_config_with_recovery, save_config_to,
 };
 use crate::db::{DbWriteOp, DesktopDbContext, StoreKind};
 use crate::filter_sync::{
@@ -482,7 +482,7 @@ fn App() -> Element {
         )
     });
 
-    let start_tool = if load_err.is_none() && initial_cfg.is_configured() {
+    let start_tool = if load_err.is_none() {
         ToolId::Invest
     } else {
         ToolId::Settings
@@ -511,10 +511,7 @@ fn App() -> Element {
     let mut notif_drawer_open = use_signal(|| false);
     let mut quick_switcher_open = use_signal(|| false);
     let mut leagues = use_signal(Vec::<LeagueInfo>::new);
-    let mut leagues_loading = use_signal(|| {
-        let cur = cfg.peek();
-        normalize_server_url(&cur.server_url).is_ok() && validate_api_token(&cur.api_token).is_ok()
-    });
+    let mut leagues_loading = use_signal(|| true);
     let mut leagues_error = use_signal(|| Option::<String>::None);
 
     let leagues_rev = use_signal(|| 0u64);
@@ -985,20 +982,9 @@ fn App() -> Element {
     let mut sse_gen = use_signal(|| 0u64);
     let sse_retry_rev = use_signal(|| 0u64);
 
-    // Extract credentials into a dedicated memo so non-credential config changes
-    // (game, league, budget, sidebar) never rebuild reqwest pools or wipe the ETag cache.
-    let creds_memo = use_memo(move || {
-        let cur = cfg();
-        (cur.server_url, cur.api_token)
-    });
-    let api_client_memo = use_memo(move || {
-        let (url, token) = creds_memo();
-        if normalize_server_url(&url).is_ok() && validate_api_token(&token).is_ok() {
-            ApiClient::new(&url, &token).ok()
-        } else {
-            None
-        }
-    });
+    // Construct a single memoized ApiClient for https://api.avarum.io so config
+    // changes never rebuild reqwest pools or wipe the ETag cache.
+    let api_client_memo = use_memo(|| ApiClient::new().ok());
     let api_client = api_client_memo();
 
     // Memoize GGG TradeClient at App scope so search/fetch rate-limit buckets persist
@@ -1420,9 +1406,8 @@ fn App() -> Element {
     let collapsed = current_cfg.sidebar_collapsed;
 
     let conn_snapshot = conn_state();
-    let is_configured = current_cfg.is_configured();
-    let (conn_label, conn_cls) = conn_snapshot.status_display_for_config(is_configured);
-    let conn_tooltip = conn_snapshot.status_tooltip_for_config(is_configured);
+    let (conn_label, conn_cls) = conn_snapshot.status_display();
+    let conn_tooltip = conn_snapshot.status_tooltip();
 
     let sections = sidebar_sections(cur_game);
 
@@ -3155,10 +3140,6 @@ fn App() -> Element {
                                         let notif_save = notif_sender.clone();
                                         let view_mem_save = view_mem.clone();
                                         move |next_cfg: AppConfig| {
-                                            let prev = cfg.peek().clone();
-                                            let was_configured = prev.is_configured();
-                                            let server_changed = prev.server_url != next_cfg.server_url
-                                                || prev.api_token != next_cfg.api_token;
                                             if persist_cfg(
                                                 config_path,
                                                 cfg,
@@ -3168,36 +3149,9 @@ fn App() -> Element {
                                                 true,
                                             ) {
                                                 view_mem_save.clear_connection_draft();
-                                                if !was_configured || server_changed {
-                                                    bump(leagues_rev);
-                                                    bump(best_crafts_rev);
-                                                    bump(exchange_rev);
-                                                    bump(spreads_rev);
-                                                    bump(loops_rev);
-                                                    bump(router_rev);
-                                                    bump(swings_rev);
-                                                    bump(shocks_rev);
-                                                    bump(conversions_rev);
-                                                    bump(reforge_rev);
-                                                    bump(remnants_rev);
-                                                    bump(runeforging_rev);
-                                                    bump(encounters_rev);
-                                                    bump(gambles_rev);
-                                                    bump(gems_rev);
-                                                    bump(links_rev);
-                                                    bump(beasts_rev);
-                                                    bump(cards_rev);
-                                                    bump(price_index_rev);
-                                                    bump(invest_rev);
-                                                    bump(poe1_filter_rev);
-                                                    bump(poe2_filter_rev);
-                                                }
                                                 notif_save.emit(ephemeral_info(
                                                     "Connection settings saved.",
                                                 ));
-                                                if !was_configured {
-                                                    open_tool(ToolId::Invest);
-                                                }
                                             }
                                         }
                                     },

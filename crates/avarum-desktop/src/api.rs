@@ -48,8 +48,7 @@ use avarum_core::{
 };
 use reqwest::StatusCode;
 use reqwest::header::{
-    ACCEPT, AUTHORIZATION, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_NONE_MATCH,
-    RETRY_AFTER,
+    ACCEPT, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_NONE_MATCH, RETRY_AFTER,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -57,7 +56,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 use url::Url;
 
-use crate::config::normalize_server_url;
+use crate::config::AVARUM_SERVER_URL;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -71,17 +70,14 @@ const MAX_SSE_FRAME_BYTES: usize = 512 * 1024;
 /// Errors returned by [`ApiClient`] operations.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ApiClientError {
-    /// Server URL configuration is invalid.
+    /// Server URL could not be constructed or parsed.
     #[error("{0}")]
     InvalidUrl(String),
-    /// Bearer token contains characters invalid for HTTP headers.
-    #[error("{0}")]
-    InvalidToken(String),
-    /// Server rejected the bearer token (`401 Unauthorized`).
-    #[error("The API token was rejected by the server. Check Settings.")]
+    /// Server returned `401 Unauthorized`.
+    #[error("Authentication was rejected by the Avarum server.")]
     Unauthorized,
     /// Server denied access to the requested resource (`403 Forbidden`).
-    #[error("Access was denied by the server. Check your credentials or permissions in Settings.")]
+    #[error("Access was denied by the Avarum server.")]
     Forbidden,
     /// Server requires a newer desktop client version (`426 Upgrade Required` or minimum-version header).
     #[error("Avarum update required: {message}")]
@@ -119,18 +115,10 @@ impl ApiClientError {
     #[must_use]
     pub fn user_message(&self) -> String {
         match self {
-            Self::InvalidUrl(_) => {
-                "Server URL is invalid. Check your server address in Settings.".to_owned()
-            }
-            Self::InvalidToken(_) => {
-                "API token is invalid. Check your token in Settings.".to_owned()
-            }
-            Self::Unauthorized => {
-                "The API token was rejected by the server. Check Settings.".to_owned()
-            }
+            Self::InvalidUrl(_) => "Server address could not be parsed.".to_owned(),
+            Self::Unauthorized => "Authentication was rejected by the Avarum server.".to_owned(),
             Self::Forbidden | Self::HttpStatus { status: 403, .. } => {
-                "Access was denied by the server. Check your credentials or permissions in Settings."
-                    .to_owned()
+                "Access was denied by the Avarum server.".to_owned()
             }
             Self::UpgradeRequired { min_version, .. } => match min_version
                 .as_deref()
@@ -162,7 +150,7 @@ impl ApiClientError {
                 "The server returned an unexpected error. Try again shortly.".to_owned()
             }
             Self::Transport(_) => {
-                "Could not reach the server. Check that the Avarum server is running and reachable."
+                "Could not reach api.avarum.io. Check your internet connection and try again."
                     .to_owned()
             }
             Self::Decode(_) => {
@@ -230,20 +218,6 @@ impl ConnectionState {
         }
     }
 
-    /// Canonical `(label, color_class)` pair shared by the titlebar, sidebar,
-    /// and Settings status display, distinguishing an unconfigured desktop
-    /// client (`"Not connected"`) from a configured server that is unreachable
-    /// (`"Offline"`).
-    pub const fn status_display_for_config(
-        &self,
-        configured: bool,
-    ) -> (&'static str, &'static str) {
-        match self {
-            Self::Disconnected if !configured => ("Not connected", "text-faint"),
-            _ => self.status_display(),
-        }
-    }
-
     /// Concise tooltip/accessible status label shown on the `TitleBar` status button.
     pub const fn status_tooltip(&self) -> &'static str {
         match self {
@@ -252,7 +226,7 @@ impl ConnectionState {
             Self::Reconnecting {
                 auth_failure: Some(SseAuthFailure::Unauthorized),
                 ..
-            } => "API token rejected — open Settings",
+            } => "Authentication error — open Settings",
             Self::Reconnecting {
                 auth_failure: Some(SseAuthFailure::Forbidden),
                 ..
@@ -262,15 +236,6 @@ impl ConnectionState {
             } => "Connection: Reconnecting — open Settings",
             Self::UpgradeRequired { .. } => "Avarum update required — open Settings",
             Self::Disconnected => "Connection: Offline — open Settings",
-        }
-    }
-
-    /// Tooltip/accessible status label distinguishing unconfigured clients
-    /// from configured clients that are currently offline.
-    pub const fn status_tooltip_for_config(&self, configured: bool) -> &'static str {
-        match self {
-            Self::Disconnected if !configured => "Server not connected — open Settings",
-            _ => self.status_tooltip(),
         }
     }
 
@@ -594,14 +559,12 @@ pub(crate) const RESYNC_DISPATCH_MAX_JITTER: Duration = Duration::from_secs(3);
 /// Maximum random delay before dispatching a `ServerEvent::Board` invalidation refetch.
 pub(crate) const BOARD_INVALIDATION_MAX_JITTER: Duration = Duration::from_secs(5);
 
-/// Authenticated HTTP client for the Avarum API server with bounded in-memory `ETag` caching.
+/// HTTP client for `https://api.avarum.io` with bounded in-memory `ETag` caching.
 #[derive(Clone)]
 pub struct ApiClient {
     http: reqwest::Client,
     sse_http: reqwest::Client,
     base_url: Url,
-    token: String,
-    auth_header: Option<HeaderValue>,
     cache: Arc<Mutex<ClientCacheState>>,
     sse_live: Arc<AtomicBool>,
     sse_needs_invalidation: Arc<AtomicBool>,
@@ -609,33 +572,32 @@ pub struct ApiClient {
 
 impl PartialEq for ApiClient {
     fn eq(&self, other: &Self) -> bool {
-        self.base_url == other.base_url && self.token == other.token
+        self.base_url == other.base_url
     }
 }
 
 impl ApiClient {
-    /// Constructs a new [`ApiClient`] targeting `server_url` with bearer `token`.
+    /// Constructs a new [`ApiClient`] targeting `https://api.avarum.io`.
     ///
     /// # Errors
-    /// Returns [`ApiClientError::InvalidUrl`] or [`ApiClientError::InvalidToken`]
-    /// if the URL or bearer token is invalid.
-    pub fn new(server_url: &str, token: &str) -> Result<Self, ApiClientError> {
-        let normalized = normalize_server_url(server_url)
+    /// Returns [`ApiClientError`] if the HTTP client cannot be initialized.
+    pub fn new() -> Result<Self, ApiClientError> {
+        Self::with_base_url(AVARUM_SERVER_URL)
+    }
+
+    /// Constructs a test [`ApiClient`] targeting a local mock HTTP server.
+    ///
+    /// # Errors
+    /// Returns [`ApiClientError::InvalidUrl`] or [`ApiClientError::Transport`]
+    /// if `server_url` is invalid or the HTTP client cannot be initialized.
+    #[cfg(test)]
+    pub(crate) fn for_test(server_url: &str) -> Result<Self, ApiClientError> {
+        Self::with_base_url(server_url)
+    }
+
+    fn with_base_url(server_url: &str) -> Result<Self, ApiClientError> {
+        let base_url = Url::parse(server_url.trim().trim_end_matches('/'))
             .map_err(|e| ApiClientError::InvalidUrl(e.to_string()))?;
-        let base_url =
-            Url::parse(&normalized).map_err(|e| ApiClientError::InvalidUrl(e.to_string()))?;
-        let trimmed_token = token.trim().to_owned();
-        let auth_header = if trimmed_token.is_empty() {
-            None
-        } else {
-            let val = HeaderValue::from_str(&format!("Bearer {trimmed_token}")).map_err(|_| {
-                ApiClientError::InvalidToken(
-                    "API token contains characters that cannot be sent in an HTTP header."
-                        .to_owned(),
-                )
-            })?;
-            Some(val)
-        };
 
         let user_agent = format!("avarum-desktop/{}", env!("CARGO_PKG_VERSION"));
         let mut default_headers = HeaderMap::new();
@@ -668,19 +630,18 @@ impl ApiClient {
             http,
             sse_http,
             base_url,
-            token: trimmed_token,
-            auth_header,
             cache: Arc::new(Mutex::new(ClientCacheState::default())),
             sse_live: Arc::new(AtomicBool::new(false)),
             sse_needs_invalidation: Arc::new(AtomicBool::new(false)),
         })
     }
 
-    /// Returns `true` when this client carries a non-empty bearer token for
-    /// authenticated server routes.
+    /// Returns `false` because `avarum-desktop` connects exclusively to the
+    /// public `https://api.avarum.io` API without bearer credentials.
     #[must_use]
+    #[allow(clippy::unused_self)]
     pub const fn is_authenticated(&self) -> bool {
-        self.auth_header.is_some()
+        false
     }
 
     /// Marks cached entries for `kind` stale so the next read revalidates with
@@ -734,18 +695,15 @@ impl ApiClient {
         url.into()
     }
 
-    /// Calls `GET /health` to verify server reachability (attaching the optional bearer token
-    /// when configured so authenticated admins receive the server version).
+    /// Calls `GET /health` to verify server reachability.
     ///
     /// # Errors
     /// Returns [`ApiClientError`] on network failure or non-200 response.
     pub async fn health(&self) -> Result<HealthResponse, ApiClientError> {
         let url = self.build_url(&["health"], &[])?;
-        let mut req = self.http.get(url);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+        let resp = self
+            .http
+            .get(url)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1310,11 +1268,9 @@ impl ApiClient {
             ],
             &query,
         )?;
-        let mut req = self.http.get(url);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+        let resp = self
+            .http
+            .get(url)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1386,15 +1342,11 @@ impl ApiClient {
             reason: reason.map(ToOwned::to_owned),
         };
         let bytes = serde_json::to_vec(&body).map_err(|e| ApiClientError::Decode(e.to_string()))?;
-        let mut req = self
+        let resp = self
             .http
             .post(url)
             .header(CONTENT_TYPE, "application/json")
-            .body(bytes);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+            .body(bytes)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1412,15 +1364,11 @@ impl ApiClient {
         body: &B,
     ) -> Result<T, ApiClientError> {
         let bytes = serde_json::to_vec(body).map_err(|e| ApiClientError::Decode(e.to_string()))?;
-        let mut req = self
+        let resp = self
             .http
             .post(url)
             .header(CONTENT_TYPE, "application/json")
-            .body(bytes);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+            .body(bytes)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1528,16 +1476,12 @@ impl ApiClient {
         let url = self.build_url(&["api", "v1", "push", "channels"], &[])?;
         let body =
             serde_json::to_vec(payload).map_err(|e| ApiClientError::Decode(e.to_string()))?;
-        let mut req = self
+        let resp = self
             .http
             .put(url)
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .body(body);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+            .body(body)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1567,11 +1511,9 @@ impl ApiClient {
             return Err(ApiClientError::Unauthorized);
         }
         let url = self.build_url(&["api", "v1", "push", "channels", provider.as_str()], &[])?;
-        let mut req = self.http.delete(url);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+        let resp = self
+            .http
+            .delete(url)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1602,16 +1544,12 @@ impl ApiClient {
         let url = self.build_url(&["api", "v1", "push", "test"], &[])?;
         let body =
             serde_json::to_vec(payload).map_err(|e| ApiClientError::Decode(e.to_string()))?;
-        let mut req = self
+        let resp = self
             .http
             .post(url)
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .body(body);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
-        let resp = req
+            .body(body)
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
@@ -1880,10 +1818,7 @@ impl ApiClient {
             }
         };
 
-        let mut req = self.sse_http.get(url).header(ACCEPT, "text/event-stream");
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
+        let req = self.sse_http.get(url).header(ACCEPT, "text/event-stream");
 
         let mut resp = tokio::select! {
             changed = shutdown.changed() => {
@@ -2179,9 +2114,6 @@ impl ApiClient {
         const BLOCKING_DECODE_THRESHOLD: usize = 64 * 1024;
 
         let mut req = self.http.get(url);
-        if let Some(auth) = &self.auth_header {
-            req = req.header(AUTHORIZATION, auth.clone());
-        }
         if let Some((etag, _)) = &cached {
             req = req.header(IF_NONE_MATCH, etag);
         }
@@ -2733,26 +2665,18 @@ mod tests {
         assert_eq!(parse_server_event(&second[0]), Some(ServerEvent::Resync));
     }
 
-    #[test]
-    fn api_client_rejects_invalid_header_tokens_upfront() {
-        let err = ApiClient::new("http://127.0.0.1:4000", "bad\ntoken")
-            .err()
-            .unwrap();
-        assert!(matches!(err, ApiClientError::InvalidToken(_)));
-    }
-
     #[derive(Default)]
     struct MockCounters {
+        reject_leagues: AtomicBool,
         not_modified: AtomicUsize,
         last_best_crafts_query: Mutex<HashMap<String, String>>,
     }
 
     fn mock_leagues(counters: &MockCounters, headers: &HeaderMap) -> axum::response::Response {
-        let auth = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
-        if auth != Some("Bearer good-token") {
+        if counters.reject_leagues.load(Ordering::SeqCst) {
             return (
                 StatusCode::UNAUTHORIZED,
-                Json(ApiError::new("Invalid API token.")),
+                Json(ApiError::new("Unauthorized.")),
             )
                 .into_response();
         }
@@ -2874,11 +2798,13 @@ mod tests {
         });
 
         let base = format!("http://{addr}");
-        let bad = ApiClient::new(&base, "wrong").unwrap();
-        assert_eq!(bad.health().await.unwrap().status, "ok");
-        assert_eq!(bad.leagues().await, Err(ApiClientError::Unauthorized));
+        counters.reject_leagues.store(true, Ordering::SeqCst);
+        let client = ApiClient::for_test(&base).unwrap();
+        assert_eq!(client.health().await.unwrap().status, "ok");
+        assert_eq!(client.leagues().await, Err(ApiClientError::Unauthorized));
 
-        let good = ApiClient::new(&base, "good-token").unwrap();
+        counters.reject_leagues.store(false, Ordering::SeqCst);
+        let good = ApiClient::for_test(&base).unwrap();
         let first = good.leagues().await.unwrap();
         let second = good.leagues().await.unwrap();
         assert_eq!(first, second);
@@ -3095,7 +3021,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "token").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         let conv = client
             .conversions(Game::Poe1, "Settlers", Some(25.0))
             .await
@@ -3220,7 +3146,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "token").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (live_tx, mut live_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let (inv_tx, mut inv_rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
@@ -3335,7 +3261,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "secret").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         let idx1 = client.price_index(Game::Poe1, "Settlers").await.unwrap();
         let idx2 = client.price_index(Game::Poe1, "Settlers").await.unwrap();
         assert!(Arc::ptr_eq(&idx1, &idx2));
@@ -3419,7 +3345,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "tok").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         client.set_sse_live(true);
 
         let first = client
@@ -3532,7 +3458,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "tok").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         client.set_sse_live(true);
 
         let first = client.filter_economy(Game::Poe1, "Settlers").await.unwrap();
@@ -3591,7 +3517,7 @@ mod tests {
         assert_eq!(unauth.status_display(), ("Auth error", "text-loss"));
         assert_eq!(
             unauth.status_tooltip(),
-            "API token rejected — open Settings"
+            "Authentication error — open Settings"
         );
         assert!(unauth.is_auth_paused());
 
@@ -3619,22 +3545,6 @@ mod tests {
             ConnectionState::Disconnected.status_tooltip(),
             "Connection: Offline — open Settings"
         );
-        assert_eq!(
-            ConnectionState::Disconnected.status_display_for_config(false),
-            ("Not connected", "text-faint")
-        );
-        assert_eq!(
-            ConnectionState::Disconnected.status_tooltip_for_config(false),
-            "Server not connected — open Settings"
-        );
-        assert_eq!(
-            ConnectionState::Disconnected.status_display_for_config(true),
-            ("Offline", "text-faint")
-        );
-        assert_eq!(
-            ConnectionState::Live.status_display_for_config(false),
-            ("Live", "text-profit")
-        );
     }
 
     #[tokio::test]
@@ -3657,7 +3567,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "bad-token").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         let (sd_tx, sd_rx) = watch::channel(false);
         let saw_unauthorized = Arc::new(AtomicBool::new(false));
         let saw_flag = Arc::clone(&saw_unauthorized);
@@ -3728,7 +3638,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "valid-token").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         assert_eq!(client.leagues().await, Err(ApiClientError::Forbidden));
 
         let (sd_tx, sd_rx) = watch::channel(false);
@@ -3862,11 +3772,13 @@ mod tests {
         assert!(!s_msg.contains("<html>"));
         assert!(s_msg.contains("internal error"));
 
-        assert!(
-            ApiClientError::Unauthorized
-                .user_message()
-                .contains("Settings")
-        );
+        let unauth_msg = ApiClientError::Unauthorized.user_message();
+        assert!(!unauth_msg.contains("Settings"));
+        assert!(!unauth_msg.to_ascii_lowercase().contains("token"));
+
+        let forbidden_msg = ApiClientError::Forbidden.user_message();
+        assert!(!forbidden_msg.contains("Settings"));
+        assert!(!forbidden_msg.to_ascii_lowercase().contains("token"));
     }
 
     #[tokio::test]
@@ -3920,7 +3832,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = ApiClient::new(&format!("http://{addr}"), "tok").unwrap();
+        let client = ApiClient::for_test(&format!("http://{addr}")).unwrap();
         client.set_sse_live(true);
 
         let first = client
@@ -4027,136 +3939,6 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
-    #[tokio::test]
-    async fn push_channel_api_methods_send_bearer_auth_and_parse_responses() {
-        use avarum_core::push::{
-            PushChannelDto, PushProviderKind, PushSeverity, TestPushRequest, TestPushResponse,
-            UpsertPushChannelRequest,
-        };
-        use axum::http::{HeaderMap, StatusCode};
-        use axum::routing::{delete, post, put};
-        use axum::{Json, Router};
-        use tokio::net::TcpListener;
-
-        let app = Router::new()
-            .route(
-                "/api/v1/push/channels",
-                put(
-                    |headers: HeaderMap, Json(req): Json<UpsertPushChannelRequest>| async move {
-                        if headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
-                            != Some("Bearer desk-tok")
-                        {
-                            return (
-                                StatusCode::UNAUTHORIZED,
-                                Json(serde_json::json!({ "error": "unauthorized" })),
-                            );
-                        }
-                        let dto = PushChannelDto {
-                            id: 7,
-                            provider: req.provider,
-                            enabled: req.enabled,
-                            base_url: req.base_url,
-                            topic: req.topic,
-                            has_token: req.token.is_some(),
-                            min_severity: req.min_severity,
-                            notify_shocks: req.notify_shocks,
-                            notify_new_leagues: req.notify_new_leagues,
-                            games: req.games,
-                            updated_at: 1_700_000_000,
-                        };
-                        (StatusCode::OK, Json(serde_json::to_value(dto).unwrap()))
-                    },
-                ),
-            )
-            .route(
-                "/api/v1/push/channels/ntfy",
-                delete(|headers: HeaderMap| async move {
-                    if headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
-                        != Some("Bearer desk-tok")
-                    {
-                        return StatusCode::UNAUTHORIZED;
-                    }
-                    StatusCode::NO_CONTENT
-                }),
-            )
-            .route(
-                "/api/v1/push/test",
-                post(
-                    |headers: HeaderMap, Json(_req): Json<TestPushRequest>| async move {
-                        if headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())
-                            != Some("Bearer desk-tok")
-                        {
-                            return (
-                                StatusCode::UNAUTHORIZED,
-                                Json(serde_json::json!({ "error": "unauthorized" })),
-                            );
-                        }
-                        (
-                            StatusCode::OK,
-                            Json(
-                                serde_json::to_value(TestPushResponse {
-                                    ok: true,
-                                    message: "Server test notification sent via ntfy.".to_owned(),
-                                })
-                                .unwrap(),
-                            ),
-                        )
-                    },
-                ),
-            );
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base_url = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-
-        let api = ApiClient::new(&base_url, "desk-tok").unwrap();
-        let saved = api
-            .upsert_push_channel(&UpsertPushChannelRequest {
-                provider: PushProviderKind::Ntfy,
-                enabled: true,
-                base_url: "https://ntfy.test.invalid".to_owned(),
-                topic: "avarum-api-test".to_owned(),
-                token: Some("tk_1".to_owned()),
-                clear_token: false,
-                min_severity: PushSeverity::Warning,
-                notify_shocks: true,
-                notify_new_leagues: true,
-                games: vec![Game::Poe1],
-            })
-            .await
-            .unwrap();
-        assert_eq!(saved.id, 7);
-        assert!(saved.has_token);
-
-        let test_out = api
-            .test_server_push(&TestPushRequest {
-                provider: PushProviderKind::Ntfy,
-                base_url: Some("https://ntfy.test.invalid".to_owned()),
-                topic: Some("avarum-api-test".to_owned()),
-                token: None,
-            })
-            .await
-            .unwrap();
-        assert!(test_out.ok);
-
-        api.delete_push_channel(PushProviderKind::Ntfy)
-            .await
-            .unwrap();
-
-        let bad_api = ApiClient::new(&base_url, "wrong-tok").unwrap();
-        assert_eq!(
-            bad_api
-                .delete_push_channel(PushProviderKind::Ntfy)
-                .await
-                .unwrap_err(),
-            ApiClientError::Unauthorized
-        );
-
-        server.abort();
-    }
-
     #[test]
     fn sse_parser_bounds_oversized_lines_and_frames_and_resyncs() {
         let mut parser = SseFrameParser::default();
@@ -4247,7 +4029,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "secret-token").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let err = api.health().await.unwrap_err();
         assert!(matches!(
             err,
@@ -4342,7 +4124,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let resyncs = Arc::new(AtomicUsize::new(0));
         let resyncs_clone = Arc::clone(&resyncs);
 
@@ -4449,7 +4231,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
 
         // /health enforces HealthResponse.min_client_version and receives client/protocol headers.
         let health_err = api.health().await.unwrap_err();
@@ -4524,7 +4306,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let states: Arc<Mutex<Vec<ConnectionState>>> = Arc::new(Mutex::new(Vec::new()));
         let states_clone = Arc::clone(&states);
 
@@ -4688,7 +4470,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let mut tasks = Vec::new();
         for _ in 0..6 {
             let c = api.clone();
@@ -4762,7 +4544,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let c1 = api.clone();
         let c2 = api.clone();
         let t1 = tokio::spawn(async move { c1.price_index(Game::Poe1, "Settlers").await });
@@ -4827,7 +4609,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let leader = {
             let c = api.clone();
             tokio::spawn(async move { c.price_index(Game::Poe1, "Settlers").await })
@@ -4897,7 +4679,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let stale_task = {
             let c = api.clone();
             tokio::spawn(async move { c.price_index(Game::Poe1, "Settlers").await })
@@ -4999,7 +4781,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         let initial_fetch = {
             let c = api.clone();
             tokio::spawn(async move { c.price_index(Game::Poe1, "Settlers").await })
@@ -5150,7 +4932,7 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         // First stream hits 403 and parks until shut down.
         let (shutdown1_tx, shutdown1_rx) = watch::channel(false);
         let (paused_tx, mut paused_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
@@ -5222,15 +5004,10 @@ mod tests {
     }
 
     #[test]
-    fn api_client_is_authenticated_reflects_non_empty_token() {
-        let empty = ApiClient::new("http://127.0.0.1:4000", "").unwrap();
-        assert!(!empty.is_authenticated());
-
-        let whitespace = ApiClient::new("http://127.0.0.1:4000", "   \t  ").unwrap();
-        assert!(!whitespace.is_authenticated());
-
-        let authed = ApiClient::new("http://127.0.0.1:4000", "secret-token").unwrap();
-        assert!(authed.is_authenticated());
+    fn api_client_targets_public_avarum_server_without_auth() {
+        let client = ApiClient::new().unwrap();
+        assert_eq!(client.base_url.as_str(), "https://api.avarum.io/");
+        assert!(!client.is_authenticated());
     }
 
     #[tokio::test]
@@ -5256,7 +5033,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let api = ApiClient::new(&base_url, "").unwrap();
+        let api = ApiClient::for_test(&base_url).unwrap();
         assert!(!api.is_authenticated());
 
         assert_eq!(

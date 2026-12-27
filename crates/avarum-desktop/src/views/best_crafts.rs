@@ -1402,7 +1402,7 @@ pub fn BestCraftsView(
                 if !has_client {
                     EmptyState {
                         title: "Server not connected".to_owned(),
-                        note: Some("Configure your Avarum server URL and API token to load Best Crafts.".to_owned()),
+                        note: Some("Could not connect to api.avarum.io to load Best Crafts.".to_owned()),
                         button {
                             r#type: "button",
                             class: "btn-bronze",

@@ -111,7 +111,7 @@ pub enum ToolId {
     Poe2Corruption,
     /// Price-aware stash, Menagerie, and Map/Waystone search regex builder.
     RegexBuilder,
-    /// Server URL, API bearer token, and live connection diagnostics.
+    /// Trade session, overlays, notifications, and live connection diagnostics.
     Settings,
 }
 
@@ -755,7 +755,7 @@ impl InvestTab {
 /// Top-level navigation tabs for `SettingsView`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SettingsTab {
-    /// Server URL, bearer token, `POESESSID`, window tray behavior, and live diagnostics.
+    /// `POESESSID`, window tray behavior, and live connection diagnostics.
     #[default]
     Connection,
     /// Price Checker and PoE 2 Remnant OCR overlays, global hotkeys, and previews.
@@ -823,14 +823,10 @@ impl SettingsTab {
     }
 }
 
-/// Unsaved `SettingsTab::Connection` form drafts preserved across view switches
+/// Unsaved `SettingsTab::Connection` form draft preserved across view switches
 /// until saved or reverted to persisted config values.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SavedConnectionDraft {
-    /// Draft Server URL input text.
-    pub server_url: String,
-    /// Draft API Token input text.
-    pub api_token: String,
     /// Draft `POESESSID` input text.
     pub poe_session_id: String,
 }
@@ -838,15 +834,6 @@ pub struct SavedConnectionDraft {
 impl fmt::Debug for SavedConnectionDraft {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SavedConnectionDraft")
-            .field("server_url", &self.server_url)
-            .field(
-                "api_token",
-                &if self.api_token.is_empty() {
-                    "<empty>"
-                } else {
-                    "<redacted>"
-                },
-            )
             .field(
                 "poe_session_id",
                 &if self.poe_session_id.is_empty() {
@@ -1377,14 +1364,11 @@ mod tests {
 
         assert_eq!(mem.get_connection_draft(), None);
         let draft = SavedConnectionDraft {
-            server_url: "https://avarum.invalid".to_owned(),
-            api_token: "secret-token".to_owned(),
             poe_session_id: "0123456789abcdef0123456789abcdef".to_owned(),
         };
         let draft_dbg = format!("{draft:?}");
-        assert!(draft_dbg.contains("https://avarum.invalid"));
-        assert!(!draft_dbg.contains("secret-token"));
         assert!(!draft_dbg.contains("0123456789abcdef0123456789abcdef"));
+        assert!(draft_dbg.contains("<redacted>"));
         mem.set_connection_draft(draft.clone());
         assert_eq!(mem.get_connection_draft(), Some(draft));
         mem.clear_connection_draft();

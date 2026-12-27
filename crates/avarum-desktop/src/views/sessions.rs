@@ -1563,7 +1563,7 @@ pub fn SessionsView(
                 } else if !has_client {
                     EmptyState {
                         title: "Server not connected".to_owned(),
-                        note: Some("Configure your Avarum server URL and API token to select a league and auto-price loadouts and loot.".to_owned()),
+                        note: Some("Could not connect to api.avarum.io to select a league and auto-price loadouts and loot.".to_owned()),
                         button {
                             r#type: "button",
                             class: "btn-bronze",

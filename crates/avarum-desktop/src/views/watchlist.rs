@@ -1264,7 +1264,7 @@ pub fn WatchlistView(
                     if !has_client {
                         EmptyState {
                             title: "Server not connected".to_owned(),
-                            note: Some("Configure your Avarum server URL and API token to evaluate live alerts.".to_owned()),
+                            note: Some("Could not connect to api.avarum.io to evaluate live alerts.".to_owned()),
                             button {
                                 r#type: "button",
                                 class: "btn-bronze",
@@ -2078,7 +2078,7 @@ fn WatchlistEditorPane(
                             }
                         } else if !connected && craft_options.read().is_empty() {
                             div { class: "rounded-sm border border-line bg-sunken px-3 py-2 text-xs text-muted",
-                                "Connect server in Settings to browse live crafts."
+                                "Avarum server is unavailable. Live crafts cannot be browsed offline."
                             }
                         } else if !picker_query.committed_value().trim().is_empty() {
                             div { class: "flex items-center justify-between gap-2 rounded-sm border border-line bg-sunken px-3 py-2 text-xs text-muted",
@@ -2264,7 +2264,7 @@ fn WatchlistEditorPane(
                             }
                         } else if !connected && market_options.read().is_empty() {
                             div { class: "rounded-sm border border-line bg-sunken px-3 py-2 text-xs text-muted",
-                                "Connect server in Settings to browse live markets."
+                                "Avarum server is unavailable. Live markets cannot be browsed offline."
                             }
                         } else if !picker_query.committed_value().trim().is_empty() {
                             div { class: "flex items-center justify-between gap-2 rounded-sm border border-line bg-sunken px-3 py-2 text-xs text-muted",
