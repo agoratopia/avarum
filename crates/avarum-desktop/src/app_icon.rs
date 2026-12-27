@@ -242,27 +242,44 @@ mod tests {
                 "corner pixel at {size}px should be transparent"
             );
 
-            // Center pixel sits on the opaque gold interlock nexus.
+            // Center pixel sits in the opaque obsidian channel between the two hooks.
             let mid = pixel_at(&rgba, size, size / 2, size / 2);
             assert_eq!(mid[3], 255, "center pixel at {size}px should be opaque");
             assert!(
-                mid[0] > mid[2],
-                "center gold nexus at {size}px should have warm R > B"
+                mid[0] < 40 && mid[1] < 40 && mid[2] < 40,
+                "center obsidian channel at {size}px should be dark, got {mid:?}"
             );
 
-            // Horizontal orientation & BGRA->RGBA order: left diamond is cool pewter (B > R),
-            // right diamond is warm copper (R > B).
-            let left = pixel_at(&rgba, size, (size * 3) / 10, size / 2);
-            let right = pixel_at(&rgba, size, (size * 7) / 10, size / 2);
-            assert_eq!(left[3], 255);
-            assert_eq!(right[3], 255);
+            // Top and bottom apexes sit on the warm profit-gold interlocking hooks (R > B).
+            let apex_y = (size * 24 + 50) / 100;
+            let top_gold = pixel_at(&rgba, size, size / 2, apex_y);
+            let bot_gold = pixel_at(&rgba, size, size / 2, size - 1 - apex_y);
+            assert_eq!(top_gold[3], 255);
+            assert_eq!(bot_gold[3], 255);
             assert!(
-                left[2] > left[0],
-                "left buy diamond at {size}px should be cool pewter (B > R), got {left:?}"
+                top_gold[0] > top_gold[2] && top_gold[0] > 180,
+                "top gold hook at {size}px should be bright warm gold, got {top_gold:?}"
             );
             assert!(
-                right[0] > right[2],
-                "right sell diamond at {size}px should be warm copper (R > B), got {right:?}"
+                bot_gold[0] > bot_gold[2] && bot_gold[0] > 180,
+                "bottom gold hook at {size}px should be bright warm gold, got {bot_gold:?}"
+            );
+
+            // Orientation & BGRA->RGBA order: top-right facet is cool pewter (B > R),
+            // bottom-left facet is warm copper (R > B).
+            let buy_x = (size * 74 + 50) / 100;
+            let buy_y = (size * 45 + 50) / 100;
+            let buy = pixel_at(&rgba, size, buy_x, buy_y);
+            let sell = pixel_at(&rgba, size, size - 1 - buy_x, size - 1 - buy_y);
+            assert_eq!(buy[3], 255);
+            assert_eq!(sell[3], 255);
+            assert!(
+                buy[2] > buy[0],
+                "top-right buy facet at {size}px should be cool pewter (B > R), got {buy:?}"
+            );
+            assert!(
+                sell[0] > sell[2],
+                "bottom-left sell facet at {size}px should be warm copper (R > B), got {sell:?}"
             );
 
             // Vertical orientation: top bronze bezel catches light (brighter than bottom bezel).

@@ -4618,11 +4618,11 @@
   }
 
   .titlebar-brand:hover .wordmark-diamond-buy {
-    transform: translateX(-1px);
+    transform: translate(8px, -8px);
   }
 
   .titlebar-brand:hover .wordmark-diamond-sell {
-    transform: translateX(1px);
+    transform: translate(-8px, 8px);
   }
 
   /* Chromatics added SocketRing & Set aside dashed group fades + results cross-fade. */
