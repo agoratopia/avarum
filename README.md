@@ -30,7 +30,8 @@ Not affiliated with or endorsed by Grinding Gear Games.
    account without requiring administrator privileges; you can also select an
    all-users install during setup.
 4. Select your game and league. Avarum connects to `https://api.avarum.io`
-   automatically.
+   automatically and checks for signed updates in the background (configurable
+   under **Settings -> Connection -> Application**).
 
 ### Verifying the Download
 

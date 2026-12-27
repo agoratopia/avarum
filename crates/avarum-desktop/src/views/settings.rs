@@ -15,7 +15,7 @@ use crate::config::{
     AppConfig, ClientLogConfig, DEFAULT_PRICE_CHECK_HOTKEY, DEFAULT_REMNANT_HOTKEY, HudCorner,
     HudCustomPosition, HudDisplayPolicy, NotificationCategory, NotificationConfig,
     OverlayPlacement, PriceCheckConfig, PushDeliveryPolicy, PushNotificationConfig,
-    RemnantPricerConfig, default_config_path, validate_poe_session_id,
+    RemnantPricerConfig, UpdaterConfig, default_config_path, validate_poe_session_id,
 };
 use crate::hotkey::{OverlayPreviewDraft, hotkeys_conflict, parse_hotkey_chord};
 use crate::notifications::audio::TonePreset;
@@ -30,6 +30,7 @@ use crate::ui::price_check_parts::copy_to_clipboard;
 use crate::ui::primitives::{
     Checkbox, DEFAULT_EXIT_MS, FieldErrorBanner, SwitchToggle, Tip, use_presence_value,
 };
+use crate::updater::UpdateStatus;
 use crate::views::about_licenses::AboutLicensesPanel;
 use crate::views::regex_builder::format_copy_toast;
 
@@ -449,6 +450,11 @@ pub fn SettingsView(
     onsave_notifications: EventHandler<NotificationConfig>,
     #[props(default = ClientLogState::default())] client_log_state: ClientLogState,
     onsave_client_log: EventHandler<ClientLogConfig>,
+    #[props(default = UpdateStatus::Idle)] update_status: UpdateStatus,
+    onsave_updater: EventHandler<UpdaterConfig>,
+    on_check_updates: EventHandler<()>,
+    on_install_update: EventHandler<()>,
+    on_open_release_notes: EventHandler<String>,
     ontest_overlay: EventHandler<OverlayPreviewDraft>,
     onsave_remnant_pricer: EventHandler<RemnantPricerConfig>,
     ontest_remnant_overlay: EventHandler<()>,
@@ -493,6 +499,8 @@ pub fn SettingsView(
     let mut synced_notif = use_signal(|| config.notifications.clone());
     let mut client_log_saved = use_signal(|| config.client_log.clone());
     let mut synced_client_log = use_signal(|| config.client_log.clone());
+    let mut updater_saved = use_signal(|| config.updater.clone());
+    let mut synced_updater = use_signal(|| config.updater.clone());
 
     // Text/numeric drafts that commit on Enter, blur, Record, or Clear.
     let mut pc_hotkey = use_signal(|| config.price_check.hotkey.clone());
@@ -634,6 +642,10 @@ pub fn SettingsView(
         }
         synced_client_log.set(config.client_log.clone());
         client_log_saved.set(config.client_log.clone());
+    }
+    if *synced_updater.peek() != config.updater {
+        synced_updater.set(config.updater.clone());
+        updater_saved.set(config.updater.clone());
     }
 
     let revert_hotkey_draft = move |field: RecordingField| {
@@ -1418,26 +1430,147 @@ pub fn SettingsView(
                                     }
 
                                     // Separate auto-saving Application preferences card
-                                    div { class: "panel-card overflow-hidden",
-                                        div { class: "flex items-center justify-between gap-3 border-b border-line px-4 py-3",
-                                            h2 { class: "title-pane",
-                                                "Application"
+                                    {
+                                        let upd_cur = updater_saved();
+                                        let upd_status = update_status.clone();
+                                        let upd_busy = upd_status.is_busy();
+                                        let upd_ready = upd_status.ready_update().cloned();
+                                        let upd_notes_url =
+                                            upd_status.release_notes_url().map(str::to_owned);
+                                        let (upd_glyph, upd_tone, upd_label) = match &upd_status {
+                                            UpdateStatus::Idle => (
+                                                GlyphKind::Check,
+                                                "text-muted",
+                                                format!("v{}", env!("CARGO_PKG_VERSION")),
+                                            ),
+                                            UpdateStatus::Checking => (
+                                                GlyphKind::Refresh,
+                                                "text-muted",
+                                                "Checking for updates...".to_owned(),
+                                            ),
+                                            UpdateStatus::UpToDate { .. } => (
+                                                GlyphKind::Check,
+                                                "text-profit",
+                                                format!("Up to date · v{}", env!("CARGO_PKG_VERSION")),
+                                            ),
+                                            UpdateStatus::Downloading {
+                                                version,
+                                                downloaded_bytes,
+                                                total_bytes,
+                                            } => {
+                                                let pct = if *total_bytes > 0 {
+                                                    downloaded_bytes
+                                                        .saturating_mul(100)
+                                                        .checked_div(*total_bytes)
+                                                        .unwrap_or(0)
+                                                        .min(100)
+                                                } else {
+                                                    0
+                                                };
+                                                (
+                                                    GlyphKind::ArrowUp,
+                                                    "text-muted",
+                                                    format!("Downloading v{version} · {pct}%"),
+                                                )
                                             }
-                                        }
-                                        div { class: "settings-row",
-                                            label {
-                                                r#for: "settings-close-tray",
-                                                class: "font-nums cursor-pointer text-[13px] text-value",
-                                                title: "Hide to the system tray instead of quitting when closing the window",
-                                                "Close to Tray"
-                                            }
-                                            SwitchToggle {
-                                                id: Some("settings-close-tray".to_owned()),
-                                                label: String::new(),
-                                                aria_label: Some("Close to Tray".to_owned()),
-                                                checked: pc_cur.close_to_tray,
-                                                title: Some("Hide to the system tray instead of quitting when closing the window".to_owned()),
-                                                onchange: move |v| commit_pc(&|pc| pc.close_to_tray = v),
+                                            UpdateStatus::Ready(staged) => (
+                                                GlyphKind::ArrowUp,
+                                                "text-gold",
+                                                format!("Ready · v{}", staged.version),
+                                            ),
+                                            UpdateStatus::Error { message, .. } => (
+                                                GlyphKind::Warn,
+                                                "text-danger-text",
+                                                message.clone(),
+                                            ),
+                                        };
+                                        rsx! {
+                                            div { class: "panel-card overflow-hidden",
+                                                div { class: "flex items-center justify-between gap-3 border-b border-line px-4 py-3",
+                                                    h2 { class: "title-pane",
+                                                        "Application"
+                                                    }
+                                                }
+                                                div { class: "settings-row",
+                                                    label {
+                                                        r#for: "settings-close-tray",
+                                                        class: "font-nums cursor-pointer text-[13px] text-value",
+                                                        title: "Hide to the system tray instead of quitting when closing the window",
+                                                        "Close to Tray"
+                                                    }
+                                                    SwitchToggle {
+                                                        id: Some("settings-close-tray".to_owned()),
+                                                        label: String::new(),
+                                                        aria_label: Some("Close to Tray".to_owned()),
+                                                        checked: pc_cur.close_to_tray,
+                                                        title: Some("Hide to the system tray instead of quitting when closing the window".to_owned()),
+                                                        onchange: move |v| commit_pc(&|pc| pc.close_to_tray = v),
+                                                    }
+                                                }
+                                                div { class: "settings-row",
+                                                    label {
+                                                        r#for: "settings-auto-update",
+                                                        class: "font-nums cursor-pointer text-[13px] text-value",
+                                                        title: "Automatically check for and stage verified Avarum releases in the background",
+                                                        "Automatic Updates"
+                                                    }
+                                                    SwitchToggle {
+                                                        id: Some("settings-auto-update".to_owned()),
+                                                        label: String::new(),
+                                                        aria_label: Some("Automatic Updates".to_owned()),
+                                                        checked: upd_cur.auto_update,
+                                                        title: Some("Automatically check for and stage verified Avarum releases in the background".to_owned()),
+                                                        onchange: move |v| {
+                                                            let mut next = updater_saved.peek().clone();
+                                                            if next.auto_update != v {
+                                                                next.auto_update = v;
+                                                                updater_saved.set(next.clone());
+                                                                synced_updater.set(next.clone());
+                                                                onsave_updater.call(next);
+                                                            }
+                                                        },
+                                                    }
+                                                }
+                                                div { class: "settings-row",
+                                                    div { class: "flex min-w-0 flex-1 items-center gap-2",
+                                                        Glyph {
+                                                            kind: upd_glyph,
+                                                            size: 14,
+                                                            class: format!("shrink-0 {upd_tone}"),
+                                                        }
+                                                        span { class: "font-nums nums text-[13px] {upd_tone}",
+                                                            "{upd_label}"
+                                                        }
+                                                    }
+                                                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                                                        if let Some(notes_url) = upd_notes_url {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-ghost btn-sm inline-flex items-center gap-1.5",
+                                                                onclick: move |_| on_open_release_notes.call(notes_url.clone()),
+                                                                "Release Notes"
+                                                                Glyph { kind: GlyphKind::External, size: 12, class: "shrink-0".to_owned() }
+                                                            }
+                                                        }
+                                                        if upd_ready.is_some() {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-bronze btn-sm inline-flex items-center gap-1.5",
+                                                                onclick: move |_| on_install_update.call(()),
+                                                                Glyph { kind: GlyphKind::ArrowUp, size: 13, class: "shrink-0".to_owned() }
+                                                                "Restart to Update"
+                                                            }
+                                                        } else {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-ghost btn-sm",
+                                                                disabled: upd_busy,
+                                                                onclick: move |_| on_check_updates.call(()),
+                                                                if upd_busy { "Checking..." } else { "Check for Updates" }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

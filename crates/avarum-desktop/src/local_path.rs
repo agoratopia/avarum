@@ -214,6 +214,73 @@ pub fn build_temp_sibling_path(
     target.with_file_name(name)
 }
 
+/// Returns the default per-user local cache directory (`%LOCALAPPDATA%\avarum`
+/// on Windows, `$XDG_CACHE_HOME/avarum` or `$HOME/.cache/avarum` on Unix).
+#[must_use]
+pub fn default_local_cache_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("avarum");
+        }
+        if let Some(dir) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("avarum");
+        }
+        PathBuf::from("avarum")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("avarum");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home).join(".cache").join("avarum");
+        }
+        std::env::temp_dir().join("avarum-cache")
+    }
+}
+
+/// Returns the local directory used to stage verified update installers
+/// (`%LOCALAPPDATA%\avarum\updates` on Windows).
+#[must_use]
+pub fn updates_staging_dir() -> PathBuf {
+    default_local_cache_dir().join("updates")
+}
+
+/// Creates a brand-new unique file inside `dir` using `OpenOptions::create_new(true)`
+/// with PID, sequence, and OS CSPRNG hex entropy, returning its path and open handle.
+///
+/// # Errors
+/// Returns an [`io::Error`] if creating the file fails or exhausts unique naming attempts.
+pub fn create_unique_temp_file(
+    dir: &Path,
+    prefix: &str,
+    suffix: &str,
+    seq_counter: &AtomicU64,
+) -> io::Result<(PathBuf, fs::File)> {
+    for attempt in 0..MAX_TEMP_CREATE_ATTEMPTS {
+        let seq = seq_counter.fetch_add(1, Ordering::Relaxed);
+        let rand_hex = random_temp_suffix_hex()?;
+        let candidate = dir.join(format!(
+            "{prefix}.{}.{seq}.{rand_hex}{suffix}",
+            std::process::id()
+        ));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        match opts.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err)
+                if err.kind() == io::ErrorKind::AlreadyExists
+                    && attempt + 1 < MAX_TEMP_CREATE_ATTEMPTS => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique temporary file",
+    ))
+}
+
 /// Creates a brand-new sibling temporary file using `OpenOptions::create_new(true)`
 /// with a CSPRNG random suffix, writes `bytes`, flushes via `sync_all`, and returns
 /// the created temp path.

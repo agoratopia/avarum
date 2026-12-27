@@ -8,10 +8,18 @@ use crate::api::{ConnectionState, SseAuthFailure};
 use crate::config::NotificationCategory;
 use crate::notifications::audio::TonePreset;
 use crate::notifications::{
-    DeliveryOverride, NotificationAction, NotificationNavTarget, NotificationRequest,
-    NotificationSeverity,
+    DeliveryOverride, NotificationAction, NotificationActionStyle, NotificationNavTarget,
+    NotificationRequest, NotificationSeverity,
 };
 use crate::routes::ToolId;
+
+/// Callback action ID emitted when the user clicks "Restart to update" on an update alert.
+pub const UPDATE_ACTION_RESTART: &str = "updater.restart_and_install";
+
+/// Callback action ID emitted when the user clicks "Release notes" on an update alert.
+pub const UPDATE_ACTION_NOTES: &str = "updater.open_release_notes";
+
+const UPDATE_READY_COOLDOWN: Duration = Duration::from_hours(6);
 
 /// Consecutive non-auth SSE reconnect attempts required before emitting an outage alert.
 ///
@@ -170,6 +178,49 @@ pub fn sse_unauthorized_alert(stream_gen: u64, err: impl Into<String>) -> Notifi
         SSE_UNAUTHORIZED_COOLDOWN,
     )
     .with_bypass_dnd(true)
+}
+
+/// Deduped `System` alert emitted once a newer release installer has been
+/// signature-verified, digest-verified, and staged locally.
+pub fn update_ready_alert(
+    version: &str,
+    release_notes_url: &str,
+    forced: bool,
+) -> NotificationRequest {
+    let severity = if forced {
+        NotificationSeverity::Critical
+    } else {
+        NotificationSeverity::Info
+    };
+    let summary = if forced {
+        "Required update verified. Restart Avarum to install."
+    } else {
+        "Verified update downloaded. Restart Avarum to install."
+    };
+    let mode = if forced { "forced" } else { "std" };
+    NotificationRequest::interactive(
+        NotificationCategory::System,
+        severity,
+        format!("Avarum v{version} ready"),
+    )
+    .with_summary(summary)
+    .with_action(NotificationAction::callback(
+        UPDATE_ACTION_RESTART,
+        "Restart to update",
+        version,
+        NotificationActionStyle::Primary,
+    ))
+    .with_action(NotificationAction::callback(
+        UPDATE_ACTION_NOTES,
+        "Release notes",
+        release_notes_url,
+        NotificationActionStyle::Secondary,
+    ))
+    .with_dedupe(
+        format!("system:update-ready:{version}:{mode}"),
+        UPDATE_READY_COOLDOWN,
+    )
+    .with_bypass_dnd(forced)
 }
 
 /// Deduped `System` / `Critical` alert when `/api/v1/events` reports `426 Upgrade Required`
@@ -719,6 +770,38 @@ mod tests {
         assert_eq!(
             alert.dedupe_key.as_deref(),
             Some("system:sse-upgrade-required:12")
+        );
+    }
+
+    #[test]
+    fn update_ready_alert_sets_severity_actions_and_dedupe_key() {
+        let standard = update_ready_alert(
+            "0.3.0",
+            "https://github.com/agoratopia/avarum/releases/tag/v0.3.0",
+            false,
+        );
+        assert_eq!(standard.category, NotificationCategory::System);
+        assert_eq!(standard.severity, NotificationSeverity::Info);
+        assert!(!standard.bypass_dnd);
+        assert_eq!(standard.title, "Avarum v0.3.0 ready");
+        assert_eq!(standard.actions.len(), 2);
+        assert_eq!(standard.actions[0].id, UPDATE_ACTION_RESTART);
+        assert_eq!(standard.actions[1].id, UPDATE_ACTION_NOTES);
+        assert_eq!(
+            standard.dedupe_key.as_deref(),
+            Some("system:update-ready:0.3.0:std")
+        );
+
+        let forced = update_ready_alert(
+            "0.3.0",
+            "https://github.com/agoratopia/avarum/releases/tag/v0.3.0",
+            true,
+        );
+        assert_eq!(forced.severity, NotificationSeverity::Critical);
+        assert!(forced.bypass_dnd);
+        assert_eq!(
+            forced.dedupe_key.as_deref(),
+            Some("system:update-ready:0.3.0:forced")
         );
     }
 }
