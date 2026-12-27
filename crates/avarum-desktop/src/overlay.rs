@@ -1106,6 +1106,14 @@ impl OverlayController {
             main_win.set_visible(false);
             return;
         }
+        self.quit_for_update();
+    }
+
+    /// Flushes local state, signals background workers to stop, and closes every
+    /// desktop window unconditionally (bypassing `close_to_tray`) so the process
+    /// exits cleanly for an update handoff.
+    pub fn quit_for_update(&self) {
+        let main_win = dioxus::desktop::window();
         if let Some(sh) = self.sessions_handle.peek().as_ref() {
             sh.flush_sync();
         }

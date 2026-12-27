@@ -955,6 +955,20 @@ impl ClientLogConfig {
     }
 }
 
+/// Desktop auto-updater preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdaterConfig {
+    /// Whether Avarum automatically checks for and stages signed updates in the background.
+    pub auto_update: bool,
+}
+
+impl Default for UpdaterConfig {
+    fn default() -> Self {
+        Self { auto_update: true }
+    }
+}
+
 /// Persistent desktop preferences and local session settings.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -990,6 +1004,8 @@ pub struct AppConfig {
     pub notifications: NotificationConfig,
     /// Opt-in read-only PoE 1 / PoE 2 client log watcher preferences.
     pub client_log: ClientLogConfig,
+    /// Desktop auto-updater preferences.
+    pub updater: UpdaterConfig,
     /// Per-game standalone loot filter profile (`Game::Poe1`, `Game::Poe2`).
     #[serde(default, deserialize_with = "deserialize_filter_profiles")]
     pub filter_profiles: BTreeMap<Game, FilterProfile>,
@@ -1044,6 +1060,7 @@ impl fmt::Debug for AppConfig {
             .field("remnant_pricer", &self.remnant_pricer)
             .field("notifications", &self.notifications)
             .field("client_log", &self.client_log)
+            .field("updater", &self.updater)
             .field("filter_profiles", &self.filter_profiles)
             .finish_non_exhaustive()
     }
@@ -1068,6 +1085,7 @@ impl Default for AppConfig {
             remnant_pricer: RemnantPricerConfig::default(),
             notifications: NotificationConfig::default(),
             client_log: ClientLogConfig::default(),
+            updater: UpdaterConfig::default(),
             filter_profiles: BTreeMap::new(),
         }
     }
@@ -2590,5 +2608,15 @@ mod tests {
             Err(ConfigError::InvalidPath(_))
         ));
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn updater_config_defaults_to_auto_update_enabled_for_legacy_json() {
+        let parsed: AppConfig = serde_json::from_str("{}").expect("parse empty config");
+        assert!(parsed.updater.auto_update);
+
+        let disabled: AppConfig =
+            serde_json::from_str(r#"{"updater":{"auto_update":false}}"#).expect("parse disabled");
+        assert!(!disabled.updater.auto_update);
     }
 }

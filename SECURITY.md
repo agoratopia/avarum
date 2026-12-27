@@ -42,3 +42,12 @@ public disclosure.
   WebView2 browser accelerator keys (reinforced by a window-level shortcut
   guard), disabled DevTools and context menus in release builds, and a deny-all
   fallback navigation handler for unhandled schemes.
+- **Signed auto-updates:** Update checks fetch `latest.json` and
+  `latest.json.sig` from GitHub Releases over HTTPS with a strict redirect host
+  allowlist (`github.com`, `objects.githubusercontent.com`,
+  `release-assets.githubusercontent.com`) and no credentials. The detached
+  Ed25519 signature is verified against embedded public keys before parsing
+  JSON, anti-downgrade semver checks reject equal or older versions, installers
+  are stream-verified for exact byte size and SHA-256 into unique `create_new`
+  files under `%LOCALAPPDATA%\avarum\updates`, and the staged executable is
+  re-verified on disk immediately before launching.

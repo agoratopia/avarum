@@ -33,6 +33,7 @@ mod trade_catalog;
 mod trade_client;
 mod triage;
 mod ui;
+mod updater;
 mod views;
 mod watchlist;
 
@@ -288,12 +289,27 @@ fn main() {
         std::process::exit(1);
     }
 
+    let mut single_instance_guard = Some(single_instance_guard);
     let desktop_cfg = crate::ui::chrome::harden_desktop_config(
         DesktopConfig::new()
             .with_window(build_window_builder())
             .with_background_color((18, 17, 16, 255))
             .with_tray_icon_show_window_on_click(false)
-            .with_custom_head(crate::ui::chrome::custom_head_html(shared_stylesheet())),
+            .with_custom_head(crate::ui::chrome::custom_head_html(shared_stylesheet()))
+            .with_custom_event_handler(move |event, _| {
+                if matches!(event, dioxus::desktop::tao::event::Event::LoopDestroyed) {
+                    drop(single_instance_guard.take());
+                    if let Some(staged) = crate::updater::take_pending_update_handoff()
+                        && let Err(err) = crate::updater::launch_verified_installer(&staged)
+                    {
+                        tracing::error!(
+                            version = %staged.version,
+                            error = %err,
+                            "failed to launch verified update installer"
+                        );
+                    }
+                }
+            }),
     );
 
     #[cfg(target_os = "windows")]
@@ -306,8 +322,6 @@ fn main() {
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_cfg)
         .launch(App);
-
-    drop(single_instance_guard);
 }
 
 fn bump(mut sig: Signal<u64>) {
@@ -1618,6 +1632,105 @@ fn App() -> Element {
         connection_state: conn_state,
     });
 
+    let updater_ctrl = crate::updater::use_updater_controller(
+        cfg,
+        api_client.as_ref(),
+        &notif_sender,
+        shutdown_tx.clone(),
+    );
+
+    let mut install_preflight_busy = use_signal(|| false);
+    let notif_for_install = notif_sender.clone();
+    let on_install_update = use_callback(move |()| {
+        if *install_preflight_busy.peek() {
+            return;
+        }
+        let Some(staged) = updater_ctrl.status.peek().ready_update().cloned() else {
+            return;
+        };
+        install_preflight_busy.set(true);
+        let notif_err = notif_for_install.clone();
+        spawn(async move {
+            let check = crate::updater::preflight_staged_installer(&staged).await;
+            match check {
+                Ok(()) => {
+                    crate::updater::set_pending_update_handoff(staged);
+                    overlay_ctrl.quit_for_update();
+                }
+                Err(err) => {
+                    install_preflight_busy.set(false);
+                    let msg = err.user_message();
+                    tracing::warn!(
+                        version = %staged.version,
+                        error = %err,
+                        "update pre-flight verification failed"
+                    );
+                    updater_ctrl.report_error(msg.clone(), Some(staged.release_notes_url.clone()));
+                    notif_err.emit(
+                        crate::notifications::NotificationRequest::interactive(
+                            NotificationCategory::System,
+                            crate::notifications::NotificationSeverity::Warning,
+                            "Update could not start",
+                        )
+                        .with_summary(msg)
+                        .with_action(crate::notifications::NotificationAction::callback(
+                            crate::notifications::system::UPDATE_ACTION_NOTES,
+                            "Release notes",
+                            staged.release_notes_url,
+                            crate::notifications::NotificationActionStyle::Secondary,
+                        ))
+                        .with_dedupe(
+                            format!("system:update-handoff-error:{}", staged.version),
+                            std::time::Duration::from_secs(10),
+                        ),
+                    );
+                }
+            }
+        });
+    });
+
+    let on_open_release_notes = use_callback(move |url: String| {
+        crate::updater::UpdaterController::open_release_notes(&url);
+    });
+
+    let shutdown_for_upd_cb = shutdown_tx.clone();
+    use_future(move || {
+        let mut rx = notif_bus.subscribe_events();
+        let mut shutdown_rx = shutdown_for_upd_cb.subscribe();
+        async move {
+            if *shutdown_rx.borrow() {
+                return;
+            }
+            loop {
+                let evt = tokio::select! {
+                    res = rx.recv() => match res {
+                        Ok(ev) => ev,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    },
+                    res = shutdown_rx.changed() => {
+                        if res.is_err() || *shutdown_rx.borrow() {
+                            return;
+                        }
+                        continue;
+                    }
+                };
+                if let crate::notifications::NotificationEvent::ActionInvoked {
+                    action_id,
+                    payload,
+                    ..
+                } = evt
+                {
+                    if action_id == crate::notifications::system::UPDATE_ACTION_RESTART {
+                        on_install_update.call(());
+                    } else if action_id == crate::notifications::system::UPDATE_ACTION_NOTES {
+                        on_open_release_notes.call(payload);
+                    }
+                }
+            }
+        }
+    });
+
     let _boss_tracker = use_boss_tracker(
         cfg,
         leagues,
@@ -2550,6 +2663,36 @@ fn App() -> Element {
 
                     // Pinned Settings utility row (Quick Switcher lives in TitleBar)
                     div { class: "shrink-0 space-y-0.5 border-t border-line p-2",
+                        if let Some(staged_upd) = (updater_ctrl.status)().ready_update().cloned() {
+                            button {
+                                r#type: "button",
+                                disabled: mobile_drawer_exiting,
+                                class: "nav-item nav-item-update",
+                                aria_label: format!("Restart to update to v{}", staged_upd.version),
+                                "data-rail-label": format!("Update v{}", staged_upd.version),
+                                title: if is_rail {
+                                    None
+                                } else {
+                                    Some(format!("Restart Avarum to install v{}", staged_upd.version))
+                                },
+                                onclick: move |_| {
+                                    if !mobile_drawer_exiting {
+                                        on_install_update.call(());
+                                    }
+                                },
+                                Glyph { kind: GlyphKind::ArrowUp, size: 15, class: "shrink-0".to_owned() }
+                                span {
+                                    class: "sidebar-label flex-1 truncate",
+                                    aria_hidden: if is_rail { Some("true") } else { None },
+                                    "Update Ready"
+                                }
+                                span {
+                                    class: "sidebar-label nums shrink-0 text-xs",
+                                    aria_hidden: if is_rail { Some("true") } else { None },
+                                    "v{staged_upd.version}"
+                                }
+                            }
+                        }
                         button {
                             r#type: "button",
                             disabled: mobile_drawer_exiting,
@@ -3222,6 +3365,34 @@ fn App() -> Element {
                                             }
                                         }
                                     },
+                                    update_status: (updater_ctrl.status)(),
+                                    onsave_updater: {
+                                        let notif_upd = notif_sender.clone();
+                                        move |updater_cfg| {
+                                            let mut next = cfg.peek().clone();
+                                            next.updater = updater_cfg;
+                                            if persist_cfg(
+                                                config_path,
+                                                cfg,
+                                                auto_persist_blocked,
+                                                &notif_upd,
+                                                &next,
+                                                true,
+                                            ) {
+                                                notif_upd.emit(
+                                                    ephemeral_info("Settings saved.").with_dedupe(
+                                                        "settings:pref-saved",
+                                                        std::time::Duration::from_secs(2),
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                    },
+                                    on_check_updates: move |()| {
+                                        updater_ctrl.check_now();
+                                    },
+                                    on_install_update,
+                                    on_open_release_notes,
                                     ontest_overlay: move |preview_draft| {
                                         let sample = crate::views::price_check::sample_item_for_game(cur_game);
                                         overlay_ctrl.show_sample(

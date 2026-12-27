@@ -42,9 +42,11 @@ use avarum_core::router::{RouteRateMode, RouteSort, RouterItemsResponse, RouterR
 use avarum_core::runeforging::RuneforgingBoard;
 use avarum_core::shocks::ShocksBoard;
 use avarum_core::spreads::{SpreadSort, SpreadsBoard};
+use avarum_core::update::is_canonical_release_version;
 use avarum_core::{
-    Game, HEADER_CLIENT_VERSION, HEADER_MIN_CLIENT_VERSION, HEADER_PROTOCOL_VERSION,
-    HealthResponse, WIRE_PROTOCOL_VERSION, is_client_version_below_min,
+    Game, HEADER_CLIENT_VERSION, HEADER_LATEST_CLIENT_VERSION, HEADER_MIN_CLIENT_VERSION,
+    HEADER_PROTOCOL_VERSION, HealthResponse, WIRE_PROTOCOL_VERSION, is_client_version_below_min,
+    normalize_semver,
 };
 use reqwest::StatusCode;
 use reqwest::header::{
@@ -568,6 +570,8 @@ pub struct ApiClient {
     cache: Arc<Mutex<ClientCacheState>>,
     sse_live: Arc<AtomicBool>,
     sse_needs_invalidation: Arc<AtomicBool>,
+    latest_client_version_tx: Arc<watch::Sender<Option<String>>>,
+    upgrade_required_tx: Arc<watch::Sender<(u64, Option<String>)>>,
 }
 
 impl PartialEq for ApiClient {
@@ -626,6 +630,9 @@ impl ApiClient {
             .build()
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
 
+        let (latest_client_version_tx, _) = watch::channel(None);
+        let (upgrade_required_tx, _) = watch::channel((0u64, None));
+
         Ok(Self {
             http,
             sse_http,
@@ -633,7 +640,86 @@ impl ApiClient {
             cache: Arc::new(Mutex::new(ClientCacheState::default())),
             sse_live: Arc::new(AtomicBool::new(false)),
             sse_needs_invalidation: Arc::new(AtomicBool::new(false)),
+            latest_client_version_tx: Arc::new(latest_client_version_tx),
+            upgrade_required_tx: Arc::new(upgrade_required_tx),
         })
+    }
+
+    /// Subscribes to newer client versions advertised via `x-avarum-latest-client-version`.
+    #[must_use]
+    pub fn subscribe_latest_client_version(&self) -> watch::Receiver<Option<String>> {
+        self.latest_client_version_tx.subscribe()
+    }
+
+    /// Subscribes to server-enforced upgrade signals (`426 Upgrade Required` or
+    /// `x-avarum-min-client-version` newer than this build) with optional required minimum semver.
+    #[must_use]
+    pub fn subscribe_upgrade_required(&self) -> watch::Receiver<(u64, Option<String>)> {
+        self.upgrade_required_tx.subscribe()
+    }
+
+    fn observe_latest_client_version_header(&self, headers: &HeaderMap) {
+        let Some(raw) = headers
+            .get(HEADER_LATEST_CLIENT_VERSION)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return;
+        };
+        let Some(normalized) = normalize_semver(raw) else {
+            return;
+        };
+        if !is_canonical_release_version(&normalized) {
+            return;
+        }
+        if !is_client_version_below_min(env!("CARGO_PKG_VERSION"), &normalized) {
+            return;
+        }
+        let changed =
+            self.latest_client_version_tx.borrow().as_deref() != Some(normalized.as_str());
+        if changed {
+            let _ = self.latest_client_version_tx.send(Some(normalized));
+        }
+    }
+
+    fn note_upgrade_required(&self, min_version: Option<String>) {
+        self.upgrade_required_tx.send_modify(|state| {
+            state.0 = state.0.wrapping_add(1);
+            state.1 = min_version;
+        });
+    }
+
+    fn check_response_version_headers(&self, headers: &HeaderMap) -> Result<(), ApiClientError> {
+        self.observe_latest_client_version_header(headers);
+        if let Err(err) = check_min_client_version_header(headers) {
+            let min_version = match &err {
+                ApiClientError::UpgradeRequired { min_version, .. } => min_version.clone(),
+                _ => None,
+            };
+            self.note_upgrade_required(min_version);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    async fn classify_and_track_error(&self, resp: reqwest::Response) -> ApiClientError {
+        self.observe_latest_client_version_header(resp.headers());
+        let err = classify_error_response(resp).await;
+        if let ApiClientError::UpgradeRequired { min_version, .. } = &err {
+            self.note_upgrade_required(min_version.clone());
+        }
+        err
+    }
+
+    async fn parse_response_json<T: DeserializeOwned>(
+        &self,
+        resp: reqwest::Response,
+    ) -> Result<T, ApiClientError> {
+        if !resp.status().is_success() {
+            return Err(self.classify_and_track_error(resp).await);
+        }
+        self.check_response_version_headers(resp.headers())?;
+        let bytes = read_bounded_bytes(resp, MAX_API_RESPONSE_BYTES).await?;
+        serde_json::from_slice(&bytes).map_err(|e| ApiClientError::Decode(e.to_string()))
     }
 
     /// Returns `false` because `avarum-desktop` connects exclusively to the
@@ -707,11 +793,17 @@ impl ApiClient {
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
-        let health: HealthResponse = parse_response_json(resp).await?;
+        let health: HealthResponse = self.parse_response_json(resp).await?;
         if let Some(min_ver) = health.min_client_version.as_deref()
             && is_client_version_below_min(env!("CARGO_PKG_VERSION"), min_ver)
         {
-            return Err(upgrade_required_for_min_version(min_ver));
+            let err = upgrade_required_for_min_version(min_ver);
+            let min_clean = match &err {
+                ApiClientError::UpgradeRequired { min_version, .. } => min_version.clone(),
+                _ => None,
+            };
+            self.note_upgrade_required(min_clean);
+            return Err(err);
         }
         Ok(health)
     }
@@ -1274,7 +1366,7 @@ impl ApiClient {
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
-        parse_response_json(resp).await
+        self.parse_response_json(resp).await
     }
 
     /// Calls `POST /api/v1/{game}/leagues/{league}/encounters/submissions` and
@@ -1351,9 +1443,9 @@ impl ApiClient {
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
         if !resp.status().is_success() {
-            return Err(classify_error_response(resp).await);
+            return Err(self.classify_and_track_error(resp).await);
         }
-        check_min_client_version_header(resp.headers())?;
+        self.check_response_version_headers(resp.headers())?;
         self.invalidate_board(BoardEventKind::Encounters);
         Ok(())
     }
@@ -1372,7 +1464,7 @@ impl ApiClient {
             .send()
             .await
             .map_err(|e| ApiClientError::Transport(e.to_string()))?;
-        parse_response_json(resp).await
+        self.parse_response_json(resp).await
     }
 
     /// Calls `GET /api/v1/{game}/leagues/{league}/gambles`.
@@ -1492,9 +1584,9 @@ impl ApiClient {
             return Err(ApiClientError::Forbidden);
         }
         if !resp.status().is_success() {
-            return Err(classify_error_response(resp).await);
+            return Err(self.classify_and_track_error(resp).await);
         }
-        check_min_client_version_header(resp.headers())?;
+        self.check_response_version_headers(resp.headers())?;
         let bytes = read_bounded_bytes(resp, MAX_API_RESPONSE_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|e| ApiClientError::Decode(e.to_string()))
     }
@@ -1524,10 +1616,10 @@ impl ApiClient {
             return Err(ApiClientError::Forbidden);
         }
         if resp.status() == StatusCode::NOT_FOUND || resp.status().is_success() {
-            check_min_client_version_header(resp.headers())?;
+            self.check_response_version_headers(resp.headers())?;
             return Ok(());
         }
-        Err(classify_error_response(resp).await)
+        Err(self.classify_and_track_error(resp).await)
     }
 
     /// Calls `POST /api/v1/push/test` to verify outbound `ntfy` delivery from the Avarum API server.
@@ -1560,9 +1652,9 @@ impl ApiClient {
             return Err(ApiClientError::Forbidden);
         }
         if !resp.status().is_success() {
-            return Err(classify_error_response(resp).await);
+            return Err(self.classify_and_track_error(resp).await);
         }
-        check_min_client_version_header(resp.headers())?;
+        self.check_response_version_headers(resp.headers())?;
         let bytes = read_bounded_bytes(resp, MAX_API_RESPONSE_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(|e| ApiClientError::Decode(e.to_string()))
     }
@@ -1858,13 +1950,13 @@ impl ApiClient {
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
             );
             return StreamOutcome::Error {
-                err: classify_error_response(resp).await,
+                err: self.classify_and_track_error(resp).await,
                 was_live: false,
                 retry_after,
                 capacity_rejected,
             };
         }
-        if let Err(err) = check_min_client_version_header(resp.headers()) {
+        if let Err(err) = self.check_response_version_headers(resp.headers()) {
             return StreamOutcome::Error {
                 err,
                 was_live: false,
@@ -2125,7 +2217,7 @@ impl ApiClient {
         let stamped_hour = response_utc_hour(&resp, req_utc_hour);
 
         if resp.status() == StatusCode::NOT_MODIFIED {
-            check_min_client_version_header(resp.headers())?;
+            self.check_response_version_headers(resp.headers())?;
             let (_, val) = cached.ok_or_else(|| {
                 ApiClientError::Decode("Server returned 304 without cached response.".to_owned())
             })?;
@@ -2133,9 +2225,9 @@ impl ApiClient {
         }
 
         if !resp.status().is_success() {
-            return Err(classify_error_response(resp).await);
+            return Err(self.classify_and_track_error(resp).await);
         }
-        check_min_client_version_header(resp.headers())?;
+        self.check_response_version_headers(resp.headers())?;
 
         let etag = resp
             .headers()
@@ -2447,17 +2539,6 @@ async fn read_bounded_error_bytes(mut resp: reqwest::Response, max_bytes: usize)
         }
     }
     out
-}
-
-async fn parse_response_json<T: DeserializeOwned>(
-    resp: reqwest::Response,
-) -> Result<T, ApiClientError> {
-    if !resp.status().is_success() {
-        return Err(classify_error_response(resp).await);
-    }
-    check_min_client_version_header(resp.headers())?;
-    let bytes = read_bounded_bytes(resp, MAX_API_RESPONSE_BYTES).await?;
-    serde_json::from_slice(&bytes).map_err(|e| ApiClientError::Decode(e.to_string()))
 }
 
 async fn classify_error_response(resp: reqwest::Response) -> ApiClientError {
@@ -5106,6 +5187,63 @@ mod tests {
             0,
             "unauthenticated client must reject auth-only routes locally without sending HTTP requests"
         );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn client_observes_latest_client_version_header_and_upgrade_required_signal() {
+        let app = Router::new()
+            .route(
+                "/health",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        [(
+                            HeaderName::from_static(HEADER_LATEST_CLIENT_VERSION),
+                            HeaderValue::from_static("v99.1.0"),
+                        )],
+                        Json(HealthResponse {
+                            status: "ok".to_owned(),
+                            version: Some("0.61.0".to_owned()),
+                            protocol_version: Some(WIRE_PROTOCOL_VERSION),
+                            min_client_version: None,
+                        }),
+                    )
+                }),
+            )
+            .route(
+                "/api/v1/leagues",
+                get(|| async {
+                    (
+                        StatusCode::UPGRADE_REQUIRED,
+                        [(
+                            HeaderName::from_static(HEADER_MIN_CLIENT_VERSION),
+                            HeaderValue::from_static("99.1.0"),
+                        )],
+                        Json(ApiError::new("Update required.")),
+                    )
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let api = ApiClient::for_test(&format!("http://{addr}")).unwrap();
+        let latest_rx = api.subscribe_latest_client_version();
+        let upgrade_rx = api.subscribe_upgrade_required();
+        assert_eq!(*latest_rx.borrow(), None);
+        assert_eq!(*upgrade_rx.borrow(), (0, None));
+
+        let _ = api.health().await.expect("health ok");
+        assert_eq!(latest_rx.borrow().as_deref(), Some("99.1.0"));
+        assert_eq!(*upgrade_rx.borrow(), (0, None));
+
+        let err = api.leagues().await.unwrap_err();
+        assert!(matches!(err, ApiClientError::UpgradeRequired { .. }));
+        assert_eq!(*upgrade_rx.borrow(), (1, Some("99.1.0".to_owned())));
 
         server.abort();
     }

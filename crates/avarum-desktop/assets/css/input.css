@@ -2491,6 +2491,25 @@
     box-shadow: none;
   }
 
+  .nav-item-update {
+    background-color: var(--bg-open);
+    border-color: var(--bronze-edge);
+    box-shadow: inset 0 1px 0 var(--specular);
+    color: var(--trim-gold);
+  }
+
+  .nav-item-update:hover:not(:disabled) {
+    background-color: var(--metal-bronze-fill-hi);
+    border-color: var(--trim-bronze-hi);
+    color: var(--metal-bronze-text);
+  }
+
+  .nav-item-update:active:not(:disabled) {
+    background-color: var(--metal-bronze-fill-active);
+    border-color: var(--bronze-edge);
+    box-shadow: none;
+  }
+
   /* Overlays & motion */
   .shadow-panel {
     box-shadow: var(--shadow-popover);
