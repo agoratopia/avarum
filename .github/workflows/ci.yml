@@ -7,7 +7,6 @@ on:
       - Cargo.lock
       - deny.toml
   pull_request:
-    paths-ignore: ["**.md", "!THIRD_PARTY_NOTICES.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
@@ -33,9 +32,34 @@ jobs:
       # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
+      - name: Detect code changes
+        id: scope
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify -q HEAD^2 >/dev/null || \
+             ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code=false
+          while IFS= read -r path; do
+            [ -z "$path" ] && continue
+            case "$path" in
+              THIRD_PARTY_NOTICES.md) code=true; break ;;
+              *.md|docs/*) ;;
+              *) code=true; break ;;
+            esac
+          done <<< "$changed"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
       - name: Install desktop build headers
+        if: steps.scope.outputs.code == 'true'
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y --no-install-recommends
@@ -44,15 +68,18 @@ jobs:
 
       # stable
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        if: steps.scope.outputs.code == 'true'
         with:
           components: clippy, rustfmt
 
       - name: Capture Rust version
         id: rust
+        if: steps.scope.outputs.code == 'true'
         run: echo "version=$(rustc -V | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
       # v6.1.0
       - name: Cache Cargo registry and build
+        if: steps.scope.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -67,6 +94,7 @@ jobs:
             cargo-v2-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build desktop Tailwind CSS (standalone)
+        if: steps.scope.outputs.code == 'true'
         run: |
           curl -fsSL \
             "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-x64" \
@@ -79,16 +107,20 @@ jobs:
             -o crates/avarum-desktop/assets/css/tailwind.css
 
       - name: Format check
+        if: steps.scope.outputs.code == 'true'
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: steps.scope.outputs.code == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
+        if: steps.scope.outputs.code == 'true'
         run: cargo test --workspace --locked
 
       # v2.1.5
       - name: Check dependency licenses
+        if: steps.scope.outputs.code == 'true'
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
           arguments: --locked
@@ -102,15 +134,47 @@ jobs:
       # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Detect code changes
+        id: scope
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
+            "code=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          git rev-parse --verify -q HEAD^2 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            "code=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $changed = git diff --no-renames --name-only HEAD^1 HEAD 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            "code=true" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $code = $false
+          foreach ($path in $changed) {
+            if (-not $path) { continue }
+            if ($path -ceq 'THIRD_PARTY_NOTICES.md') { $code = $true; break }
+            if ($path -clike '*.md' -or $path -clike 'docs/*') { continue }
+            $code = $true
+            break
+          }
+          "code=$($code.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       # stable
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        if: steps.scope.outputs.code == 'true'
         with:
           components: clippy
 
       - name: Capture Rust version
         id: rust
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -123,6 +187,7 @@ jobs:
 
       # v6.1.0
       - name: Cache Cargo registry and build
+        if: steps.scope.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -136,6 +201,7 @@ jobs:
             cargo-v2-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build desktop Tailwind CSS (standalone)
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -153,6 +219,7 @@ jobs:
             -o crates/avarum-desktop/assets/css/tailwind.css
 
       - name: Clippy
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -160,6 +227,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -167,6 +235,7 @@ jobs:
           cargo test --workspace --locked
 
       - name: Build desktop binary
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -174,6 +243,7 @@ jobs:
           cargo build --locked --package avarum-desktop
 
       - name: Verify binary VersionInfo and build installer
+        if: steps.scope.outputs.code == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

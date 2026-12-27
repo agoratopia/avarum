@@ -57,6 +57,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       VERSION: >-
         ${{ inputs.version || needs.release-please.outputs.version }}
@@ -237,6 +239,14 @@ jobs:
             "$hash  $installerName`n",
             [System.Text.Encoding]::ASCII
           )
+
+      # v4.2.2
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            dist/avarum-v${{ env.VERSION }}-windows-x64-setup.exe
+            dist/SHA256SUMS.txt
 
       - name: Upload release assets
         shell: pwsh
