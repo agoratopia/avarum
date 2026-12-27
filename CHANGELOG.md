@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/agoratopia/avarum/compare/v0.3.0...v0.3.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **core:** rotate update signing public key ([#31](https://github.com/agoratopia/avarum/issues/31)) ([c1a980d](https://github.com/agoratopia/avarum/commit/c1a980d5fd63e03c57788a32f55b28cf1dfd91b6))
+
 ## [0.3.0](https://github.com/agoratopia/avarum/compare/v0.2.0...v0.3.0) (2026-12-27)
 
 
