@@ -1,4 +1,3 @@
 {
-  "crates/avarum-core": "0.1.0",
-  "crates/avarum-desktop": "0.1.0"
+  ".": "0.1.0"
 }
