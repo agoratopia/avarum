@@ -1,27 +1,22 @@
 {
-  "release-type": "rust",
+  "release-type": "simple",
   "include-component-in-tag": false,
   "initial-version": "0.1.0",
   "bump-minor-pre-major": true,
-  "plugins": [
-    {
-      "type": "cargo-workspace",
-      "merge": true,
-      "updatePeerDependencies": true
-    },
-    {
-      "type": "linked-versions",
-      "groupName": "avarum",
-      "components": ["avarum-core", "avarum-desktop"]
-    }
-  ],
   "packages": {
-    "crates/avarum-core": {
-      "component": "avarum-core",
-      "skip-github-release": true
-    },
-    "crates/avarum-desktop": {
-      "component": "avarum-desktop"
+    ".": {
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name && (@.name=='avarum-core' || @.name.value=='avarum-core' || @.name=='avarum-desktop' || @.name.value=='avarum-desktop'))].version"
+        }
+      ]
     }
   }
 }
