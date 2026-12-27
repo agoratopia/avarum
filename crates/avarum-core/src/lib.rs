@@ -586,25 +586,154 @@ pub const HEADER_PROTOCOL_VERSION: &str = "x-avarum-protocol-version";
 /// Response header advertising the minimum compatible desktop client semver.
 pub const HEADER_MIN_CLIENT_VERSION: &str = "x-avarum-min-client-version";
 
+/// Response header advertising the latest available client semver for soft update notices.
+pub const HEADER_LATEST_CLIENT_VERSION: &str = "x-avarum-latest-client-version";
+
+const MAX_SEMVER_LEN: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParsedSemver<'a> {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    prerelease: Option<&'a str>,
+    normalized: &'a str,
+}
+
+fn parse_semver_number(raw: &str) -> Option<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if raw.len() > 1 && raw.starts_with('0') {
+        return None;
+    }
+    raw.parse::<u64>().ok()
+}
+
+fn is_valid_semver_build(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.split('.').all(|ident| {
+            !ident.is_empty()
+                && ident
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+fn is_valid_semver_prerelease(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.split('.').all(|ident| {
+            if ident.is_empty()
+                || !ident
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return false;
+            }
+            let all_digits = ident.bytes().all(|b| b.is_ascii_digit());
+            !(all_digits && ident.len() > 1 && ident.starts_with('0'))
+        })
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedSemver<'_>> {
+    let trimmed = raw.trim_matches([' ', '\t']);
+    let stripped = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if stripped.is_empty() || stripped.len() > MAX_SEMVER_LEN {
+        return None;
+    }
+    let (without_build, build_opt) = match stripped.split_once('+') {
+        Some((before, build)) => (before, Some(build)),
+        None => (stripped, None),
+    };
+    if let Some(build) = build_opt
+        && !is_valid_semver_build(build)
+    {
+        return None;
+    }
+    let (core, prerelease) = match without_build.split_once('-') {
+        Some((c, pre)) if is_valid_semver_prerelease(pre) => (c, Some(pre)),
+        Some(_) => return None,
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parse_semver_number(parts.next()?)?;
+    let minor = parse_semver_number(parts.next()?)?;
+    let patch = parse_semver_number(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(ParsedSemver {
+        major,
+        minor,
+        patch,
+        prerelease,
+        normalized: stripped,
+    })
+}
+
+fn cmp_prerelease_ident(a: &str, b: &str) -> std::cmp::Ordering {
+    let a_num = a.bytes().all(|ch| ch.is_ascii_digit());
+    let b_num = b.bytes().all(|ch| ch.is_ascii_digit());
+    match (a_num, b_num) {
+        (true, true) => {
+            let a_trimmed = a.trim_start_matches('0');
+            let b_trimmed = b.trim_start_matches('0');
+            a_trimmed
+                .len()
+                .cmp(&b_trimmed.len())
+                .then_with(|| a_trimmed.cmp(b_trimmed))
+        }
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => a.cmp(b),
+    }
+}
+
+fn cmp_semver(a: &ParsedSemver<'_>, b: &ParsedSemver<'_>) -> std::cmp::Ordering {
+    (a.major, a.minor, a.patch)
+        .cmp(&(b.major, b.minor, b.patch))
+        .then_with(|| match (a.prerelease, b.prerelease) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(ap), Some(bp)) => {
+                let mut a_parts = ap.split('.');
+                let mut b_parts = bp.split('.');
+                loop {
+                    match (a_parts.next(), b_parts.next()) {
+                        (Some(ai), Some(bi)) => {
+                            let ord = cmp_prerelease_ident(ai, bi);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        (None, None) => return std::cmp::Ordering::Equal,
+                        (None, Some(_)) => return std::cmp::Ordering::Less,
+                        (Some(_), None) => return std::cmp::Ordering::Greater,
+                    }
+                }
+            }
+        })
+}
+
 /// Parses a `major.minor.patch` semver string (with optional leading `v`,
 /// `-prerelease`, and `+build` metadata) into `(major, minor, patch, is_prerelease)`.
 #[must_use]
 pub fn parse_semver_core(raw: &str) -> Option<(u64, u64, u64, bool)> {
-    let trimmed = raw.trim().strip_prefix('v').unwrap_or_else(|| raw.trim());
-    let without_build = trimmed.split('+').next()?;
-    let (core, is_prerelease) = match without_build.split_once('-') {
-        Some((c, pre)) if !pre.is_empty() => (c, true),
-        Some(_) => return None,
-        None => (without_build, false),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch, is_prerelease))
+    let parsed = parse_semver(raw)?;
+    Some((
+        parsed.major,
+        parsed.minor,
+        parsed.patch,
+        parsed.prerelease.is_some(),
+    ))
+}
+
+/// Validates and normalizes a semver string by trimming surrounding whitespace
+/// and stripping an optional leading `v`.
+#[must_use]
+pub fn normalize_semver(raw: &str) -> Option<String> {
+    parse_semver(raw).map(|p| p.normalized.to_owned())
 }
 
 /// Returns `true` when both `current` and `min_required` parse as valid semver
@@ -614,17 +743,13 @@ pub fn parse_semver_core(raw: &str) -> Option<(u64, u64, u64, bool)> {
 /// lock out a client.
 #[must_use]
 pub fn is_client_version_below_min(current: &str, min_required: &str) -> bool {
-    let Some((c_maj, c_min, c_pat, c_pre)) = parse_semver_core(current) else {
+    let Some(cur) = parse_semver(current) else {
         return false;
     };
-    let Some((m_maj, m_min, m_pat, m_pre)) = parse_semver_core(min_required) else {
+    let Some(min) = parse_semver(min_required) else {
         return false;
     };
-    match (c_maj, c_min, c_pat).cmp(&(m_maj, m_min, m_pat)) {
-        std::cmp::Ordering::Less => true,
-        std::cmp::Ordering::Greater => false,
-        std::cmp::Ordering::Equal => c_pre && !m_pre,
-    }
+    cmp_semver(&cur, &min).is_lt()
 }
 
 /// Health check payload returned by `GET /health`.
@@ -816,18 +941,58 @@ mod tests {
     }
 
     #[test]
-    fn semver_min_version_comparison_handles_prefixes_prereleases_and_malformed_input() {
+    fn semver_parsing_normalization_and_comparison_handle_edge_cases() {
         assert_eq!(parse_semver_core("0.1.0"), Some((0, 1, 0, false)));
         assert_eq!(parse_semver_core("v1.2.3+build.4"), Some((1, 2, 3, false)));
+        assert_eq!(parse_semver_core("1.2.3+build-1"), Some((1, 2, 3, false)));
+        assert_eq!(parse_semver_core("1.2.3+01"), Some((1, 2, 3, false)));
         assert_eq!(parse_semver_core("1.2.3-rc.1"), Some((1, 2, 3, true)));
+        assert_eq!(parse_semver_core("1.2.3-0a"), Some((1, 2, 3, true)));
         assert_eq!(parse_semver_core("1.2"), None);
+        assert_eq!(parse_semver_core("1.2.3.4"), None);
+        assert_eq!(parse_semver_core("01.2.3"), None);
+        assert_eq!(parse_semver_core("1.02.3"), None);
+        assert_eq!(parse_semver_core("1.2.03"), None);
+        assert_eq!(parse_semver_core("1.2.3-01"), None);
+        assert_eq!(parse_semver_core("1.2.3-rc.01"), None);
+        assert_eq!(parse_semver_core("99999999999999999999999.0.0"), None);
+        assert_eq!(parse_semver_core("+1.2.3"), None);
         assert_eq!(parse_semver_core("not-a-version"), None);
         assert_eq!(parse_semver_core("1.2.3-"), None);
+        assert_eq!(parse_semver_core("1.2.3+"), None);
+        assert_eq!(parse_semver_core("1.2.3-rc..1"), None);
+        assert_eq!(parse_semver_core("1.2.3+a+b"), None);
+        assert_eq!(parse_semver_core("1.2.3\r\n"), None);
+        assert_eq!(parse_semver_core("1.2.3\r\nX-Test: 1"), None);
+
+        let exact_cap = format!("1.2.3+{}", "a".repeat(MAX_SEMVER_LEN - 6));
+        assert_eq!(exact_cap.len(), MAX_SEMVER_LEN);
+        assert_eq!(parse_semver_core(&exact_cap), Some((1, 2, 3, false)));
+        let over_cap = format!("1.2.3+{}", "a".repeat(MAX_SEMVER_LEN - 5));
+        assert_eq!(over_cap.len(), MAX_SEMVER_LEN + 1);
+        assert_eq!(parse_semver_core(&over_cap), None);
+
+        assert_eq!(normalize_semver(" v0.2.0 "), Some("0.2.0".to_owned()));
+        assert_eq!(
+            normalize_semver("0.2.0-rc.1+sha.abc"),
+            Some("0.2.0-rc.1+sha.abc".to_owned())
+        );
+        assert_eq!(normalize_semver("bad"), None);
 
         assert!(is_client_version_below_min("0.1.0", "0.2.0"));
         assert!(is_client_version_below_min("0.1.9", "0.2.0"));
         assert!(is_client_version_below_min("0.2.0-rc.1", "0.2.0"));
+        assert!(is_client_version_below_min("0.2.0-rc.1", "0.2.0-rc.2"));
+        assert!(is_client_version_below_min("0.2.0-rc.2", "0.2.0-rc.10"));
+        assert!(is_client_version_below_min("0.2.0-alpha", "0.2.0-beta"));
+        assert!(is_client_version_below_min("0.2.0-alpha", "0.2.0-alpha.1"));
+        assert!(is_client_version_below_min("0.2.0-1", "0.2.0-alpha"));
+        assert!(!is_client_version_below_min("0.2.0-rc.1", "0.2.0-rc.1"));
+        assert!(!is_client_version_below_min("0.2.0-alpha", "0.2.0-1"));
+        assert!(!is_client_version_below_min("0.2.0-alpha.1", "0.2.0-alpha"));
         assert!(!is_client_version_below_min("0.2.0", "0.2.0"));
+        assert!(!is_client_version_below_min("0.2.0+build.9", "0.2.0"));
+        assert!(!is_client_version_below_min("0.2.0", "0.2.0-rc.1"));
         assert!(!is_client_version_below_min("0.3.0", "v0.2.0"));
         assert!(!is_client_version_below_min("0.1.0", "garbage"));
         assert!(!is_client_version_below_min("garbage", "0.2.0"));
