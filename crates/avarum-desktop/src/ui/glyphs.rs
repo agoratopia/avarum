@@ -470,32 +470,34 @@ pub fn Glyph(
     }
 }
 
-/// Renders the `Avarum` buy-pewter + sell-copper twin-diamond wordmark emblem.
+/// Renders the `Avarum` interlocking exchange-diamond wordmark emblem.
 #[component]
 pub fn WordmarkDiamonds() -> Element {
     rsx! {
         svg {
-            width: "20",
-            height: "16",
-            view_box: "-1 -1 22 18",
+            width: "18",
+            height: "18",
+            view_box: "26 26 204 204",
             fill: "none",
             class: "shrink-0",
             "aria-hidden": "true",
             polygon {
+                points: "42,128 128,42 175.18,128 151.22,128 123.05,76.65 71.7,128",
+                fill: "var(--trim-gold)",
+            }
+            polygon {
+                points: "214,128 128,214 80.82,128 104.78,128 132.95,179.35 184.3,128",
+                fill: "var(--trim-gold)",
+            }
+            polygon {
                 class: "wordmark-diamond-buy",
-                points: "6,2 11,8 6,14 1,8",
-                fill: "var(--buy-tint)",
-                stroke: "var(--buy)",
-                stroke_width: "1.4",
-                stroke_linejoin: "round",
+                points: "148.21,62.21 214,128 184.3,128",
+                fill: "var(--buy)",
             }
             polygon {
                 class: "wordmark-diamond-sell",
-                points: "14,2 19,8 14,14 9,8",
-                fill: "var(--sell-tint)",
-                stroke: "var(--sell)",
-                stroke_width: "1.4",
-                stroke_linejoin: "round",
+                points: "107.79,193.79 42,128 71.7,128",
+                fill: "var(--sell)",
             }
         }
     }
