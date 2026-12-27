@@ -20,7 +20,7 @@ public disclosure.
 ## Security Surface Notes
 
 `avarum-desktop` operates locally on Windows with elevated trust boundaries:
-- **Credentials (`POESESSID`, `API_TOKEN`, `ntfy` topic & token):** Encrypted at
+- **Credentials (`POESESSID`, `ntfy` topic & token):** Encrypted at
   rest via Windows DPAPI (`CryptProtectData` / `CryptUnprotectData`) and redacted
   from debug output. `POESESSID` is sent only directly to
   `https://www.pathofexile.com` and never forwarded to the Avarum API server.
@@ -28,10 +28,9 @@ public disclosure.
   overrides reject UNC/network shares, mapped remote drives, device paths,
   parent traversal, and symlinks/junctions; config, filter, and cache writes use
   unique `create_new` temporary files before atomic rename.
-- **Server & push connections:** Remote Avarum API URLs require `https://`
-  (`http://` is restricted to loopback addresses for local development), and
-  redirect handling refuses cross-origin credential leaks. Outbound `ntfy` push
-  endpoints require public `https://` URLs (rejecting loopback, RFC 1918,
+- **Server & push connections:** Avarum connects exclusively to
+  `https://api.avarum.io` over HTTPS with redirects disabled. Outbound `ntfy`
+  push endpoints require public `https://` URLs (rejecting loopback, RFC 1918,
   CGNAT, and link-local/metadata IP literals) with redirects disabled.
 - **Global hotkeys & clipboard / window hooks:** By default, low-level Windows
   input hooks only activate for verified Path of Exile foreground processes and

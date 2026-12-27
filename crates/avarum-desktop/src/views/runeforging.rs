@@ -683,7 +683,7 @@ pub fn RuneforgingView(
                 if !has_client {
                     EmptyState {
                         title: "Server not connected".to_owned(),
-                        note: Some("Configure your Avarum server URL and API token to load Runeforging.".to_owned()),
+                        note: Some("Could not connect to api.avarum.io to load Runeforging.".to_owned()),
                         button {
                             r#type: "button",
                             class: "btn-bronze",

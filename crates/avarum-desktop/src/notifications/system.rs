@@ -155,13 +155,13 @@ pub fn config_save_error_alert(err: impl Into<String>, explicit_save: bool) -> N
 
 /// Deduped `System` / `Critical` alert when `/api/v1/events` returns `401 Unauthorized`.
 ///
-/// Scoped by `stream_gen` so retries against the same bad token stay deduped for 30
-/// minutes while saving a different mistyped token in Settings alerts immediately.
+/// Scoped by `stream_gen` so retries within a stream generation stay deduped for 30
+/// minutes while reconnecting alerts immediately if rejected again.
 pub fn sse_unauthorized_alert(stream_gen: u64, err: impl Into<String>) -> NotificationRequest {
     NotificationRequest::interactive(
         NotificationCategory::System,
         NotificationSeverity::Critical,
-        "Server rejected API token",
+        "Server authentication error",
     )
     .with_summary(err)
     .with_action(open_settings_action())
@@ -500,8 +500,7 @@ mod tests {
             let auth = tracker
                 .on_state(&ConnectionState::Reconnecting {
                     attempt,
-                    last_error: "The API token was rejected by the server. Check Settings."
-                        .to_owned(),
+                    last_error: "Authentication was rejected by the Avarum server.".to_owned(),
                     auth_failure: Some(SseAuthFailure::Unauthorized),
                 })
                 .expect("401 critical alert");
@@ -529,7 +528,7 @@ mod tests {
             None
         );
 
-        // Saving a different mistyped token bumps generation -> distinct dedupe key.
+        // Reconnecting bumps generation -> distinct dedupe key.
         let mut next_gen = SseAlertTracker::new(8);
         let auth2 = next_gen
             .on_state(&ConnectionState::Reconnecting {
@@ -556,8 +555,7 @@ mod tests {
         let forbidden = tracker
             .on_state(&ConnectionState::Reconnecting {
                 attempt: 1,
-                last_error: "Access was denied by the server. Check your credentials or permissions in Settings."
-                    .to_owned(),
+                last_error: "Access was denied by the Avarum server.".to_owned(),
                 auth_failure: Some(SseAuthFailure::Forbidden),
             })
             .expect("403 critical alert");
@@ -658,7 +656,7 @@ mod tests {
 
     #[test]
     fn user_facing_error_messages_omit_raw_http_status_codes() {
-        let auth = sse_unauthorized_alert(1, "The API token was rejected.");
+        let auth = sse_unauthorized_alert(1, "Authentication was rejected.");
         assert!(!auth.title.contains("401"));
 
         let forbidden = sse_forbidden_alert(1, "Access was denied by the server.");

@@ -243,7 +243,7 @@ const fn tool_keywords(tool: ToolId) -> &'static str {
             "vaal orb omen corruption skill gem 5 socket level 21 unique ev calculator"
         }
         ToolId::RegexBuilder => "regex stash menagerie map waystone rolling filter calculator",
-        ToolId::Settings => "server url token connection hotkeys notifications config",
+        ToolId::Settings => "connection poesessid hotkeys notifications config",
     }
 }
 
@@ -267,7 +267,7 @@ pub fn build_quick_switcher_index(
 const fn settings_tab_keywords(tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::Connection => {
-            "settings connection server url api token poesessid tray client log watcher diagnostics"
+            "settings connection poesessid trade session tray client log watcher diagnostics"
         }
         SettingsTab::Overlays => {
             "settings overlays hotkeys price check remnant ocr scan region shortcut preview"

@@ -2329,7 +2329,7 @@ pub fn use_overlay_controller(
                                             panel_bounds: capture.panel_bounds,
                                             anchor_point: capture.anchor_point,
                                             error_message: Some(
-                                                "PoE 2 price index is still loading or unavailable. Check Connection in Settings."
+                                                "PoE 2 price index is still loading or unavailable. Check Connection diagnostics in Settings."
                                                     .to_owned(),
                                             ),
                                             scanning: false,
@@ -5244,7 +5244,7 @@ fn OverlayBody(
             pending_search_filters.set(None);
             searching.set(false);
             search_error.set(Some(
-                "No active league. Connect to the Avarum server in Settings.".to_owned(),
+                "No active league. Waiting for api.avarum.io to load leagues.".to_owned(),
             ));
             return;
         }

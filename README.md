@@ -29,9 +29,8 @@ Not affiliated with or endorsed by Grinding Gear Games.
 3. Run the installer and launch Avarum. By default it installs for your user
    account without requiring administrator privileges; you can also select an
    all-users install during setup.
-4. Select your game and league. Avarum connects to `https://api.avarum.io` by
-   default; you can point it at another compatible server in
-   **Settings -> Connection**.
+4. Select your game and league. Avarum connects to `https://api.avarum.io`
+   automatically.
 
 ### Verifying the Download
 
@@ -48,10 +47,9 @@ Both commands should print the same 64-character hex digest.
 
 ## Security & Privacy
 
-Local credentials (`POESESSID`, `API_TOKEN`, and `ntfy` settings) are encrypted
-on your PC using Windows Data Protection. Your `POESESSID` is only sent
-directly to `https://www.pathofexile.com` and is never forwarded to Avarum's
-servers.
+Local credentials (`POESESSID` and `ntfy` settings) are encrypted on your PC
+using Windows Data Protection. Your `POESESSID` is only sent directly to
+`https://www.pathofexile.com` and is never forwarded to Avarum's servers.
 
 See [SECURITY.md](SECURITY.md) for security notes and private vulnerability
 reporting instructions.

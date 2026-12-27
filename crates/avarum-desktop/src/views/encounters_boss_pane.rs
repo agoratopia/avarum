@@ -235,7 +235,7 @@ pub fn BossDetailPane(
                 league_sub.clone(),
             ) else {
                 submit_err.set(Some(
-                    "Add an API token in Settings to log boss runs.".to_owned(),
+                    "Boss run logging is unavailable on public connections.".to_owned(),
                 ));
                 return;
             };
@@ -782,13 +782,14 @@ mod tests {
     use crate::api::ApiClient;
 
     #[test]
-    fn boss_submissions_require_authenticated_client_and_league() {
-        let anon = ApiClient::new("http://127.0.0.1:4000", "").unwrap();
-        let authed = ApiClient::new("http://127.0.0.1:4000", "tok-123").unwrap();
+    fn boss_submissions_stay_disabled_for_public_client() {
+        let public_client = ApiClient::for_test("http://127.0.0.1:4000").unwrap();
 
         assert!(!can_use_boss_submissions(None, Some("Keepers")));
-        assert!(!can_use_boss_submissions(Some(&anon), Some("Keepers")));
-        assert!(!can_use_boss_submissions(Some(&authed), None));
-        assert!(can_use_boss_submissions(Some(&authed), Some("Keepers")));
+        assert!(!can_use_boss_submissions(
+            Some(&public_client),
+            Some("Keepers")
+        ));
+        assert!(!can_use_boss_submissions(Some(&public_client), None));
     }
 }

@@ -12,11 +12,10 @@ use dioxus::prelude::*;
 use crate::api::{ApiClient, ConnectionState};
 use crate::client_log::ClientLogState;
 use crate::config::{
-    AppConfig, ClientLogConfig, DEFAULT_PRICE_CHECK_HOTKEY, DEFAULT_REMNANT_HOTKEY,
-    DEFAULT_SERVER_URL, HudCorner, HudCustomPosition, HudDisplayPolicy, NotificationCategory,
-    NotificationConfig, OverlayPlacement, PriceCheckConfig, PushDeliveryPolicy,
-    PushNotificationConfig, RemnantPricerConfig, default_config_path, normalize_server_url,
-    validate_api_token, validate_poe_session_id,
+    AppConfig, ClientLogConfig, DEFAULT_PRICE_CHECK_HOTKEY, DEFAULT_REMNANT_HOTKEY, HudCorner,
+    HudCustomPosition, HudDisplayPolicy, NotificationCategory, NotificationConfig,
+    OverlayPlacement, PriceCheckConfig, PushDeliveryPolicy, PushNotificationConfig,
+    RemnantPricerConfig, default_config_path, validate_poe_session_id,
 };
 use crate::hotkey::{OverlayPreviewDraft, hotkeys_conflict, parse_hotkey_chord};
 use crate::notifications::audio::TonePreset;
@@ -382,19 +381,10 @@ pub fn scan_region_invalid_fields(
     }
 }
 
-/// Result of validating the Settings Connection fields independently so all
-/// field errors display simultaneously without short-circuiting.
+/// Result of validating the Settings Connection trade session field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionValidation {
-    /// Normalized server URL when valid.
-    pub server_url: Option<String>,
-    /// Inline validation error for `#settings-server-url`.
-    pub url_error: Option<String>,
-    /// Validated API token when valid.
-    pub api_token: Option<String>,
-    /// Inline validation error for `#settings-api-token`.
-    pub token_error: Option<String>,
-    /// Validated `POESESSID` when checked and valid.
+    /// Validated `POESESSID` when valid.
     pub poe_session_id: Option<String>,
     /// Inline validation error for `#settings-poesessid`.
     pub session_error: Option<String>,
@@ -402,13 +392,9 @@ pub struct ConnectionValidation {
 
 impl ConnectionValidation {
     /// Returns the DOM ID of the first invalid input in visual order so submit
-    /// or test can move keyboard focus straight to it.
+    /// can move keyboard focus straight to it.
     pub const fn first_invalid_field_id(&self) -> Option<&'static str> {
-        if self.url_error.is_some() {
-            Some("settings-server-url")
-        } else if self.token_error.is_some() {
-            Some("settings-api-token")
-        } else if self.session_error.is_some() {
+        if self.session_error.is_some() {
             Some("settings-poesessid")
         } else {
             None
@@ -416,35 +402,13 @@ impl ConnectionValidation {
     }
 }
 
-/// Validates Server URL, API Token, and (when `check_session` is `true`)
-/// `POESESSID` independently so every invalid field reports its error together.
-pub fn validate_connection_fields(
-    url_raw: &str,
-    token_raw: &str,
-    session_raw: &str,
-    check_session: bool,
-) -> ConnectionValidation {
-    let (server_url, url_error) = match normalize_server_url(url_raw) {
-        Ok(u) => (Some(u), None),
+/// Validates `POESESSID` for the Connection settings form.
+pub fn validate_connection_fields(session_raw: &str) -> ConnectionValidation {
+    let (poe_session_id, session_error) = match validate_poe_session_id(session_raw) {
+        Ok(s) => (Some(s), None),
         Err(err) => (None, Some(err.user_message())),
-    };
-    let (api_token, token_error) = match validate_api_token(token_raw) {
-        Ok(t) => (Some(t), None),
-        Err(err) => (None, Some(err.user_message())),
-    };
-    let (poe_session_id, session_error) = if check_session {
-        match validate_poe_session_id(session_raw) {
-            Ok(s) => (Some(s), None),
-            Err(err) => (None, Some(err.user_message())),
-        }
-    } else {
-        (None, None)
     };
     ConnectionValidation {
-        server_url,
-        url_error,
-        api_token,
-        token_error,
         poe_session_id,
         session_error,
     }
@@ -455,17 +419,8 @@ pub fn validate_connection_fields(
 /// Remains enabled when `needs_explicit_save` is set (for example after a startup
 /// config load failure fell back to defaults) so the user can save without
 /// artificially mutating an input.
-pub const fn can_save_connection(
-    is_configured: bool,
-    conn_dirty: bool,
-    needs_explicit_save: bool,
-) -> bool {
-    !is_configured || conn_dirty || needs_explicit_save
-}
-
-/// Returns `true` when `raw` differs from [`DEFAULT_SERVER_URL`] after trimming.
-pub fn server_url_differs_from_default(raw: &str) -> bool {
-    raw.trim() != DEFAULT_SERVER_URL
+pub const fn can_save_connection(conn_dirty: bool, needs_explicit_save: bool) -> bool {
+    conn_dirty || needs_explicit_save
 }
 
 fn visible_notification_categories(
@@ -500,7 +455,6 @@ pub fn SettingsView(
     ontest_notification: EventHandler<NotificationTestTrigger>,
     on_recording_hotkey: EventHandler<bool>,
 ) -> Element {
-    let is_configured = config.is_configured();
     let notif_bus = try_use_context::<NotificationBus>();
     let view_mem = try_use_context::<ViewMemoryHandle>();
     let active_game = config.last_game;
@@ -510,21 +464,11 @@ pub fn SettingsView(
     let mut active_tab = use_signal(move || initial_tab);
     let mut last_focus_tab_seq = use_signal(move || focus_tab_seq);
 
-    // Explicit-save drafts for Server & Credentials (restored from ViewMemoryHandle when dirty).
+    // Explicit-save draft for Trade Session (restored from ViewMemoryHandle when dirty).
     let restored_draft = use_hook(|| {
         view_mem
             .as_ref()
             .and_then(ViewMemoryHandle::get_connection_draft)
-    });
-    let mut server_url = use_signal(|| {
-        restored_draft
-            .as_ref()
-            .map_or_else(|| config.server_url.clone(), |d| d.server_url.clone())
-    });
-    let mut api_token = use_signal(|| {
-        restored_draft
-            .as_ref()
-            .map_or_else(|| config.api_token.clone(), |d| d.api_token.clone())
     });
     let mut pc_session = use_signal(|| {
         restored_draft.as_ref().map_or_else(
@@ -532,17 +476,8 @@ pub fn SettingsView(
             |d| d.poe_session_id.clone(),
         )
     });
-    let mut synced_conn = use_signal(|| {
-        (
-            config.server_url.clone(),
-            config.api_token.clone(),
-            config.price_check.poe_session_id.clone(),
-        )
-    });
-    let mut show_token = use_signal(|| false);
+    let mut synced_conn = use_signal(|| config.price_check.poe_session_id.clone());
     let mut show_session = use_signal(|| false);
-    let mut url_error = use_signal(|| Option::<String>::None);
-    let mut token_error = use_signal(|| Option::<String>::None);
     let mut session_error = use_signal(|| Option::<String>::None);
     let mut testing = use_signal(|| false);
     let mut probe = use_signal(|| Option::<ProbeOutcome>::None);
@@ -584,7 +519,6 @@ pub fn SettingsView(
     let mut push_topic_error = use_signal(|| Option::<String>::None);
     let mut push_token_error = use_signal(|| Option::<String>::None);
     let mut push_test_busy = use_signal(|| false);
-    let mut push_test_is_server = use_signal(|| false);
     let mut push_test_seq = use_signal(|| 0u64);
     let mut poe1_log_draft = use_signal(|| {
         config
@@ -611,36 +545,13 @@ pub fn SettingsView(
     let mut rem_hotkey_error = use_signal(|| Option::<String>::None);
     let mut rem_region_error = use_signal(|| Option::<String>::None);
 
-    // Sync external config updates and failed-save rollbacks field-by-field so unaffected
+    // Sync external config updates and failed-save rollbacks so unaffected
     // in-progress drafts stay intact while reverted or external fields stay in sync.
-    let cur_persisted_conn = (
-        config.server_url.clone(),
-        config.api_token.clone(),
-        config.price_check.poe_session_id.clone(),
-    );
+    let cur_persisted_conn = config.price_check.poe_session_id.clone();
     if *synced_conn.peek() != cur_persisted_conn {
-        let prev = synced_conn.peek().clone();
-        if prev.0 != cur_persisted_conn.0 {
-            server_url.set(cur_persisted_conn.0.clone());
-        }
-        if prev.1 != cur_persisted_conn.1 {
-            api_token.set(cur_persisted_conn.1.clone());
-        }
-        if (prev.0 != cur_persisted_conn.0 || prev.1 != cur_persisted_conn.1)
-            && *push_test_is_server.peek()
-        {
-            let next_seq = push_test_seq.peek().wrapping_add(1);
-            push_test_seq.set(next_seq);
-            push_test_busy.set(false);
-            push_test_is_server.set(false);
-        }
-        if prev.2 != cur_persisted_conn.2 {
-            pc_session.set(cur_persisted_conn.2.clone());
-        }
+        pc_session.set(cur_persisted_conn.clone());
         synced_conn.set(cur_persisted_conn);
-        if server_url.peek().trim() == config.server_url.trim()
-            && api_token.peek().trim() == config.api_token.trim()
-            && pc_session.peek().trim() == config.price_check.poe_session_id.trim()
+        if pc_session.peek().trim() == config.price_check.poe_session_id.trim()
             && let Some(ref mem) = view_mem
         {
             mem.clear_connection_draft();
@@ -818,26 +729,16 @@ pub fn SettingsView(
         }
     });
 
-    let saved_url_for_draft = config.server_url.clone();
-    let saved_token_for_draft = config.api_token.clone();
     let saved_sess_for_draft = config.price_check.poe_session_id.clone();
     let view_mem_for_draft = view_mem.clone();
     let persist_conn_draft = move || {
         let Some(ref mem) = view_mem_for_draft else {
             return;
         };
-        let u = server_url.peek().clone();
-        let t = api_token.peek().clone();
         let s = pc_session.peek().clone();
-        let dirty = u.trim() != saved_url_for_draft.trim()
-            || t.trim() != saved_token_for_draft.trim()
-            || s.trim() != saved_sess_for_draft.trim();
+        let dirty = s.trim() != saved_sess_for_draft.trim();
         if dirty {
-            mem.set_connection_draft(SavedConnectionDraft {
-                server_url: u,
-                api_token: t,
-                poe_session_id: s,
-            });
+            mem.set_connection_draft(SavedConnectionDraft { poe_session_id: s });
         } else {
             mem.clear_connection_draft();
         }
@@ -1159,13 +1060,10 @@ pub fn SettingsView(
     let rem_cur = rem_saved();
     let notif_cur = notif_saved();
 
-    let conn_dirty = server_url().trim() != config.server_url.trim()
-        || api_token().trim() != config.api_token.trim()
-        || pc_session().trim() != pc_cur.poe_session_id.trim();
+    let conn_dirty = pc_session().trim() != pc_cur.poe_session_id.trim();
 
     let config_path_display = default_config_path().display().to_string();
-    let (status_label, status_cls) =
-        connection_state.status_display_for_config(config.is_configured());
+    let (status_label, status_cls) = connection_state.status_display();
     let last_error = match &connection_state {
         ConnectionState::Reconnecting { last_error, .. } => Some(last_error.clone()),
         ConnectionState::UpgradeRequired { message } => Some(message.clone()),
@@ -1174,52 +1072,23 @@ pub fn SettingsView(
 
     let is_auth_paused =
         connection_state.is_auth_paused() || connection_state.is_upgrade_required();
-    let saved_url_for_probe = config.server_url.clone();
-    let saved_token_for_probe = config.api_token.clone();
     let on_test_connection = move |_| {
         let seq = probe_seq.peek().wrapping_add(1);
         probe_seq.set(seq);
         probe.set(None);
-        let validation =
-            validate_connection_fields(&server_url(), &api_token(), &pc_session(), false);
-        url_error.set(validation.url_error.clone());
-        token_error.set(validation.token_error.clone());
-        if let Some(first_invalid) = validation.first_invalid_field_id() {
-            testing.set(false);
-            let _ = document::eval(&format!(
-                "document.getElementById('{first_invalid}')?.focus();"
-            ));
-            return;
-        }
-        let (Some(url), Some(tok)) = (validation.server_url, validation.api_token) else {
-            testing.set(false);
-            return;
-        };
-        let matches_saved =
-            url == saved_url_for_probe.trim() && tok == saved_token_for_probe.trim();
-        let should_reconnect = is_auth_paused && matches_saved;
+        let should_reconnect = is_auth_paused;
         let reconnect_cb = on_reconnect_sse;
         testing.set(true);
         spawn(async move {
-            let outcome = match ApiClient::new(&url, &tok) {
+            let outcome = match ApiClient::new() {
                 Ok(client) => match client.health().await {
                     Ok(health) => match client.leagues().await {
-                        Ok(leagues) => {
-                            let token_rejected = !tok.is_empty() && health.version.is_none();
-                            ProbeOutcome {
-                                ok: !token_rejected,
-                                server_version: health.version,
-                                league_count: Some(leagues.leagues.len()),
-                                message: if token_rejected {
-                                    "Server is reachable, but the API token was rejected."
-                                        .to_owned()
-                                } else if tok.is_empty() {
-                                    "Server reachable.".to_owned()
-                                } else {
-                                    "Server reachable and token accepted.".to_owned()
-                                },
-                            }
-                        }
+                        Ok(leagues) => ProbeOutcome {
+                            ok: true,
+                            server_version: health.version,
+                            league_count: Some(leagues.leagues.len()),
+                            message: "Server reachable.".to_owned(),
+                        },
                         Err(err) => {
                             tracing::warn!(error = %err, "connection test leagues fetch failed");
                             ProbeOutcome {
@@ -1267,13 +1136,10 @@ pub fn SettingsView(
     let config_for_save = config.clone();
     let on_connection_submit = move |ev: FormEvent| {
         ev.prevent_default();
-        if *testing.peek() || !can_save_connection(is_configured, conn_dirty, needs_explicit_save) {
+        if *testing.peek() || !can_save_connection(conn_dirty, needs_explicit_save) {
             return;
         }
-        let validation =
-            validate_connection_fields(&server_url(), &api_token(), &pc_session(), true);
-        url_error.set(validation.url_error.clone());
-        token_error.set(validation.token_error.clone());
+        let validation = validate_connection_fields(&pc_session());
         session_error.set(validation.session_error.clone());
         if let Some(first_invalid) = validation.first_invalid_field_id() {
             let _ = document::eval(&format!(
@@ -1281,11 +1147,7 @@ pub fn SettingsView(
             ));
             return;
         }
-        let (Some(url), Some(tok), Some(cleaned_sess)) = (
-            validation.server_url,
-            validation.api_token,
-            validation.poe_session_id,
-        ) else {
+        let Some(cleaned_sess) = validation.poe_session_id else {
             return;
         };
 
@@ -1293,16 +1155,12 @@ pub fn SettingsView(
         probe_seq.set(seq);
         probe.set(None);
 
-        server_url.set(url.clone());
-        api_token.set(tok.clone());
         pc_session.set(cleaned_sess.clone());
 
         let mut next_pc = pc_saved.peek().clone();
         next_pc.poe_session_id = cleaned_sess;
 
         let mut next = config_for_save.clone();
-        next.server_url = url;
-        next.api_token = tok;
         next.price_check = next_pc;
         next.remnant_pricer = rem_saved.peek().clone();
         next.notifications = notif_saved.peek().clone();
@@ -1406,7 +1264,7 @@ pub fn SettingsView(
 
                                         div { class: "flex items-center justify-between gap-3 border-b border-line px-4 py-3",
                                             h2 { class: "title-pane",
-                                                "Server & Credentials"
+                                                "Connection & Trade Session"
                                             }
                                             if conn_dirty || needs_explicit_save {
                                                 span { class: "label-sc text-xs text-warn", "Unsaved" }
@@ -1414,115 +1272,6 @@ pub fn SettingsView(
                                         }
 
                                         div { class: "space-y-4 p-4",
-                                            div { class: "space-y-1.5",
-                                                div { class: "flex items-center justify-between gap-2",
-                                                    label {
-                                                        r#for: "settings-server-url",
-                                                        class: "label-sc block",
-                                                        "Server URL"
-                                                    }
-                                                    if server_url_differs_from_default(&server_url()) {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "btn-ghost btn-sm",
-                                                            title: format!("Reset to {DEFAULT_SERVER_URL}"),
-                                                            onclick: {
-                                                                let persist_conn_draft = persist_conn_draft.clone();
-                                                                move |_| {
-                                                                    server_url.set(DEFAULT_SERVER_URL.to_owned());
-                                                                    persist_conn_draft();
-                                                                    url_error.set(None);
-                                                                    let seq = probe_seq.peek().wrapping_add(1);
-                                                                    probe_seq.set(seq);
-                                                                    probe.set(None);
-                                                                    testing.set(false);
-                                                                }
-                                                            },
-                                                            "Reset default"
-                                                        }
-                                                    }
-                                                }
-                                                input {
-                                                    id: "settings-server-url",
-                                                    r#type: "url",
-                                                    spellcheck: "false",
-                                                    class: if url_error().is_some() {
-                                                        "field field-error w-full nums"
-                                                    } else {
-                                                        "field w-full nums"
-                                                    },
-                                                    aria_invalid: url_error().is_some().to_string(),
-                                                    aria_describedby: if url_error().is_some() { Some("settings-server-url-err") } else { None },
-                                                    placeholder: "https://api.avarum.io",
-                                                    value: "{server_url}",
-                                                    oninput: {
-                                                        let persist_conn_draft = persist_conn_draft.clone();
-                                                        move |ev| {
-                                                            server_url.set(ev.value());
-                                                            persist_conn_draft();
-                                                            url_error.set(None);
-                                                            let seq = probe_seq.peek().wrapping_add(1);
-                                                            probe_seq.set(seq);
-                                                            probe.set(None);
-                                                            testing.set(false);
-                                                        }
-                                                    },
-                                                }
-                                                FieldErrorBanner {
-                                                    id: Some("settings-server-url-err".to_owned()),
-                                                    error: url_error(),
-                                                }
-                                            }
-
-                                            div { class: "space-y-1.5",
-                                                label {
-                                                    r#for: "settings-api-token",
-                                                    class: "label-sc block",
-                                                    "API Token"
-                                                }
-                                                div { class: "flex gap-2",
-                                                    input {
-                                                        id: "settings-api-token",
-                                                        r#type: if show_token() { "text" } else { "password" },
-                                                        autocomplete: "off",
-                                                        spellcheck: "false",
-                                                        class: if token_error().is_some() {
-                                                            "field field-error flex-1 font-mono text-sm"
-                                                        } else {
-                                                            "field flex-1 font-mono text-sm"
-                                                        },
-                                                        aria_invalid: token_error().is_some().to_string(),
-                                                        aria_describedby: if token_error().is_some() { Some("settings-api-token-err") } else { None },
-                                                        placeholder: "Optional bearer token",
-                                                        value: "{api_token}",
-                                                        oninput: {
-                                                            let persist_conn_draft = persist_conn_draft.clone();
-                                                            move |ev| {
-                                                                api_token.set(ev.value());
-                                                                persist_conn_draft();
-                                                                token_error.set(None);
-                                                                let seq = probe_seq.peek().wrapping_add(1);
-                                                                probe_seq.set(seq);
-                                                                probe.set(None);
-                                                                testing.set(false);
-                                                            }
-                                                        },
-                                                    }
-                                                    button {
-                                                        r#type: "button",
-                                                        class: "btn-ghost shrink-0",
-                                                        aria_label: if show_token() { "Hide API token" } else { "Show API token" },
-                                                        aria_pressed: show_token().to_string(),
-                                                        onclick: move |_| show_token.toggle(),
-                                                        if show_token() { "Hide" } else { "Show" }
-                                                    }
-                                                }
-                                                FieldErrorBanner {
-                                                    id: Some("settings-api-token-err".to_owned()),
-                                                    error: token_error(),
-                                                }
-                                            }
-
                                             div { class: "space-y-1.5",
                                                 div { class: "inline-flex items-center gap-1.5",
                                                     label {
@@ -1578,7 +1327,6 @@ pub fn SettingsView(
                                             div { class: "flex flex-wrap items-center gap-2.5 pt-1",
                                                 {
                                                     let can_save_idle = can_save_connection(
-                                                        is_configured,
                                                         conn_dirty,
                                                         needs_explicit_save,
                                                     );
@@ -1596,7 +1344,7 @@ pub fn SettingsView(
                                                             } else {
                                                                 Some("No unsaved changes")
                                                             },
-                                                            if is_configured { "Save Connection" } else { "Save & Connect" }
+                                                            "Save Session"
                                                         }
                                                     }
                                                 }
@@ -1650,7 +1398,6 @@ pub fn SettingsView(
                                                                 }
                                                                 if res.ok
                                                                     && can_save_connection(
-                                                                        is_configured,
                                                                         conn_dirty,
                                                                         needs_explicit_save,
                                                                     )
@@ -1659,7 +1406,7 @@ pub fn SettingsView(
                                                                         r#type: "submit",
                                                                         class: "btn-bronze btn-sm shrink-0",
                                                                         disabled: testing() || probe_phase.is_exiting(),
-                                                                        if is_configured { "Save Connection" } else { "Save & Connect" }
+                                                                        "Save Session"
                                                                     }
                                                                 }
                                                             }
@@ -3533,7 +3280,6 @@ pub fn SettingsView(
                                                                 }
                                                                 let seq = push_test_seq.peek().wrapping_add(1);
                                                                 push_test_seq.set(seq);
-                                                                push_test_is_server.set(false);
                                                                 push_test_busy.set(true);
                                                                 if let Some(bus) = notif_bus {
                                                                     bus.set_push_sync_status(None);
@@ -3576,7 +3322,6 @@ pub fn SettingsView(
                                                                     }
                                                                     let seq = push_test_seq.peek().wrapping_add(1);
                                                                     push_test_seq.set(seq);
-                                                                    push_test_is_server.set(true);
                                                                     push_test_busy.set(true);
                                                                     if let Some(bus) = notif_bus {
                                                                         bus.set_push_sync_status(None);
@@ -3594,7 +3339,6 @@ pub fn SettingsView(
                                                                         };
                                                                         if *push_test_seq.peek() == seq {
                                                                             push_test_busy.set(false);
-                                                                            push_test_is_server.set(false);
                                                                             if let Some(bus) = notif_bus
                                                                                 && bus.peek_api_client().as_ref() == Some(&api)
                                                                             {
@@ -4079,94 +3823,31 @@ mod tests {
     }
 
     #[test]
-    fn validate_connection_fields_reports_all_errors_simultaneously_and_focuses_first() {
-        let all_bad =
-            validate_connection_fields("not-a-url", "bad\ntoken", "bad cookie with spaces", true);
-        assert!(all_bad.url_error.is_some());
-        assert!(all_bad.token_error.is_some());
-        assert!(all_bad.session_error.is_some());
-        assert_eq!(
-            all_bad.first_invalid_field_id(),
-            Some("settings-server-url")
-        );
+    fn validate_connection_fields_validates_poe_session_id_and_focuses_on_error() {
+        let bad = validate_connection_fields("bad cookie with spaces");
+        assert!(bad.poe_session_id.is_none());
+        assert!(bad.session_error.is_some());
+        assert_eq!(bad.first_invalid_field_id(), Some("settings-poesessid"));
 
-        let token_and_session_bad = validate_connection_fields(
-            "https://avarum.invalid/",
-            "bad\x07token",
-            "bad cookie",
-            true,
-        );
-        assert_eq!(
-            token_and_session_bad.server_url.as_deref(),
-            Some("https://avarum.invalid")
-        );
-        assert!(token_and_session_bad.url_error.is_none());
-        assert!(token_and_session_bad.token_error.is_some());
-        assert!(token_and_session_bad.session_error.is_some());
-        assert_eq!(
-            token_and_session_bad.first_invalid_field_id(),
-            Some("settings-api-token")
-        );
+        let empty = validate_connection_fields("   ");
+        assert_eq!(empty.poe_session_id.as_deref(), Some(""));
+        assert!(empty.session_error.is_none());
+        assert_eq!(empty.first_invalid_field_id(), None);
 
-        let session_only_bad =
-            validate_connection_fields("https://avarum.invalid", "valid-token", "bad cookie", true);
-        assert!(session_only_bad.url_error.is_none());
-        assert!(session_only_bad.token_error.is_none());
-        assert!(session_only_bad.session_error.is_some());
-        assert_eq!(
-            session_only_bad.first_invalid_field_id(),
-            Some("settings-poesessid")
-        );
-
-        let test_probe = validate_connection_fields("ftp://bad", "bad\ntoken", "bad cookie", false);
-        assert!(test_probe.url_error.is_some());
-        assert!(test_probe.token_error.is_some());
-        assert!(test_probe.session_error.is_none());
-        assert_eq!(
-            test_probe.first_invalid_field_id(),
-            Some("settings-server-url")
-        );
-
-        let valid_tokenless =
-            validate_connection_fields("https://avarum.invalid/", "   ", "", true);
-        assert_eq!(
-            valid_tokenless.server_url.as_deref(),
-            Some("https://avarum.invalid")
-        );
-        assert_eq!(valid_tokenless.api_token.as_deref(), Some(""));
-        assert_eq!(valid_tokenless.poe_session_id.as_deref(), Some(""));
-        assert_eq!(valid_tokenless.first_invalid_field_id(), None);
-
-        let valid = validate_connection_fields("https://avarum.invalid/", "valid-token", "", true);
-        assert_eq!(valid.server_url.as_deref(), Some("https://avarum.invalid"));
-        assert_eq!(valid.api_token.as_deref(), Some("valid-token"));
-        assert_eq!(valid.poe_session_id.as_deref(), Some(""));
+        let valid = validate_connection_fields("  0123456789abcdef  ");
+        assert_eq!(valid.poe_session_id.as_deref(), Some("0123456789abcdef"));
+        assert!(valid.session_error.is_none());
         assert_eq!(valid.first_invalid_field_id(), None);
     }
 
     #[test]
     fn can_save_connection_allows_explicit_save_on_clean_default_config() {
-        // Configured, clean, no explicit save needed -> disabled.
-        assert!(!can_save_connection(true, false, false));
-        // Corrupt config startup fallback (configured default URL, clean inputs, explicit save required) -> enabled.
-        assert!(can_save_connection(true, false, true));
+        // Clean, no explicit save needed -> disabled.
+        assert!(!can_save_connection(false, false));
+        // Corrupt config startup fallback (clean inputs, explicit save required) -> enabled.
+        assert!(can_save_connection(false, true));
         // Dirty form -> enabled.
-        assert!(can_save_connection(true, true, false));
-        // Unconfigured (e.g. empty server_url) -> enabled.
-        assert!(can_save_connection(false, false, false));
-    }
-
-    #[test]
-    fn server_url_differs_from_default_ignores_surrounding_whitespace() {
-        assert!(!server_url_differs_from_default(DEFAULT_SERVER_URL));
-        assert!(!server_url_differs_from_default(&format!(
-            "  {DEFAULT_SERVER_URL}  "
-        )));
-        assert!(server_url_differs_from_default(""));
-        assert!(server_url_differs_from_default("http://127.0.0.1:4000"));
-        assert!(server_url_differs_from_default(
-            "https://custom.avarum.invalid"
-        ));
+        assert!(can_save_connection(true, false));
     }
 
     #[test]

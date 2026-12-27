@@ -1088,11 +1088,9 @@ pub fn use_boss_tracker(
                             NotificationRequest::click_through(
                                 NotificationCategory::Bosses,
                                 NotificationSeverity::Warning,
-                                "Server not connected",
+                                "Server unavailable",
                             )
-                            .with_summary(
-                                "Connect to the Avarum server in Settings to record boss drops.",
-                            )
+                            .with_summary("Avarum server is unavailable to record boss drops.")
                             .ephemeral(),
                         );
                         continue;
@@ -1102,9 +1100,9 @@ pub fn use_boss_tracker(
                             NotificationRequest::click_through(
                                 NotificationCategory::Bosses,
                                 NotificationSeverity::Warning,
-                                "API token required",
+                                "Unavailable",
                             )
-                            .with_summary("Add an API token in Settings to record boss drops.")
+                            .with_summary("Boss drop logging is unavailable on public connections.")
                             .ephemeral(),
                         );
                         continue;
@@ -1868,23 +1866,21 @@ mod tests {
     }
 
     #[test]
-    fn boss_prompts_active_requires_client_log_flag_and_authenticated_client() {
+    fn boss_prompts_active_stays_disabled_for_public_client() {
         let mut cfg = AppConfig::default();
         cfg.client_log.enabled = true;
         cfg.client_log.boss_drop_prompts = true;
 
-        let anon = ApiClient::new("http://127.0.0.1:4000", "").unwrap();
-        let authed = ApiClient::new("http://127.0.0.1:4000", "tok-123").unwrap();
+        let public_client = ApiClient::for_test("http://127.0.0.1:4000").unwrap();
 
         assert!(!boss_prompts_active(&cfg, None));
-        assert!(!boss_prompts_active(&cfg, Some(&anon)));
-        assert!(boss_prompts_active(&cfg, Some(&authed)));
+        assert!(!boss_prompts_active(&cfg, Some(&public_client)));
 
         cfg.client_log.boss_drop_prompts = false;
-        assert!(!boss_prompts_active(&cfg, Some(&authed)));
+        assert!(!boss_prompts_active(&cfg, Some(&public_client)));
 
         cfg.client_log.boss_drop_prompts = true;
         cfg.client_log.enabled = false;
-        assert!(!boss_prompts_active(&cfg, Some(&authed)));
+        assert!(!boss_prompts_active(&cfg, Some(&public_client)));
     }
 }

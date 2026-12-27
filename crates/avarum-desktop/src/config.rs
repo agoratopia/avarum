@@ -18,7 +18,6 @@ use avarum_core::push::{
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use url::Url;
 
 use crate::remnant_ocr::ScanRegionFraction;
 use crate::routes::ToolCategory;
@@ -26,12 +25,6 @@ use crate::routes::ToolCategory;
 /// Errors produced when validating or persisting [`AppConfig`].
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    /// Server URL could not be parsed or uses a disallowed scheme.
-    #[error("{0}")]
-    InvalidServerUrl(String),
-    /// Bearer token contains characters invalid in an HTTP `Authorization` header.
-    #[error("{0}")]
-    InvalidApiToken(String),
     /// GGG `POESESSID` cookie value contains characters invalid in an HTTP `Cookie` header.
     #[error("{0}")]
     InvalidSessionId(String),
@@ -55,10 +48,7 @@ impl ConfigError {
     #[must_use]
     pub fn user_message(&self) -> String {
         match self {
-            Self::InvalidServerUrl(msg)
-            | Self::InvalidApiToken(msg)
-            | Self::InvalidSessionId(msg)
-            | Self::InvalidPath(msg) => msg.clone(),
+            Self::InvalidSessionId(msg) | Self::InvalidPath(msg) => msg.clone(),
             Self::CredentialEncrypt(_) => {
                 "Could not encrypt credentials for this user account. Check Windows account protection settings."
                     .to_owned()
@@ -965,14 +955,10 @@ impl ClientLogConfig {
     }
 }
 
-/// Persistent desktop preferences and server connection settings.
+/// Persistent desktop preferences and local session settings.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// Base HTTP(S) URL of the Avarum API server (without trailing slash).
-    pub server_url: String,
-    /// Bearer token matching `API_TOKEN` on the Avarum API server.
-    pub api_token: String,
     /// Last active game selected in the sidebar.
     pub last_game: Game,
     /// Last selected league name per game.
@@ -1047,15 +1033,6 @@ where
 impl fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppConfig")
-            .field("server_url", &self.server_url)
-            .field(
-                "api_token",
-                &if self.api_token.is_empty() {
-                    "<empty>"
-                } else {
-                    "<redacted>"
-                },
-            )
             .field("last_game", &self.last_game)
             .field("last_leagues", &self.last_leagues)
             .field("budgets", &self.budgets)
@@ -1072,14 +1049,12 @@ impl fmt::Debug for AppConfig {
     }
 }
 
-/// Default public Avarum API server origin used on first launch.
-pub const DEFAULT_SERVER_URL: &str = "https://api.avarum.io";
+/// Public Avarum API server origin.
+pub const AVARUM_SERVER_URL: &str = "https://api.avarum.io";
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            server_url: DEFAULT_SERVER_URL.to_owned(),
-            api_token: String::new(),
             last_game: Game::Poe1,
             last_leagues: BTreeMap::new(),
             budgets: BTreeMap::new(),
@@ -1099,18 +1074,9 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// Returns `true` when the server URL is valid and the optional API token is header-safe.
-    pub fn is_configured(&self) -> bool {
-        normalize_server_url(&self.server_url).is_ok()
-            && validate_api_token(&self.api_token).is_ok()
-    }
-
-    /// Returns `true` when connection fields satisfy [`save_config_to`] validation
-    /// (allowing an intentionally empty `server_url` alongside valid optional credentials).
+    /// Returns `true` when connection/session fields satisfy [`save_config_to`] validation.
     pub fn has_persistable_connection_fields(&self) -> bool {
-        (self.server_url.trim().is_empty() || normalize_server_url(&self.server_url).is_ok())
-            && validate_api_token(&self.api_token).is_ok()
-            && validate_poe_session_id(&self.price_check.poe_session_id).is_ok()
+        validate_poe_session_id(&self.price_check.poe_session_id).is_ok()
     }
 
     /// Returns the remembered league for `game`, if any.
@@ -1228,27 +1194,6 @@ impl AppConfig {
     }
 }
 
-/// Validates an optional bearer API token for HTTP header safety.
-///
-/// An empty or whitespace-only string is accepted and normalized to empty so `avarum-desktop`
-/// can connect to public read-only servers without a token.
-///
-/// # Errors
-/// Returns [`ConfigError::InvalidApiToken`] if the non-empty token contains
-/// characters invalid in an HTTP `Authorization` header.
-pub fn validate_api_token(raw: &str) -> Result<String, ConfigError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(String::new());
-    }
-    if HeaderValue::from_str(&format!("Bearer {trimmed}")).is_err() {
-        return Err(ConfigError::InvalidApiToken(
-            "API token contains characters that cannot be sent in an HTTP header.".to_owned(),
-        ));
-    }
-    Ok(trimmed.to_owned())
-}
-
 /// Validates an optional GGG `POESESSID` cookie value for HTTP header safety.
 ///
 /// An empty or whitespace-only string is accepted and normalized to empty.
@@ -1269,64 +1214,6 @@ pub fn validate_poe_session_id(raw: &str) -> Result<String, ConfigError> {
         ));
     }
     Ok(trimmed.to_owned())
-}
-
-/// Validates and normalizes an Avarum API server base URL.
-///
-/// # Errors
-/// Returns [`ConfigError::InvalidServerUrl`] if the input is empty, unparseable,
-/// uses a scheme other than `http` or `https`, lacks a host, or includes a
-/// non-empty path, query string, or fragment.
-pub fn normalize_server_url(raw: &str) -> Result<String, ConfigError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(ConfigError::InvalidServerUrl(
-            "Server URL must not be empty.".to_owned(),
-        ));
-    }
-    let parsed = Url::parse(trimmed).map_err(|_| {
-        ConfigError::InvalidServerUrl(
-            "Server URL must start with http:// or https:// and include a host.".to_owned(),
-        )
-    })?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return Err(ConfigError::InvalidServerUrl(
-            "Server URL must use http:// or https:// with a valid host.".to_owned(),
-        ));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(ConfigError::InvalidServerUrl(
-            "Server URL must not include embedded credentials.".to_owned(),
-        ));
-    }
-    if parsed.scheme() == "http" && !is_loopback_host(&parsed) {
-        return Err(ConfigError::InvalidServerUrl(
-            "Remote server URLs must use https:// (http:// is allowed only for localhost, 127.0.0.1, or [::1])."
-                .to_owned(),
-        ));
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(ConfigError::InvalidServerUrl(
-            "Server URL must not contain a query string or fragment.".to_owned(),
-        ));
-    }
-    if parsed.path().chars().any(|c| c != '/') {
-        return Err(ConfigError::InvalidServerUrl(
-            "Server URL must be a base origin without a path (for example, https://api.avarum.io)."
-                .to_owned(),
-        ));
-    }
-    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
-    Ok(normalized)
-}
-
-fn is_loopback_host(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    }
 }
 
 /// Resolves the platform-standard path for `config.json`.
@@ -1354,8 +1241,6 @@ pub fn default_config_path() -> PathBuf {
 /// Secret credential field persisted in `config.json` using OS key protection on Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialField {
-    /// Avarum server bearer token (`api_token`).
-    ApiToken,
     /// Path of Exile trade session cookie (`price_check.poe_session_id`).
     PoeSessionId,
     /// Outbound `ntfy` mobile push topic (`notifications.push.ntfy_topic`).
@@ -1369,7 +1254,6 @@ impl CredentialField {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ApiToken => "API token",
             Self::PoeSessionId => "POESESSID",
             Self::NtfyTopic => "ntfy topic",
             Self::NtfyToken => "ntfy token",
@@ -1379,7 +1263,6 @@ impl CredentialField {
     /// Stable machine-readable field key used in diagnostic warning logs.
     const fn log_key(self) -> &'static str {
         match self {
-            Self::ApiToken => "api_token",
             Self::PoeSessionId => "price_check.poe_session_id",
             Self::NtfyTopic => "notifications.push.ntfy_topic",
             Self::NtfyToken => "notifications.push.ntfy_token",
@@ -1454,12 +1337,6 @@ pub fn load_config_with_recovery(path: &Path) -> Result<LoadedConfig, ConfigErro
             let mut cleared_credentials = Vec::new();
 
             decrypt_credential_field_with_recovery(
-                CredentialField::ApiToken,
-                &mut cfg.api_token,
-                &mut migrated_plaintext,
-                &mut cleared_credentials,
-            );
-            decrypt_credential_field_with_recovery(
                 CredentialField::PoeSessionId,
                 &mut cfg.price_check.poe_session_id,
                 &mut migrated_plaintext,
@@ -1479,11 +1356,6 @@ pub fn load_config_with_recovery(path: &Path) -> Result<LoadedConfig, ConfigErro
             );
 
             cfg.migrate_legacy_budgets();
-            if cfg.server_url.trim().is_empty() {
-                cfg.server_url.clear();
-            } else if let Ok(norm) = normalize_server_url(&cfg.server_url) {
-                cfg.server_url = norm;
-            }
             if let Some(region) = cfg.remnant_pricer.custom_region {
                 cfg.remnant_pricer.custom_region = Some(region.normalized());
             }
@@ -1537,26 +1409,13 @@ pub fn load_config_from(path: &Path) -> Result<AppConfig, ConfigError> {
 /// Saves `config` atomically to `path`, creating parent directories when needed.
 ///
 /// On Unix, the temporary file is created with mode `0o600` before any bytes are
-/// written so the bearer token is never world-readable.
+/// written so local secrets are never world-readable.
 ///
 /// # Errors
-/// Returns [`ConfigError`] if `config.server_url` is non-empty and invalid,
-/// credentials are invalid, or writing fails.
+/// Returns [`ConfigError`] if credentials or path overrides are invalid, or if writing fails.
 pub fn save_config_to(path: &Path, config: &AppConfig) -> Result<(), ConfigError> {
     let mut normalized = config.clone();
     normalized.migrate_legacy_budgets();
-    normalized.server_url = if config.server_url.trim().is_empty() {
-        String::new()
-    } else {
-        normalize_server_url(&config.server_url)?
-    };
-    config
-        .api_token
-        .trim()
-        .clone_into(&mut normalized.api_token);
-    if !normalized.api_token.is_empty() {
-        let _ = validate_api_token(&normalized.api_token)?;
-    }
     normalized.price_check.poe_session_id =
         validate_poe_session_id(&config.price_check.poe_session_id)?;
     normalized.price_check.roll_tolerance_pct =
@@ -1646,8 +1505,6 @@ fn validate_config_path_overrides(cfg: &AppConfig) -> Result<(), ConfigError> {
 }
 
 fn encrypt_config_secrets(persisted: &mut AppConfig) -> Result<(), ConfigError> {
-    persisted.api_token = crate::dpapi::encrypt_secret(&persisted.api_token)
-        .map_err(|e| ConfigError::CredentialEncrypt(e.to_string()))?;
     persisted.price_check.poe_session_id =
         crate::dpapi::encrypt_secret(&persisted.price_check.poe_session_id)
             .map_err(|e| ConfigError::CredentialEncrypt(e.to_string()))?;
@@ -1687,47 +1544,8 @@ mod tests {
     }
 
     #[test]
-    fn normalize_server_url_trims_and_rejects_bad_schemes() {
-        assert_eq!(
-            normalize_server_url("  https://avarum.invalid/  ").unwrap(),
-            "https://avarum.invalid"
-        );
-        assert_eq!(
-            normalize_server_url("http://127.0.0.1:4000///").unwrap(),
-            "http://127.0.0.1:4000"
-        );
-        assert_eq!(
-            normalize_server_url("http://localhost:4000/").unwrap(),
-            "http://localhost:4000"
-        );
-        assert_eq!(
-            normalize_server_url("http://[::1]:4000/").unwrap(),
-            "http://[::1]:4000"
-        );
-        assert!(normalize_server_url("").is_err());
-        assert!(normalize_server_url("ftp://avarum.invalid").is_err());
-        assert!(normalize_server_url("http://avarum.invalid").is_err());
-        assert!(normalize_server_url("http://192.168.1.50:4000").is_err());
-        assert!(normalize_server_url("https://user:pass@avarum.invalid").is_err());
-        assert!(normalize_server_url("http://user@127.0.0.1:4000").is_err());
-        assert!(normalize_server_url("https://avarum.invalid?x=1").is_err());
-        assert!(normalize_server_url("https//avarum.invalid").is_err());
-        assert!(normalize_server_url("http://https//avarum.invalid:4000").is_err());
-        assert!(normalize_server_url("https://avarum.invalid/api").is_err());
-    }
-
-    #[test]
-    fn validate_api_token_allows_empty_and_rejects_control_chars() {
-        assert_eq!(validate_api_token("  tok_123  ").unwrap(), "tok_123");
-        assert_eq!(validate_api_token("   ").unwrap(), "");
-        assert!(validate_api_token("bad\ntoken").is_err());
-        assert!(validate_api_token("bad\x07token").is_err());
-    }
-
-    #[test]
-    fn debug_redacts_api_token() {
+    fn debug_redacts_poe_session_id() {
         let cfg = AppConfig {
-            api_token: "super-secret-value".to_owned(),
             price_check: PriceCheckConfig {
                 poe_session_id: "my-secret-poesessid".to_owned(),
                 ..PriceCheckConfig::default()
@@ -1735,7 +1553,6 @@ mod tests {
             ..AppConfig::default()
         };
         let rendered = format!("{cfg:?}");
-        assert!(!rendered.contains("super-secret-value"));
         assert!(!rendered.contains("my-secret-poesessid"));
         assert!(rendered.contains("<redacted>"));
     }
@@ -1753,46 +1570,44 @@ mod tests {
     }
 
     #[test]
-    fn empty_server_url_allows_saving_non_connection_preferences() {
-        let path = temp_path("empty-server-url");
-        fs::write(&path, r#"{"server_url":""}"#).unwrap();
+    fn legacy_server_url_and_api_token_fields_load_cleanly_and_drop_on_save() {
+        let path = temp_path("legacy-server-fields");
+        fs::write(
+            &path,
+            r#"{
+                "server_url": "https://custom.avarum.invalid",
+                "api_token": "dpapi:v1:!!!not-base64!!!",
+                "last_game": "poe2",
+                "sidebar_collapsed": true,
+                "price_check": {
+                    "poe_session_id": "0123456789abcdef"
+                }
+            }"#,
+        )
+        .unwrap();
 
-        let mut loaded = load_config_from(&path).unwrap();
-        assert_eq!(loaded.server_url, "");
-        assert!(!loaded.is_configured());
-        assert!(loaded.has_persistable_connection_fields());
+        let loaded = load_config_with_recovery(&path).unwrap();
+        assert_eq!(loaded.cleared_credentials, Vec::<CredentialField>::new());
+        assert_eq!(loaded.config.last_game, Game::Poe2);
+        assert!(loaded.config.sidebar_collapsed);
+        assert_eq!(loaded.config.price_check.poe_session_id, "0123456789abcdef");
+        assert!(loaded.config.has_persistable_connection_fields());
 
-        let mut bad_token = loaded.clone();
-        bad_token.api_token = "bad\ntoken".to_owned();
-        assert!(!bad_token.has_persistable_connection_fields());
+        let mut bad_sess = loaded.config.clone();
+        bad_sess.price_check.poe_session_id = "bad cookie".to_owned();
+        assert!(!bad_sess.has_persistable_connection_fields());
 
-        loaded.sidebar_collapsed = true;
-        loaded.notifications.dnd = true;
-        loaded.price_check.close_to_tray = true;
-        save_config_to(&path, &loaded).unwrap();
+        save_config_to(&path, &loaded.config).unwrap();
+        let raw_saved = fs::read_to_string(&path).unwrap();
+        assert!(!raw_saved.contains("\"server_url\""));
+        assert!(!raw_saved.contains("\"api_token\""));
+        assert!(!raw_saved.contains("custom.avarum.invalid"));
 
         let reloaded = load_config_from(&path).unwrap();
-        assert_eq!(reloaded.server_url, "");
-        assert!(!reloaded.is_configured());
+        assert_eq!(reloaded.last_game, Game::Poe2);
         assert!(reloaded.sidebar_collapsed);
-        assert!(reloaded.notifications.dnd);
-        assert!(reloaded.price_check.close_to_tray);
+        assert_eq!(reloaded.price_check.poe_session_id, "0123456789abcdef");
 
-        // Whitespace-only server_url normalizes to empty on save.
-        let mut ws_cfg = reloaded;
-        ws_cfg.server_url = "   ".to_owned();
-        save_config_to(&path, &ws_cfg).unwrap();
-        assert_eq!(load_config_from(&path).unwrap().server_url, "");
-
-        // Non-empty invalid server_url is still rejected on save.
-        let bad_cfg = AppConfig {
-            server_url: "not-a-url".to_owned(),
-            ..AppConfig::default()
-        };
-        assert!(matches!(
-            save_config_to(&path, &bad_cfg),
-            Err(ConfigError::InvalidServerUrl(_))
-        ));
         let _ = fs::remove_file(&path);
     }
 
@@ -1802,22 +1617,9 @@ mod tests {
         let path = temp_path("roundtrip");
         let missing = load_config_from(&path).unwrap();
         assert_eq!(missing, AppConfig::default());
-        assert_eq!(missing.server_url, DEFAULT_SERVER_URL);
-        assert!(missing.is_configured());
-        let unconfigured = AppConfig {
-            server_url: String::new(),
-            ..AppConfig::default()
-        };
-        assert!(!unconfigured.is_configured());
-        let tokenless = AppConfig {
-            server_url: "https://poe.invalid:4000".to_owned(),
-            ..AppConfig::default()
-        };
-        assert!(tokenless.is_configured());
+        assert_eq!(AVARUM_SERVER_URL, "https://api.avarum.io");
 
         let mut cfg = AppConfig {
-            server_url: "https://poe.invalid:4000/".to_owned(),
-            api_token: "  secret-token  ".to_owned(),
             last_game: Game::Poe2,
             sidebar_collapsed: true,
             price_check: PriceCheckConfig {
@@ -1838,9 +1640,6 @@ mod tests {
 
         save_config_to(&path, &cfg).unwrap();
         let loaded = load_config_from(&path).unwrap();
-        assert_eq!(loaded.server_url, "https://poe.invalid:4000");
-        assert_eq!(loaded.api_token, "secret-token");
-        assert!(loaded.is_configured());
         assert_eq!(loaded.last_game, Game::Poe2);
         assert_eq!(
             loaded.remembered_league(Game::Poe2),
@@ -1994,8 +1793,6 @@ mod tests {
 
         let path = temp_path("notifications");
         let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
             notifications: NotificationConfig {
                 enabled: true,
                 dnd: true,
@@ -2083,8 +1880,6 @@ mod tests {
 
         let path = temp_path("push-config");
         let cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
             notifications: NotificationConfig {
                 push: PushNotificationConfig {
                     enabled: true,
@@ -2186,11 +1981,7 @@ mod tests {
 
         // Save/load round-trip preserves independent PoE 1 & PoE 2 profiles.
         let path = temp_path("filter-profiles");
-        let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
-            ..AppConfig::default()
-        };
+        let mut cfg = AppConfig::default();
         let mut p1 = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Strict);
         p1.pinned_league = Some("Settlers".to_owned());
         let mut p2 = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
@@ -2216,11 +2007,7 @@ mod tests {
         assert!(!legacy.is_category_collapsed(ToolCategory::Tools));
 
         let path = temp_path("collapsed-categories");
-        let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
-            ..AppConfig::default()
-        };
+        let mut cfg = AppConfig::default();
         cfg.set_category_collapsed(ToolCategory::Play, true);
         cfg.set_category_collapsed(ToolCategory::Market, true);
         cfg.set_category_collapsed(ToolCategory::Tools, true);
@@ -2269,11 +2056,7 @@ mod tests {
 
         // Save/load round-trip preserves independent PoE 1 & PoE 2 floors, including zero.
         let path = temp_path("triage-floors");
-        let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
-            ..AppConfig::default()
-        };
+        let mut cfg = AppConfig::default();
         cfg.price_check.set_triage_floor(Game::Poe1, 12.5);
         cfg.price_check.set_triage_floor(Game::Poe2, 0.0);
         save_config_to(&path, &cfg).unwrap();
@@ -2332,8 +2115,6 @@ mod tests {
 
         let path = temp_path("client-log");
         let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
             client_log: ClientLogConfig {
                 enabled: true,
                 batch_in_map: true,
@@ -2381,11 +2162,7 @@ mod tests {
     #[test]
     fn remembered_budget_gold_round_trips_per_game_and_clears() {
         let path = temp_path("budgets-gold");
-        let mut cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
-            ..AppConfig::default()
-        };
+        let mut cfg = AppConfig::default();
         assert_eq!(cfg.remembered_budget_gold(Game::Poe1), None);
         cfg.set_remembered_budget_gold(Game::Poe1, Some(" 250k "));
         cfg.set_remembered_budget_gold(Game::Poe2, Some("1.5m"));
@@ -2452,8 +2229,6 @@ mod tests {
     fn notification_custom_hud_position_round_trips_and_resets() {
         let path = temp_path("hud-custom-pos");
         let cfg = AppConfig {
-            server_url: "http://127.0.0.1:4000".to_owned(),
-            api_token: "tok".to_owned(),
             notifications: NotificationConfig {
                 hud_corner: HudCorner::BottomLeft,
                 hud_custom_position: Some(HudCustomPosition {
@@ -2600,12 +2375,8 @@ mod tests {
         fs::write(&path, raw_json).unwrap();
 
         let loaded = load_config_with_recovery(&path).unwrap();
-        assert_eq!(
-            loaded.cleared_credentials,
-            vec![CredentialField::ApiToken, CredentialField::NtfyToken]
-        );
+        assert_eq!(loaded.cleared_credentials, vec![CredentialField::NtfyToken]);
         // Failed secret fields are cleared individually.
-        assert_eq!(loaded.config.api_token, "");
         assert_eq!(loaded.config.notifications.push.ntfy_token, "");
         // Other decryptable secrets remain intact.
         assert_eq!(
@@ -2617,7 +2388,6 @@ mod tests {
             "avarum-kept-topic-1234"
         );
         // All non-secret user settings (hotkeys, filter themes, HUD layout, log paths, budgets) survive.
-        assert_eq!(loaded.config.server_url, "https://api.avarum.io");
         assert_eq!(loaded.config.last_game, Game::Poe2);
         assert_eq!(
             loaded.config.remembered_league(Game::Poe2),
@@ -2671,8 +2441,11 @@ mod tests {
         let single_msg = format_cleared_credentials_warning(&[CredentialField::PoeSessionId]);
         assert!(single_msg.contains("POESESSID"));
         assert!(single_msg.contains("preserved"));
-        let multi_msg = format_cleared_credentials_warning(&loaded.cleared_credentials);
-        assert!(multi_msg.contains("API token"));
+        let multi_msg = format_cleared_credentials_warning(&[
+            CredentialField::PoeSessionId,
+            CredentialField::NtfyToken,
+        ]);
+        assert!(multi_msg.contains("POESESSID"));
         assert!(multi_msg.contains("ntfy token"));
         assert!(multi_msg.contains("preserved"));
 
@@ -2711,7 +2484,6 @@ mod tests {
             loaded.cleared_credentials,
             vec![CredentialField::PoeSessionId, CredentialField::NtfyTopic]
         );
-        assert_eq!(loaded.config.api_token, "kept-api-token");
         assert_eq!(loaded.config.price_check.poe_session_id, "");
         assert_eq!(loaded.config.notifications.push.ntfy_topic, "");
         assert_eq!(loaded.config.notifications.push.ntfy_token, "tk_kept_token");
@@ -2746,7 +2518,6 @@ mod tests {
 
         // Loading transparently returns decrypted plaintext and re-saves encrypted.
         let loaded = load_config_from(&path).unwrap();
-        assert_eq!(loaded.api_token, "legacy-bearer-token");
         assert_eq!(loaded.price_check.poe_session_id, "legacy-poesessid-value");
         assert_eq!(
             loaded.notifications.push.ntfy_topic,
@@ -2759,14 +2530,13 @@ mod tests {
 
         let on_disk = fs::read_to_string(&path).unwrap();
         assert!(!on_disk.contains("legacy-bearer-token"));
+        assert!(!on_disk.contains("\"api_token\""));
+        assert!(!on_disk.contains("\"server_url\""));
         assert!(!on_disk.contains("legacy-poesessid-value"));
         assert!(!on_disk.contains("avarum-legacytopic1234567890"));
         assert!(!on_disk.contains("tk_legacy_ntfy_secret"));
 
         let parsed_raw: serde_json::Value = serde_json::from_str(&on_disk).unwrap();
-        assert!(crate::dpapi::is_encrypted_secret(
-            parsed_raw["api_token"].as_str().unwrap()
-        ));
         assert!(crate::dpapi::is_encrypted_secret(
             parsed_raw["price_check"]["poe_session_id"]
                 .as_str()
@@ -2783,9 +2553,8 @@ mod tests {
                 .unwrap()
         ));
 
-        // Subsequent load decrypts all four envelopes cleanly.
+        // Subsequent load decrypts all three envelopes cleanly.
         let reloaded = load_config_from(&path).unwrap();
-        assert_eq!(reloaded.api_token, "legacy-bearer-token");
         assert_eq!(
             reloaded.price_check.poe_session_id,
             "legacy-poesessid-value"

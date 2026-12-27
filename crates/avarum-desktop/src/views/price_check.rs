@@ -839,8 +839,7 @@ pub fn PriceCheckView(
     let analyze_raw = use_callback(move |raw: String| {
         let Some(active_lg) = league_sig.peek().clone() else {
             paste_error.set(Some(
-                "Connect to the Avarum server in Settings to select an active league first."
-                    .to_owned(),
+                "Waiting for an active league from api.avarum.io.".to_owned(),
             ));
             return;
         };
