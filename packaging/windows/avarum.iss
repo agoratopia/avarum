@@ -84,8 +84,63 @@ Name: "{autodesktop}\Avarum"; Filename: "{app}\avarum.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\avarum.exe"; Description: "{cm:LaunchProgram,Avarum}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\avarum.exe"; Flags: nowait postinstall runasoriginaluser; Check: ShouldRelaunchAfterSilentInstall
 
 [Code]
+const
+  SYNCHRONIZE = $00100000;
+  WAIT_PARENT_TIMEOUT_MS = 15000;
+
+function OpenProcess(dwDesiredAccess: DWORD; bInheritHandle: BOOL; dwProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall setuponly';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall setuponly';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+function HasCmdLineFlag(const Flag: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), Flag) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function ShouldRelaunchAfterSilentInstall: Boolean;
+begin
+  Result := WizardSilent() and HasCmdLineFlag('/RELAUNCH');
+end;
+
+function InitializeSetup(): Boolean;
+var
+  PidText: string;
+  Pid: Int64;
+  ProcHandle: THandle;
+begin
+  PidText := Trim(ExpandConstant('{param:WAITPID|}'));
+  Pid := StrToInt64Def(PidText, 0);
+  if (Pid > 0) and (Pid <= 4294967295) then
+  begin
+    ProcHandle := OpenProcess(SYNCHRONIZE, False, Pid);
+    if ProcHandle <> 0 then
+    begin
+      try
+        WaitForSingleObject(ProcHandle, WAIT_PARENT_TIMEOUT_MS);
+      finally
+        CloseHandle(ProcHandle);
+      end;
+    end;
+  end;
+  Result := True;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDataDir: string;

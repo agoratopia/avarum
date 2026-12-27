@@ -1,0 +1,20 @@
+[package]
+name = "avarum-release-tool"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+avarum-core.workspace = true
+base64.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

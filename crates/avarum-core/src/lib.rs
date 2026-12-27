@@ -47,6 +47,7 @@ pub mod tainted_fusing;
 pub mod trade_data;
 pub mod trade_query;
 pub mod unid_unique;
+pub mod update;
 pub mod watchlist;
 
 use std::fmt;
@@ -734,6 +735,16 @@ pub fn parse_semver_core(raw: &str) -> Option<(u64, u64, u64, bool)> {
 #[must_use]
 pub fn normalize_semver(raw: &str) -> Option<String> {
     parse_semver(raw).map(|p| p.normalized.to_owned())
+}
+
+/// Compares two valid semver strings according to semver 2.0.0 precedence.
+///
+/// Returns `None` if either string is not valid semver.
+#[must_use]
+pub fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let pa = parse_semver(a)?;
+    let pb = parse_semver(b)?;
+    Some(cmp_semver(&pa, &pb))
 }
 
 /// Returns `true` when both `current` and `min_required` parse as valid semver
