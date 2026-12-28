@@ -868,8 +868,8 @@ mod tests {
     }
 
     #[test]
-    fn all_seven_themes_compile_cleanly_for_both_games() {
-        assert_eq!(FilterTheme::ALL.len(), 7);
+    fn all_five_themes_compile_cleanly_for_both_games() {
+        assert_eq!(FilterTheme::ALL.len(), 5);
         let p1_board = sample_poe1_board(true);
         let p2_board = sample_poe2_board(true);
 
@@ -1759,6 +1759,8 @@ mod tests {
             assert_ne!(pal.gem_prestige.border, pal.gems.a.border);
             assert_ne!(pal.map_pinnacle.border, pal.maps.a.border);
             assert_ne!(pal.map_special.border, pal.maps.b.border);
+            assert_ne!(pal.gear_rare.text, pal.currency.c.text);
+            assert_ne!(pal.gear_rare.border, pal.currency.c.border);
         }
     }
 
