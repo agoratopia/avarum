@@ -2,6 +2,7 @@
 
 pub mod charts;
 pub mod chrome;
+pub mod config_controls;
 pub mod faustus_ratio;
 pub mod floor_verify_panel;
 pub mod glyphs;

@@ -91,6 +91,18 @@ pub const DEFAULT_TRIAGE_FLOOR_POE1: f64 = 5.0;
 /// Default minimum base-currency total value (`ex`) for PoE 2 Workbench triage.
 pub const DEFAULT_TRIAGE_FLOOR_POE2: f64 = 5.0;
 
+/// Current onboarding schema version persisted in [`OnboardingConfig::version`].
+pub const ONBOARDING_SCHEMA_VERSION: u32 = 1;
+
+/// Initial v1 onboarding step keys seeded as completed for pre-onboarding configs.
+pub const INITIAL_V1_ONBOARDING_STEP_IDS: &[&str] = &[
+    "price_check",
+    "client_log",
+    "remnant_ocr",
+    "notifications",
+    "loot_filter",
+];
+
 const fn default_triage_floor_poe1() -> f64 {
     DEFAULT_TRIAGE_FLOOR_POE1
 }
@@ -969,6 +981,64 @@ impl Default for UpdaterConfig {
     }
 }
 
+/// First-run onboarding completion tracking.
+///
+/// Tracks the schema version and stable string step IDs that have been
+/// completed or skipped so future steps (such as Discord login) can prompt
+/// returning users individually without re-running the full wizard.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnboardingConfig {
+    /// Onboarding schema version last persisted by the client.
+    pub version: u32,
+    /// Stable step IDs completed or skipped by the user.
+    pub completed_steps: BTreeSet<String>,
+}
+
+impl OnboardingConfig {
+    /// Returns a fresh incomplete onboarding state for brand-new installs.
+    #[must_use]
+    pub fn new_incomplete() -> Self {
+        Self {
+            version: ONBOARDING_SCHEMA_VERSION,
+            completed_steps: BTreeSet::new(),
+        }
+    }
+
+    /// Returns a completed v1 state seeded for existing pre-onboarding installs.
+    #[must_use]
+    pub fn legacy_v1_completed() -> Self {
+        let mut completed_steps = BTreeSet::new();
+        for key in INITIAL_V1_ONBOARDING_STEP_IDS {
+            completed_steps.insert((*key).to_owned());
+        }
+        Self {
+            version: ONBOARDING_SCHEMA_VERSION,
+            completed_steps,
+        }
+    }
+
+    /// Returns `true` when `step_key` has already been completed or skipped.
+    #[must_use]
+    pub fn is_step_completed(&self, step_key: &str) -> bool {
+        self.completed_steps.contains(step_key)
+    }
+
+    /// Marks `step_key` completed and updates the schema version.
+    pub fn mark_completed(&mut self, step_key: &str) {
+        self.version = self.version.max(ONBOARDING_SCHEMA_VERSION);
+        self.completed_steps.insert(step_key.to_owned());
+    }
+
+    /// Marks every key in `step_keys` completed and updates the schema version.
+    pub fn mark_all_completed<'a>(&mut self, step_keys: impl IntoIterator<Item = &'a str>) {
+        self.version = self.version.max(ONBOARDING_SCHEMA_VERSION);
+        for key in step_keys {
+            self.completed_steps.insert(key.to_owned());
+        }
+    }
+}
+
 /// Persistent desktop preferences and local session settings.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1009,6 +1079,10 @@ pub struct AppConfig {
     /// Per-game standalone loot filter profile (`Game::Poe1`, `Game::Poe2`).
     #[serde(default, deserialize_with = "deserialize_filter_profiles")]
     pub filter_profiles: BTreeMap<Game, FilterProfile>,
+    /// First-run onboarding completion state (`None` only when deserializing a
+    /// pre-onboarding `config.json` that predates this field).
+    #[serde(default)]
+    pub onboarding: Option<OnboardingConfig>,
 }
 
 /// Deserializes `filter_profiles` so partial per-game JSON objects (for example a
@@ -1062,6 +1136,7 @@ impl fmt::Debug for AppConfig {
             .field("client_log", &self.client_log)
             .field("updater", &self.updater)
             .field("filter_profiles", &self.filter_profiles)
+            .field("onboarding", &self.onboarding)
             .finish_non_exhaustive()
     }
 }
@@ -1087,11 +1162,26 @@ impl Default for AppConfig {
             client_log: ClientLogConfig::default(),
             updater: UpdaterConfig::default(),
             filter_profiles: BTreeMap::new(),
+            onboarding: Some(OnboardingConfig::new_incomplete()),
         }
     }
 }
 
 impl AppConfig {
+    /// Returns the effective onboarding completion state.
+    #[must_use]
+    pub fn onboarding_state(&self) -> OnboardingConfig {
+        self.onboarding
+            .clone()
+            .unwrap_or_else(OnboardingConfig::new_incomplete)
+    }
+
+    /// Returns a mutable handle to the onboarding completion state, initializing it if absent.
+    pub fn onboarding_mut(&mut self) -> &mut OnboardingConfig {
+        self.onboarding
+            .get_or_insert_with(OnboardingConfig::new_incomplete)
+    }
+
     /// Returns `true` when connection/session fields satisfy [`save_config_to`] validation.
     pub fn has_persistable_connection_fields(&self) -> bool {
         validate_poe_session_id(&self.price_check.poe_session_id).is_ok()
@@ -1295,6 +1385,8 @@ pub struct LoadedConfig {
     pub config: AppConfig,
     /// Secret fields whose DPAPI envelopes failed to decrypt and were cleared individually.
     pub cleared_credentials: Vec<CredentialField>,
+    /// Whether `config.json` already existed on disk before this load.
+    pub existed: bool,
 }
 
 /// Formats a plain-sentence warning listing the credential fields cleared during
@@ -1385,6 +1477,9 @@ pub fn load_config_with_recovery(path: &Path) -> Result<LoadedConfig, ConfigErro
             cfg.collapsed_categories.remove(ToolCategory::Play.key());
             cfg.price_check.triage_floor_poe1 = cfg.price_check.triage_floor(Game::Poe1);
             cfg.price_check.triage_floor_poe2 = cfg.price_check.triage_floor(Game::Poe2);
+            if cfg.onboarding.is_none() {
+                cfg.onboarding = Some(OnboardingConfig::legacy_v1_completed());
+            }
 
             // Only auto-migrate plaintext secrets to DPAPI when every stored
             // secret decrypted cleanly so recovery loads never overwrite the
@@ -1402,11 +1497,13 @@ pub fn load_config_with_recovery(path: &Path) -> Result<LoadedConfig, ConfigErro
             Ok(LoadedConfig {
                 config: cfg,
                 cleared_credentials,
+                existed: true,
             })
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(LoadedConfig {
             config: AppConfig::default(),
             cleared_credentials: Vec::new(),
+            existed: false,
         }),
         Err(err) => Err(ConfigError::Io(err)),
     }
@@ -2619,5 +2716,53 @@ mod tests {
         let disabled: AppConfig =
             serde_json::from_str(r#"{"updater":{"auto_update":false}}"#).expect("parse disabled");
         assert!(!disabled.updater.auto_update);
+    }
+
+    #[test]
+    fn missing_config_starts_with_incomplete_onboarding() {
+        let path = temp_path("onboarding-fresh");
+        let loaded = load_config_with_recovery(&path).unwrap();
+        assert!(!loaded.existed);
+        let ob = loaded.config.onboarding_state();
+        assert_eq!(ob.version, ONBOARDING_SCHEMA_VERSION);
+        assert!(ob.completed_steps.is_empty());
+    }
+
+    #[test]
+    fn pre_onboarding_config_seeds_v1_steps_as_completed() {
+        let path = temp_path("onboarding-legacy");
+        fs::write(&path, r#"{"last_game":"poe2"}"#).unwrap();
+
+        let loaded = load_config_with_recovery(&path).unwrap();
+        assert!(loaded.existed);
+        let ob = loaded.config.onboarding_state();
+        assert_eq!(ob.version, ONBOARDING_SCHEMA_VERSION);
+        for key in INITIAL_V1_ONBOARDING_STEP_IDS {
+            assert!(
+                ob.is_step_completed(key),
+                "expected legacy config to mark {key} completed"
+            );
+        }
+        assert!(!ob.is_step_completed("discord_auth"));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn partial_onboarding_progress_round_trips_without_legacy_override() {
+        let path = temp_path("onboarding-partial");
+        let mut cfg = AppConfig::default();
+        cfg.onboarding_mut().mark_completed("price_check");
+        save_config_to(&path, &cfg).unwrap();
+
+        let loaded = load_config_with_recovery(&path).unwrap();
+        assert!(loaded.existed);
+        let ob = loaded.config.onboarding_state();
+        assert_eq!(ob.version, ONBOARDING_SCHEMA_VERSION);
+        assert!(ob.is_step_completed("price_check"));
+        assert!(!ob.is_step_completed("client_log"));
+        assert!(!ob.is_step_completed("loot_filter"));
+
+        let _ = fs::remove_file(&path);
     }
 }
