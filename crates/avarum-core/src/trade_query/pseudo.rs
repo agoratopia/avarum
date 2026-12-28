@@ -1110,9 +1110,49 @@ const fn weighted_kind_stat_types(kind: ModKind, game: Game) -> &'static [&'stat
     }
 }
 
+fn is_jewellery_rarity_implicit_slot(item: &ParsedItem) -> bool {
+    matches!(item.item_class.as_str(), "Rings" | "Amulets")
+}
+
+/// Selects only the stat types that can plausibly contribute to a weighted-sum
+/// pseudo for `item`, omitting dead `enchant` (corrupted Vaal enchants unless
+/// the item itself has one) and non-jewellery `implicit` rarity lines to keep
+/// GGG trade queries well below complexity limits.
+fn weighted_stat_types_for_candidate(
+    item: &ParsedItem,
+    cand: &PseudoCandidate,
+    templates: &[(&str, f64)],
+    used_sources: &HashSet<(ModKind, &'static str)>,
+    game: Game,
+) -> Vec<&'static str> {
+    let has_source_kind = |target: ModKind| {
+        templates
+            .iter()
+            .any(|&(tmpl, _)| used_sources.contains(&(target, tmpl)))
+    };
+    let include_enchant =
+        has_source_kind(ModKind::Enchant) || (game == Game::Poe1 && has_source_kind(ModKind::Rune));
+    let include_implicit = match (game, cand.kind) {
+        (Game::Poe2, PseudoKind::TotalRarity) => {
+            is_jewellery_rarity_implicit_slot(item) || has_source_kind(ModKind::Implicit)
+        }
+        _ => true,
+    };
+    weighted_pseudo_stat_types(game)
+        .iter()
+        .copied()
+        .filter(|&ty| match ty {
+            "enchant" => include_enchant,
+            "implicit" => include_implicit,
+            _ => true,
+        })
+        .collect()
+}
+
 /// Resolves a curated pseudo candidate to either a native catalog `pseudo.*` ID
 /// or a PoE 2 weighted-sum term set when native pseudos are absent.
 pub(super) fn resolve_pseudo_target(
+    item: &ParsedItem,
     cand: &PseudoCandidate,
     used_sources: &HashSet<(ModKind, &'static str)>,
     stat_index: &StatIndex,
@@ -1129,8 +1169,9 @@ pub(super) fn resolve_pseudo_target(
     }
     let templates = weighted_templates_for_pseudo(cand.kind, game);
     if !templates.is_empty() && !stat_index.is_empty() {
-        let stat_types = weighted_pseudo_stat_types(game);
-        let terms = stat_index.resolve_weighted_terms(templates, stat_types);
+        let stat_types =
+            weighted_stat_types_for_candidate(item, cand, templates, used_sources, game);
+        let terms = stat_index.resolve_weighted_terms(templates, &stat_types);
         if terms.is_empty() {
             return None;
         }

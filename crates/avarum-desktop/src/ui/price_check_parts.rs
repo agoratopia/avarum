@@ -2352,6 +2352,11 @@ fn normalize_zero(v: f64) -> f64 {
     if v == 0.0 { 0.0 } else { v }
 }
 
+/// Counts enabled non-pseudo modifier rows for the Mods section header.
+fn active_regular_mod_count(mods: &[ModFilter]) -> usize {
+    mods.iter().filter(|m| !m.is_pseudo && m.enabled).count()
+}
+
 /// Disables all modifier and pseudo-modifier filters while leaving item-property filters intact.
 pub fn clear_all_mod_filters(filters: &ActiveFilters) -> ActiveFilters {
     let mut next = filters.clone();
@@ -2665,7 +2670,8 @@ pub fn ModFilterDeck(
         .enumerate()
         .filter_map(|(i, m)| (!m.is_pseudo).then_some(i))
         .collect();
-    let active_mod_count = filters.mods.iter().filter(|m| m.enabled).count();
+    let regular_active_mod_count = active_regular_mod_count(&filters.mods);
+    let has_active_mod_or_pseudo = filters.mods.iter().any(|m| m.enabled);
     let has_mappable_mods =
         filters.mods.iter().any(ModFilter::is_searchable) || !eq_specs.is_empty();
     let can_loosen = has_loosable_bounds(&filters);
@@ -3805,10 +3811,10 @@ pub fn ModFilterDeck(
                             class: "label-sc",
                             "Mods"
                         }
-                        if active_mod_count > 0 {
+                        if regular_active_mod_count > 0 {
                             span {
                                 class: "nums text-xs text-muted",
-                                "· {active_mod_count} active"
+                                "· {regular_active_mod_count} active"
                             }
                         }
                         if !catalog_loaded {
@@ -3843,7 +3849,7 @@ pub fn ModFilterDeck(
                                 "-10%"
                             }
                         }
-                        if active_mod_count > 0 {
+                        if has_active_mod_or_pseudo {
                             button {
                                 r#type: "button",
                                 class: "inline-action-btn",
@@ -7342,5 +7348,61 @@ Item Level: 86
         let summary = summarize_property_filters(&filters);
         assert!(summary.contains("3S"), "summary={summary}");
         assert!(summary.contains("Q ≥ 24%"), "summary={summary}");
+    }
+
+    #[test]
+    fn active_regular_mod_count_excludes_pseudos_while_clear_resets_both() {
+        let mk = |id: usize, is_pseudo: bool, enabled: bool| ModFilter {
+            id,
+            stat_id: Some(format!("stat_{id}")),
+            alt_stat_ids: Vec::new(),
+            option_id: None,
+            label: format!("Mod {id}"),
+            kind: avarum_core::item_parser::ModKind::Explicit,
+            tier_badge: if is_pseudo { "PS" } else { "P1" }.to_owned(),
+            roll_percentile: None,
+            roll_range: None,
+            rolled_value: Some(10.0),
+            enabled,
+            min: Some(8.0),
+            max: None,
+            is_pseudo,
+            weighted_terms: Vec::new(),
+        };
+
+        let helmet = avarum_core::item_parser::parse_item_text(
+            "Item Class: Helmets\nRarity: Rare\nRage Veil\nGuardian Greathelm\n--------\nItem Level: 82",
+        )
+        .unwrap();
+        let idx = avarum_core::trade_query::StatIndex::from_catalog(
+            &avarum_core::price_check::TradeCatalogResponse {
+                game: Game::Poe2,
+                updated_at: None,
+                stats: Vec::new(),
+                items: Vec::new(),
+                currencies: Vec::new(),
+            },
+        );
+        let mut filters = avarum_core::trade_query::build_smart_filters(
+            &helmet,
+            &idx,
+            Game::Poe2,
+            DEFAULT_ROLL_TOLERANCE_PCT,
+        );
+        filters.mods = vec![
+            mk(0, true, true),
+            mk(1, true, true),
+            mk(2, false, false),
+            mk(3, false, false),
+        ];
+        assert_eq!(active_regular_mod_count(&filters.mods), 0);
+        assert!(filters.mods.iter().any(|m| m.enabled));
+
+        filters.mods[2].enabled = true;
+        assert_eq!(active_regular_mod_count(&filters.mods), 1);
+
+        let cleared = clear_all_mod_filters(&filters);
+        assert_eq!(active_regular_mod_count(&cleared.mods), 0);
+        assert!(cleared.mods.iter().all(|m| !m.enabled));
     }
 }
