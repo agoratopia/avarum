@@ -7,6 +7,7 @@ use crate::poe2_triage::{
     is_sekhema_relic_item, relic_mod_priority_rank, tablet_mod_priority_rank,
 };
 
+use super::desirability::{ModDesirability, gear_mod_desirability};
 use super::smart_filters::{
     is_discrete_tier_mod, is_ilvl_crafting_base, is_locked_tablet_uses, is_tablet_item_class,
 };
@@ -366,6 +367,7 @@ pub(super) fn parsed_tier_number(badge: &str) -> u8 {
 /// `0`-result relaxation while preserving identity mods (`Fractured`, locked
 /// `Enchant`s, and the final remaining active mod).
 fn pick_weakest_droppable_mod_index(
+    item: &ParsedItem,
     mods: &[ModFilter],
     is_cluster: bool,
     is_tablet: bool,
@@ -392,7 +394,8 @@ fn pick_weakest_droppable_mod_index(
         .max_by(|(idx_a, a), (idx_b, b)| {
             // Higher sort key = lower priority = drop first:
             // 1. On Precursor Tablets and Sekhema Relics, drop lower-priority
-            //    synergy mods before core value multipliers.
+            //    synergy mods before core value multipliers; on regular gear,
+            //    drop Low/Standard desirability mods before High-value stats.
             // 2. Drop individual explicit/implicit mods before broad pseudo totals.
             // 3. Drop higher tier numbers (T2/T3/unknown) before T1.
             // 4. Drop lower roll percentiles first.
@@ -402,6 +405,18 @@ fn pick_weakest_droppable_mod_index(
                     tablet_mod_priority_rank(&m.label.to_ascii_lowercase())
                 } else if is_relic && m.kind == ModKind::Explicit {
                     relic_mod_priority_rank(&m.label.to_ascii_lowercase())
+                } else if is_cluster && m.kind == ModKind::Explicit {
+                    u8::from(
+                        !m.label
+                            .to_ascii_lowercase()
+                            .starts_with("1 added passive skill is "),
+                    )
+                } else if !m.is_pseudo {
+                    match gear_mod_desirability(item, &m.label.to_ascii_lowercase()) {
+                        ModDesirability::High => 0,
+                        ModDesirability::Standard => 1,
+                        ModDesirability::Low => 2,
+                    }
                 } else {
                     0
                 };
@@ -479,6 +494,7 @@ pub fn relax_filters_for_empty_search(
 
     if (active_mapped >= 4 || !changed_so_far)
         && let Some(drop_idx) = pick_weakest_droppable_mod_index(
+            item,
             &next.mods,
             is_cluster,
             is_tablet_item_class(&item.item_class),

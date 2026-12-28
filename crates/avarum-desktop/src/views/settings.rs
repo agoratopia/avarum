@@ -2161,10 +2161,17 @@ pub fn SettingsView(
                                         // Roll Min % row
                                         div { class: "border-b border-hairline-row",
                                             div { class: "settings-row border-b-0",
-                                                label {
-                                                    r#for: "settings-pc-tolerance",
-                                                    class: "font-nums text-[13px] text-value",
-                                                    "Roll Min %"
+                                                div { class: "flex items-center gap-1.5",
+                                                    label {
+                                                        r#for: "settings-pc-tolerance",
+                                                        class: "font-nums text-[13px] text-value",
+                                                        "Roll Min %"
+                                                    }
+                                                    Tip {
+                                                        label: "About Roll Min %".to_owned(),
+                                                        detail: "Default minimum percentage for uniques, pseudo-mods, equipment totals, and Ctrl+C copies. Non-unique mods with parsed tier ranges default to their tier floor.".to_owned(),
+                                                        icon: Some(GlyphKind::Info),
+                                                    }
                                                 }
                                                 input {
                                                     id: "settings-pc-tolerance",

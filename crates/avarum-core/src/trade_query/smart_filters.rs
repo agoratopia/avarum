@@ -7,14 +7,15 @@ use crate::poe2_triage::{
     is_sekhema_relic_item, relic_mod_priority_rank, tablet_mod_priority_rank,
 };
 
+use super::desirability::{ModDesirability, gear_mod_desirability};
 use super::payload::map_item_class_to_trade_category;
 use super::pseudo::{
     ActiveDefenceCoverage, IndividualModMeta, PseudoKind, build_pseudo_candidates,
     contains_ascii_word, contributes_to_dual_ele_chaos_res, contributes_to_pseudo_attrs,
     contributes_to_pseudo_flat_es, contributes_to_pseudo_life, contributes_to_pseudo_rarity,
-    contributes_to_pure_chaos_res, contributes_to_pure_ele_res, detect_multi_source_pseudos,
-    has_armour_defences, is_local_defence_mod_covered, is_local_weapon_mod_covered,
-    is_non_local_scope_phrase, resolve_pseudo_target,
+    contributes_to_pure_chaos_res, contributes_to_pure_ele_res, contributes_to_pure_strength,
+    detect_multi_source_pseudos, has_armour_defences, is_local_defence_mod_covered,
+    is_local_weapon_mod_covered, is_non_local_scope_phrase, resolve_pseudo_target,
 };
 use super::relax::default_price_currency_for_game;
 use super::stat_index::{StatIndex, normalize_mod_template, skip_number};
@@ -517,43 +518,55 @@ pub fn build_smart_filters(
             .unwrap_or_else(|| active_mod.kind.short_code().to_owned());
         let roll_percentile = active_mod.tier.as_ref().and_then(|t| t.roll_percentile);
 
+        let armour_defences = item.defences.as_ref();
+        let is_rare_armour = item.rarity == ItemRarity::Rare && armour_defences.is_some();
+        let defence_coverage = ActiveDefenceCoverage(
+            if min_es.is_some()
+                || (is_rare_armour
+                    && armour_defences.is_some_and(|d| d.energy_shield.is_some_and(|v| v > 0)))
+            {
+                ActiveDefenceCoverage::ENERGY_SHIELD
+            } else {
+                0
+            } | if min_armour.is_some()
+                || (is_rare_armour
+                    && armour_defences.is_some_and(|d| d.armour.is_some_and(|v| v > 0)))
+            {
+                ActiveDefenceCoverage::ARMOUR
+            } else {
+                0
+            } | if min_evasion.is_some()
+                || (is_rare_armour
+                    && armour_defences.is_some_and(|d| d.evasion.is_some_and(|v| v > 0)))
+            {
+                ActiveDefenceCoverage::EVASION
+            } else {
+                0
+            } | if min_ward.is_some()
+                || (is_rare_armour
+                    && armour_defences.is_some_and(|d| d.ward.is_some_and(|v| v > 0)))
+            {
+                ActiveDefenceCoverage::WARD
+            } else {
+                0
+            } | if min_spirit.is_some() {
+                ActiveDefenceCoverage::SPIRIT
+            } else {
+                0
+            },
+        );
+
         let covered_by_aggregate = (pseudo_covers_ele_res && contributes_to_pure_ele_res(&lower))
             || (pseudo_covers_chaos_res && contributes_to_pure_chaos_res(&lower))
             || (pseudo_covers_ele_res
                 && pseudo_covers_chaos_res
                 && contributes_to_dual_ele_chaos_res(&lower))
-            || (pseudo_covers_life && contributes_to_pseudo_life(&lower))
+            || (pseudo_covers_life
+                && (contributes_to_pseudo_life(&lower) || contributes_to_pure_strength(&lower)))
             || (pseudo_covers_flat_es && contributes_to_pseudo_flat_es(&lower))
             || (pseudo_covers_rarity && contributes_to_pseudo_rarity(&lower))
             || (pseudo_covers_attrs && contributes_to_pseudo_attrs(&lower))
-            || is_local_defence_mod_covered(
-                item,
-                &lower,
-                matched.as_ref(),
-                ActiveDefenceCoverage(
-                    if min_es.is_some() {
-                        ActiveDefenceCoverage::ENERGY_SHIELD
-                    } else {
-                        0
-                    } | if min_armour.is_some() {
-                        ActiveDefenceCoverage::ARMOUR
-                    } else {
-                        0
-                    } | if min_evasion.is_some() {
-                        ActiveDefenceCoverage::EVASION
-                    } else {
-                        0
-                    } | if min_ward.is_some() {
-                        ActiveDefenceCoverage::WARD
-                    } else {
-                        0
-                    } | if min_spirit.is_some() {
-                        ActiveDefenceCoverage::SPIRIT
-                    } else {
-                        0
-                    },
-                ),
-            )
+            || is_local_defence_mod_covered(item, &lower, matched.as_ref(), defence_coverage)
             || is_local_weapon_mod_covered(
                 item,
                 &lower,
@@ -578,6 +591,8 @@ pub fn build_smart_filters(
                 active_mod.kind,
                 &lower,
                 rolled_value,
+                roll_range,
+                item.rarity != ItemRarity::Unique,
                 has_neg_placeholder,
                 tolerance,
                 is_tablet_item_class(&item.item_class)
@@ -879,7 +894,12 @@ fn should_auto_enable_mod(
             {
                 return true;
             }
-            m.tier.as_ref().and_then(|t| t.tier).is_some_and(|t| t <= 2)
+            let tier = m.tier.as_ref().and_then(|t| t.tier);
+            match gear_mod_desirability(item, lower) {
+                ModDesirability::High => tier.is_some_and(|t| t <= 2),
+                ModDesirability::Standard => tier.is_some_and(|t| t <= 1),
+                ModDesirability::Low => false,
+            }
         }
         _ => false,
     }
@@ -1057,12 +1077,43 @@ pub(super) fn is_discrete_tier_mod(lower: &str) -> bool {
         || lower.contains("pierce ")
 }
 
-/// Computes initial `(min, max)` trade filter bounds for a modifier roll under
-/// `tolerance`, preserving exact discrete tiers, tablet uses, and negative rolls.
+fn tier_floor_for_positive(roll_range: Option<(f64, f64)>, abs_val: f64) -> Option<f64> {
+    let (r0, r1) = roll_range?;
+    let (min_r, max_r) = (r0.min(r1), r0.max(r1));
+    (min_r.is_finite()
+        && max_r.is_finite()
+        && min_r > 0.0
+        && min_r <= abs_val + 1e-6
+        && abs_val <= max_r + 1e-6)
+        .then(|| min_r.min(abs_val))
+}
+
+fn tier_ceiling_for_negative(roll_range: Option<(f64, f64)>, val: f64) -> Option<f64> {
+    let (r0, r1) = roll_range?;
+    let (min_r, max_r) = (r0.min(r1), r0.max(r1));
+    (min_r.is_finite()
+        && max_r.is_finite()
+        && max_r < 0.0
+        && min_r - 1e-6 <= val
+        && val <= max_r + 1e-6)
+        .then(|| max_r.max(val))
+}
+
+/// Computes initial `(min, max)` trade filter bounds for a modifier roll.
+///
+/// For non-unique items carrying a parsed tier roll bracket (`roll_range`),
+/// defaults to the bracket floor (or bracket ceiling for negative `+#` rolls)
+/// when the rolled value falls within the bracket, avoiding flat percentage
+/// downgrades into lower tiers while falling back to percentage `tolerance`
+/// for uniques, pseudo-mods, out-of-bracket rolls (such as Sanctified or
+/// Reflecting Mist items), and copies without tier ranges.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_mod_filter_bounds(
     kind: ModKind,
     lower: &str,
     rolled_value: Option<f64>,
+    roll_range: Option<(f64, f64)>,
+    use_tier_floor: bool,
     has_neg_placeholder: bool,
     tolerance: f64,
     is_tablet: bool,
@@ -1087,6 +1138,13 @@ pub(super) fn compute_mod_filter_bounds(
         let lo = if is_whole && (abs_val <= 3.0 || (abs_val <= 10.0 && is_discrete_tier_mod(lower)))
         {
             abs_val.round()
+        } else if use_tier_floor
+            && let Some(mut floor_val) = tier_floor_for_positive(roll_range, abs_val)
+        {
+            if is_tablet && abs_val >= 1.0 {
+                floor_val = floor_val.max(1.0);
+            }
+            floor_val
         } else if abs_val > 0.0 && abs_val < 1.0 {
             ((abs_val * tolerance * 10.0).floor() / 10.0)
                 .max(0.1)
@@ -1102,7 +1160,13 @@ pub(super) fn compute_mod_filter_bounds(
     } else {
         // Negative roll on a `+#` stat (e.g. Kalandra reflected ring or Ventor's Gamble):
         // bound with `max` so searches match equally or more negative rolls instead of positive ones.
-        (None, Some((val * tolerance).ceil()))
+        let hi =
+            if use_tier_floor && let Some(ceil_val) = tier_ceiling_for_negative(roll_range, val) {
+                ceil_val
+            } else {
+                (val * tolerance).ceil()
+            };
+        (None, Some(hi))
     }
 }
 

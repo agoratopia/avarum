@@ -1287,13 +1287,13 @@ fn poe2_precursor_tablet_smart_filters_prioritize_juicing_mods_and_skip_junk() {
     assert!(filters.mods[0].enabled);
     assert_eq!(filters.mods[0].min, Some(10.0));
 
-    // High-value juicing explicit mods auto-enabled with roll_tolerance_pct (85%) loosening.
-    assert!(filters.mods[1].enabled); // 7% Quantity -> floor(7 * 0.85) = 5
+    // High-value juicing explicit mods auto-enabled with parsed tier-floor minimums.
+    assert!(filters.mods[1].enabled); // 7(5-8)% Quantity -> tier floor 5
     assert_eq!(filters.mods[1].min, Some(5.0));
-    assert!(filters.mods[2].enabled); // 24% Rare Monsters -> floor(24 * 0.85) = 20
-    assert_eq!(filters.mods[2].min, Some(20.0));
-    assert!(filters.mods[3].enabled); // 12% additional Breach -> floor(12 * 0.85) = 10
-    assert_eq!(filters.mods[3].min, Some(10.0));
+    assert!(filters.mods[2].enabled); // 24(15-25)% Rare Monsters -> tier floor 15
+    assert_eq!(filters.mods[2].min, Some(15.0));
+    assert!(filters.mods[3].enabled); // 12(8-15)% additional Breach -> tier floor 8
+    assert_eq!(filters.mods[3].min, Some(8.0));
 
     // Low-value / junk mod unchecked despite Tier 1 badge!
     assert!(!filters.mods[4].enabled);
@@ -1530,7 +1530,7 @@ Item Level: 66
         ]
     );
     assert!(spell.enabled);
-    assert_eq!(spell.min, Some(16.0));
+    assert_eq!(spell.min, Some(18.0));
 
     // Local vs global disambiguation stays exact and does not cross-mix.
     let es_mod = filters
@@ -1563,9 +1563,9 @@ Item Level: 66
     assert_eq!(
         stats[1]["filters"],
         json!([
-            { "id": "explicit.stat_2886964002", "value": { "min": 16.0 }, "disabled": false },
-            { "id": "explicit.stat_586295982", "value": { "min": 16.0 }, "disabled": false },
-            { "id": "explicit.stat_3217704906", "value": { "min": 16.0 }, "disabled": false },
+            { "id": "explicit.stat_2886964002", "value": { "min": 18.0 }, "disabled": false },
+            { "id": "explicit.stat_586295982", "value": { "min": 18.0 }, "disabled": false },
+            { "id": "explicit.stat_3217704906", "value": { "min": 18.0 }, "disabled": false },
         ])
     );
 
@@ -1575,9 +1575,9 @@ Item Level: 66
     assert_eq!(
         loosened_payload["query"]["stats"][1]["filters"],
         json!([
-            { "id": "explicit.stat_2886964002", "value": { "min": 14.0 }, "disabled": false },
-            { "id": "explicit.stat_586295982", "value": { "min": 14.0 }, "disabled": false },
-            { "id": "explicit.stat_3217704906", "value": { "min": 14.0 }, "disabled": false },
+            { "id": "explicit.stat_2886964002", "value": { "min": 16.0 }, "disabled": false },
+            { "id": "explicit.stat_586295982", "value": { "min": 16.0 }, "disabled": false },
+            { "id": "explicit.stat_3217704906", "value": { "min": 16.0 }, "disabled": false },
         ])
     );
 }
@@ -2175,4 +2175,683 @@ fn poe2_exceptional_over_quality_and_plain_magic_catalog_resolution() {
     assert!(idx.resolve_magic_item_base_type(&mut magic_plain));
     assert_eq!(magic_plain.base_type, "Holy Longsword");
     assert!(magic_plain.has_flag(ItemFlag::Exceptional));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn non_unique_mods_use_tier_floor_while_uniques_pseudos_and_plain_copies_keep_tolerance() {
+    let cat = TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_735_000_000),
+        stats: vec![
+            TradeStatGroup {
+                label: "Pseudo".to_owned(),
+                entries: vec![TradeStatEntry {
+                    id: "pseudo.pseudo_total_life".to_owned(),
+                    text: "+# total maximum Life".to_owned(),
+                    stat_type: "pseudo".to_owned(),
+                    options: Vec::new(),
+                }],
+            },
+            TradeStatGroup {
+                label: "Explicit".to_owned(),
+                entries: vec![
+                    TradeStatEntry {
+                        id: "explicit.stat_armour_pct".to_owned(),
+                        text: "#% increased Armour (Local)".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_life".to_owned(),
+                        text: "+# to maximum Life".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_str".to_owned(),
+                        text: "+# to Strength".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_armour_ele".to_owned(),
+                        text: "#% of Armour also applies to Elemental Damage".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_adds_phys".to_owned(),
+                        text: "Adds # to # Physical Damage".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                ],
+            },
+        ],
+        items: Vec::new(),
+        currencies: Vec::new(),
+    };
+    let idx = StatIndex::from_catalog(&cat);
+
+    // Rare PoE 2 armour with parsed Ctrl+Alt+C tier roll brackets.
+    let rare = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Iron Guard
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Fortified\" (Tier: 1) }
+41(38-42)% increased Armour
+{ Prefix Modifier \"Vigorous\" (Tier: 2) }
++75(70-79) to maximum Life
+{ Suffix Modifier \"of the Gorilla\" (Tier: 2) }
++29(28-30) to Strength
+{ Suffix Modifier \"of the Bastion\" (Tier: 2) }
+35(33-38)% of Armour also applies to Elemental Damage",
+    )
+    .unwrap();
+
+    let filters = build_smart_filters(&rare, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+
+    // Tier floors replace the flat 15% haircut on every parsed non-unique mod.
+    let armour_mod = filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_pct"))
+        .expect("armour mod");
+    assert_eq!(armour_mod.min, Some(38.0));
+
+    let str_mod = filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_str"))
+        .expect("strength mod");
+    assert_eq!(str_mod.min, Some(28.0));
+
+    let armour_ele = filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_ele"))
+        .expect("armour applies to ele mod");
+    assert_eq!(armour_ele.min, Some(33.0));
+    assert!(armour_ele.enabled);
+
+    // Pseudo Total Life keeps percentage tolerance: 75 + (29 * 2) = 133 -> floor(133 * 0.85) = 113.
+    let total_life = filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("pseudo.pseudo_total_life"))
+        .expect("total life pseudo");
+    assert!(total_life.enabled);
+    assert_eq!(total_life.min, Some(113.0));
+
+    // Dual-value `# to #` mod uses the midpoint of the tier floor bracket: (10 + 25) / 2 = 17.5.
+    let ring_dmg = parse_item_text(
+        "\
+Item Class: Rings
+Rarity: Rare
+Brimstone Band
+Iron Ring
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Flaring\" (Tier: 1) }
+Adds 12(10-15) to 28(25-35) Physical Damage",
+    )
+    .unwrap();
+    let ring_filters = build_smart_filters(&ring_dmg, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    let phys_mod = ring_filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_adds_phys"))
+        .expect("adds phys mod");
+    assert!(phys_mod.enabled);
+    assert_eq!(phys_mod.min, Some(17.5));
+
+    // Sanctified / corrupted roll below its printed bracket falls back to tolerance instead of
+    // setting min above the rolled value.
+    let sanctified = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Warped Shell
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+{ Suffix Modifier \"of the Bastion\" (Tier: 2) }
+31(33-38)% of Armour also applies to Elemental Damage
+--------
+Sanctified",
+    )
+    .unwrap();
+    let sanc_filters =
+        build_smart_filters(&sanctified, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    let sanc_mod = sanc_filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_ele"))
+        .expect("sanctified mod");
+    assert_eq!(sanc_mod.min, Some(26.0)); // floor(31 * 0.85)
+
+    // Plain Ctrl+C copy without parsed tier ranges keeps percentage tolerance.
+    let plain = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Iron Guard
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+35% of Armour also applies to Elemental Damage",
+    )
+    .unwrap();
+    let plain_filters = build_smart_filters(&plain, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    let plain_mod = plain_filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_ele"))
+        .expect("plain mod");
+    assert_eq!(plain_mod.min, Some(29.0)); // floor(35 * 0.85)
+
+    // Unique items with parsed full roll ranges keep percentage tolerance (never drop to unique min).
+    let unique = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Unique
+Belly of the Beast
+Full Wyrmscale
+--------
+Armour: 400 (augmented)
+--------
+Item Level: 75
+--------
+{ Unique Modifier }
++90(50-100) to maximum Life",
+    )
+    .unwrap();
+    let uniq_filters = build_smart_filters(&unique, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    let uniq_life = uniq_filters
+        .mods
+        .iter()
+        .find(|m| m.stat_id.as_deref() == Some("explicit.stat_life"))
+        .expect("unique life mod");
+    assert_eq!(uniq_life.min, Some(76.0)); // floor(90 * 0.85), NOT 50.0
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn smart_filters_suppress_folded_strength_modest_local_defence_and_junk_tiers() {
+    let cat = TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_735_000_000),
+        stats: vec![
+            TradeStatGroup {
+                label: "Pseudo".to_owned(),
+                entries: vec![TradeStatEntry {
+                    id: "pseudo.pseudo_total_life".to_owned(),
+                    text: "+# total maximum Life".to_owned(),
+                    stat_type: "pseudo".to_owned(),
+                    options: Vec::new(),
+                }],
+            },
+            TradeStatGroup {
+                label: "Explicit".to_owned(),
+                entries: vec![
+                    TradeStatEntry {
+                        id: "explicit.stat_armour_pct".to_owned(),
+                        text: "#% increased Armour (Local)".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_es_pct".to_owned(),
+                        text: "#% increased Energy Shield (Local)".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_life".to_owned(),
+                        text: "+# to maximum Life".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_str".to_owned(),
+                        text: "+# to Strength".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_all_attr".to_owned(),
+                        text: "+# to all Attributes".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_dex".to_owned(),
+                        text: "+# to Dexterity".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_armour_ele".to_owned(),
+                        text: "#% of Armour also applies to Elemental Damage".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_light".to_owned(),
+                        text: "#% increased Light Radius".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_stun".to_owned(),
+                        text: "#% increased Stun and Block Recovery".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_req".to_owned(),
+                        text: "#% reduced Attribute Requirements".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_reflect".to_owned(),
+                        text: "Reflects # Physical Damage to Melee Attackers".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_life_kill".to_owned(),
+                        text: "Gain # Life per Enemy Killed".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                    TradeStatEntry {
+                        id: "explicit.stat_flask_dur".to_owned(),
+                        text: "#% increased Flask Effect Duration".to_owned(),
+                        stat_type: "explicit".to_owned(),
+                        options: Vec::new(),
+                    },
+                ],
+            },
+            TradeStatGroup {
+                label: "Fractured".to_owned(),
+                entries: vec![TradeStatEntry {
+                    id: "fractured.stat_armour_pct".to_owned(),
+                    text: "#% increased Armour (Local)".to_owned(),
+                    stat_type: "fractured".to_owned(),
+                    options: Vec::new(),
+                }],
+            },
+        ],
+        items: Vec::new(),
+        currencies: Vec::new(),
+    };
+    let idx = StatIndex::from_catalog(&cat);
+
+    // Modest-armour Rare chest with Total Life + T1 Strength + T1 local % Armour +
+    // T2 Armour-as-Elemental + T1 filler mods + T2 Standard Dexterity.
+    let chest = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Viper Shell
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Fortified\" (Tier: 1) }
+41(38-42)% increased Armour
+{ Prefix Modifier \"Vigorous\" (Tier: 1) }
++82(80-89) to maximum Life
+{ Suffix Modifier \"of the Titan\" (Tier: 1) }
++31(31-33) to Strength
+{ Suffix Modifier \"of the Bastion\" (Tier: 2) }
+35(33-38)% of Armour also applies to Elemental Damage
+{ Suffix Modifier \"of the Fox\" (Tier: 2) }
++28(27-30) to Dexterity
+{ Suffix Modifier \"of Shining\" (Tier: 1) }
+15(15-15)% increased Light Radius
+{ Suffix Modifier \"of Recovery\" (Tier: 1) }
+17(16-17)% increased Stun and Block Recovery
+{ Suffix Modifier \"of Ease\" (Tier: 1) }
+32(30-32)% reduced Attribute Requirements
+{ Suffix Modifier \"of Thorns\" (Tier: 1) }
+Reflects 10(8-10) Physical Damage to Melee Attackers
+{ Suffix Modifier \"of Feast\" (Tier: 1) }
+Gain 12(10-14) Life per Enemy Killed",
+    )
+    .unwrap();
+    let f = build_smart_filters(&chest, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+
+    // Modest base armour (< 1200) leaves min_armour off AND suppresses raw local % Armour.
+    assert_eq!(f.min_armour, None);
+    let enabled_ids: Vec<&str> = f
+        .mods
+        .iter()
+        .filter(|m| m.enabled)
+        .filter_map(|m| m.stat_id.as_deref())
+        .collect();
+    assert_eq!(
+        enabled_ids,
+        vec!["pseudo.pseudo_total_life", "explicit.stat_armour_ele"]
+    );
+
+    // T1 Standard Dexterity enables when not covered, whereas T2 Standard Dexterity stays off.
+    let t1_dex_ring = parse_item_text(
+        "\
+Item Class: Rings
+Rarity: Rare
+Wind Loop
+Ruby Ring
+--------
+Item Level: 82
+--------
+{ Suffix Modifier \"of the Wind\" (Tier: 1) }
++32(31-33) to Dexterity
+{ Suffix Modifier \"of the Titan\" (Tier: 1) }
++32(31-33) to Strength",
+    )
+    .unwrap();
+    let ring_f = build_smart_filters(&t1_dex_ring, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    // No flat life -> Total Life is NOT auto-enabled in PoE 2, so T1 Strength and T1 Dexterity both enable.
+    assert!(
+        ring_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_dex"))
+            .expect("t1 dex")
+            .enabled
+    );
+    assert!(
+        ring_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_str"))
+            .expect("t1 str")
+            .enabled
+    );
+
+    // Active Total Life suppresses pure Strength, but does not suppress All Attributes when Total Attrs is inactive.
+    let all_attr_ring = parse_item_text(
+        "\
+Item Class: Rings
+Rarity: Rare
+Prism Band
+Ruby Ring
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Vigorous\" (Tier: 1) }
++82(80-89) to maximum Life
+{ Suffix Modifier \"of the Universe\" (Tier: 1) }
++16(15-16) to all Attributes",
+    )
+    .unwrap();
+    let attr_f = build_smart_filters(&all_attr_ring, &idx, Game::Poe1, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert!(
+        attr_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_all_attr"))
+            .expect("all attributes")
+            .enabled
+    );
+
+    // Fractured local defence on modest-armour Rare stays auto-enabled (crafting base).
+    let frac_chest = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Frac Shell
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+{ Fractured Prefix Modifier \"Fortified\" (Tier: 1) }
+41(38-42)% increased Armour (fractured)
+--------
+Fractured Item",
+    )
+    .unwrap();
+    let frac_f = build_smart_filters(&frac_chest, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert!(
+        frac_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("fractured.stat_armour_pct"))
+            .expect("fractured local armour")
+            .enabled
+    );
+
+    // Magic crafting base keeps T1 local defence auto-enabled.
+    let magic_helm = parse_item_text(
+        "\
+Item Class: Helmets
+Rarity: Magic
+Shining Hubris Circlet
+--------
+Energy Shield: 160 (augmented)
+--------
+Item Level: 86
+--------
+{ Prefix Modifier \"Shining\" (Tier: 1) }
+105(101-110)% increased Energy Shield",
+    )
+    .unwrap();
+    let magic_f = build_smart_filters(&magic_helm, &idx, Game::Poe1, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert!(
+        magic_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_es_pct"))
+            .expect("magic local ES")
+            .enabled
+    );
+
+    // Flask Effect Duration is High desirability on Belts, Low on Body Armours.
+    let belt = parse_item_text(
+        "\
+Item Class: Belts
+Rarity: Rare
+Dusk Lash
+Leather Belt
+--------
+Item Level: 84
+--------
+{ Suffix Modifier \"of the Brewer\" (Tier: 2) }
+20(18-22)% increased Flask Effect Duration",
+    )
+    .unwrap();
+    let belt_f = build_smart_filters(&belt, &idx, Game::Poe1, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert!(
+        belt_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_flask_dur"))
+            .expect("belt flask duration")
+            .enabled
+    );
+
+    // Empty-search relaxation drops a Low-desirability T1 mod before High-desirability T2 mods.
+    let mut relax_in = f.clone();
+    for m in &mut relax_in.mods {
+        if matches!(
+            m.stat_id.as_deref(),
+            Some("explicit.stat_light" | "explicit.stat_armour_ele" | "explicit.stat_dex")
+        ) {
+            m.enabled = true;
+        }
+    }
+    let relaxed = relax_filters_for_empty_search(&chest, &relax_in).expect("should relax");
+    assert!(
+        !relaxed
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_light"))
+            .expect("light radius")
+            .enabled,
+        "Low-desirability Light Radius should drop before High/Standard mods"
+    );
+    assert!(
+        relaxed
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_ele"))
+            .expect("armour applies to ele")
+            .enabled
+    );
+
+    // Non-local conditional/per-stat armour mods on Rare armour stay Standard (not Low),
+    // so T1 auto-enables.
+    let mut scoped_cat = cat.clone();
+    scoped_cat.stats[1].entries.extend([
+        TradeStatEntry {
+            id: "explicit.stat_atk_per_armour".to_owned(),
+            text: "#% increased Attack Damage per 450 Armour".to_owned(),
+            stat_type: "explicit".to_owned(),
+            options: Vec::new(),
+        },
+        TradeStatEntry {
+            id: "explicit.stat_armour_flask".to_owned(),
+            text: "#% increased Armour during any Flask Effect".to_owned(),
+            stat_type: "explicit".to_owned(),
+            options: Vec::new(),
+        },
+        TradeStatEntry {
+            id: "explicit.stat_cluster_notable".to_owned(),
+            text: "1 Added Passive Skill is Feed the Fury".to_owned(),
+            stat_type: "explicit".to_owned(),
+            options: Vec::new(),
+        },
+        TradeStatEntry {
+            id: "explicit.stat_cluster_small_life".to_owned(),
+            text: "Added Small Passive Skills also grant: +# to Maximum Life".to_owned(),
+            stat_type: "explicit".to_owned(),
+            options: Vec::new(),
+        },
+    ]);
+    let scoped_idx = StatIndex::from_catalog(&scoped_cat);
+    let scoped_chest = parse_item_text(
+        "\
+Item Class: Body Armours
+Rarity: Rare
+Scaled Plate
+Expert Iron Cuirass
+--------
+Armour: 480 (augmented)
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Elevated\" (Tier: 1) }
+10(8-10)% increased Attack Damage per 450 Armour
+{ Suffix Modifier \"of the Alchemist\" (Tier: 1) }
+30(25-35)% increased Armour during any Flask Effect",
+    )
+    .unwrap();
+    let scoped_f = build_smart_filters(
+        &scoped_chest,
+        &scoped_idx,
+        Game::Poe1,
+        DEFAULT_ROLL_TOLERANCE_PCT,
+    );
+    assert!(
+        scoped_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_atk_per_armour"))
+            .expect("per-armour mod")
+            .enabled
+    );
+    assert!(
+        scoped_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_armour_flask"))
+            .expect("flask armour mod")
+            .enabled
+    );
+
+    // Cluster Jewel relaxation drops small-passive stat grants before notables.
+    let cluster = parse_item_text(
+        "\
+Item Class: Jewels
+Rarity: Rare
+Bramble Shard
+Large Cluster Jewel
+--------
+Item Level: 84
+--------
+Adds 8 Passive Skills (enchant)
+--------
+{ Prefix Modifier \"Notable\" (Tier: 1) }
+1 Added Passive Skill is Feed the Fury
+{ Suffix Modifier \"of the Hale\" (Tier: 2) }
+Added Small Passive Skills also grant: +4(3-5) to Maximum Life",
+    )
+    .unwrap();
+    let mut cluster_f = build_smart_filters(
+        &cluster,
+        &scoped_idx,
+        Game::Poe1,
+        DEFAULT_ROLL_TOLERANCE_PCT,
+    );
+    // Small-passive T2 life bonus must not auto-enable as High desirability.
+    assert!(
+        !cluster_f
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_cluster_small_life"))
+            .expect("cluster small passive life")
+            .enabled
+    );
+    // When both are enabled and numeric bounds cannot loosen (fixed notable + discrete small life),
+    // relaxation drops the small-passive bonus instead of the notable.
+    for m in &mut cluster_f.mods {
+        if matches!(
+            m.stat_id.as_deref(),
+            Some("explicit.stat_cluster_notable" | "explicit.stat_cluster_small_life")
+        ) {
+            m.enabled = true;
+            m.min = Some(3.0);
+        }
+    }
+    let cluster_relaxed =
+        relax_filters_for_empty_search(&cluster, &cluster_f).expect("cluster should relax");
+    assert!(
+        cluster_relaxed
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_cluster_notable"))
+            .expect("cluster notable")
+            .enabled,
+        "Cluster Jewel notable must be kept ahead of small-passive stat grants"
+    );
+    assert!(
+        !cluster_relaxed
+            .mods
+            .iter()
+            .find(|m| m.stat_id.as_deref() == Some("explicit.stat_cluster_small_life"))
+            .expect("cluster small passive life")
+            .enabled
+    );
 }

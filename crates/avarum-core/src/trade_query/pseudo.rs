@@ -171,6 +171,25 @@ pub(super) fn contributes_to_pseudo_life(lower: &str) -> bool {
     !is_excluded_from_pseudos(lower) && lower.contains("to maximum life") && !lower.contains('%')
 }
 
+/// Returns `true` when every non-empty line is a standalone flat Strength
+/// modifier already folded into the `Total Life` pseudo-stat.
+pub(super) fn contributes_to_pure_strength(lower: &str) -> bool {
+    let mut saw_line = false;
+    for line in lower.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        saw_line = true;
+        if is_excluded_from_pseudos(line)
+            || line.contains('%')
+            || !line.contains("to strength")
+            || line.contains("to strength and dexterity")
+            || line.contains("to strength and intelligence")
+            || line.contains("to all attributes")
+        {
+            return false;
+        }
+    }
+    saw_line
+}
+
 pub(super) fn contributes_to_pseudo_flat_es(lower: &str) -> bool {
     !is_excluded_from_pseudos(lower)
         && lower.contains("to maximum energy shield")
@@ -213,6 +232,8 @@ impl ActiveDefenceCoverage {
     pub(super) const EVASION: u8 = 1 << 2;
     pub(super) const WARD: u8 = 1 << 3;
     pub(super) const SPIRIT: u8 = 1 << 4;
+    pub(super) const ALL_ARMOUR: u8 =
+        Self::ENERGY_SHIELD | Self::ARMOUR | Self::EVASION | Self::WARD;
 
     pub(super) const fn has(self, flag: u8) -> bool {
         (self.0 & flag) != 0
@@ -250,10 +271,11 @@ pub(super) fn is_non_local_scope_phrase(lower: &str) -> bool {
         || lower.contains("when ")
         || lower.starts_with("if ")
         || lower.contains(" if ")
+        || lower.contains("recently")
         || lower.contains("per ")
 }
 
-fn is_single_line_local_defence_covered(
+pub(super) fn is_single_line_local_defence_covered(
     lower: &str,
     catalog_local: bool,
     coverage: ActiveDefenceCoverage,
