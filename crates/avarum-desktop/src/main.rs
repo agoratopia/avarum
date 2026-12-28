@@ -1015,6 +1015,7 @@ fn App() -> Element {
             ",
         );
         let _ = dioxus::document::eval(crate::ui::primitives::SLIDING_INDICATORS_SCRIPT);
+        let _ = dioxus::document::eval(crate::ui::primitives::BOARD_SEARCH_SHORTCUT_SCRIPT);
     });
 
     let mut leagues_task = use_signal(|| Option::<Task>::None);

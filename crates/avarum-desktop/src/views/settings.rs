@@ -33,11 +33,53 @@ use crate::ui::config_controls::{ClientLogPathField, HotkeyRecorderField, HudCor
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::copy_to_clipboard;
 use crate::ui::primitives::{
-    Checkbox, DEFAULT_EXIT_MS, FieldErrorBanner, SwitchToggle, Tip, use_presence_value,
+    BoardSearchInput, Checkbox, DEFAULT_EXIT_MS, FieldErrorBanner, SwitchToggle, Tip,
+    use_presence_value,
 };
 use crate::updater::UpdateStatus;
 use crate::views::about_licenses::AboutLicensesPanel;
 use crate::views::regex_builder::format_copy_toast;
+
+/// Semantic sub-groups for the 14 built-in map/waystone danger-mod presets.
+const DANGER_MOD_GROUPS: &[(&str, &[DangerModPreset])] = &[
+    (
+        "Reflect & Damage",
+        &[
+            DangerModPreset::ElementalReflect,
+            DangerModPreset::PhysicalReflect,
+            DangerModPreset::ElePenetration,
+            DangerModPreset::BurningGround,
+        ],
+    ),
+    (
+        "Recovery & Sustain",
+        &[
+            DangerModPreset::NoRegen,
+            DangerModPreset::NoLeech,
+            DangerModPreset::LessRecovery,
+            DangerModPreset::LessFlaskCharges,
+        ],
+    ),
+    (
+        "Defences & Utility",
+        &[
+            DangerModPreset::MinusMaxRes,
+            DangerModPreset::LessBlock,
+            DangerModPreset::TemporalChains,
+            DangerModPreset::AvoidAilments,
+            DangerModPreset::LessCooldownRecovery,
+            DangerModPreset::StealCharges,
+        ],
+    ),
+];
+
+/// Returns whether a built-in danger-mod preset matches an inline filter query.
+fn danger_mod_matches_query(preset: DangerModPreset, query: &str) -> bool {
+    let q = query.trim().to_ascii_lowercase();
+    q.is_empty()
+        || preset.label().to_ascii_lowercase().contains(&q)
+        || preset.tooltip().to_ascii_lowercase().contains(&q)
+}
 
 /// Returns the compact two-letter anchor code shown inside the 16:9 HUD monitor map.
 pub const fn hud_corner_short_label(corner: HudCorner) -> &'static str {
@@ -608,6 +650,7 @@ pub fn SettingsView(
     let mut pc_tolerance = use_signal(|| config.price_check.roll_tolerance_pct.to_string());
     let mut pc_danger_custom =
         use_signal(|| config.price_check.danger_mods.format_custom_phrases());
+    let mut pc_danger_filter = use_signal(String::new);
     let mut rem_hotkey = use_signal(|| config.remnant_pricer.hotkey.clone());
     let (rem_x_init, rem_y_init, rem_w_init, rem_h_init) = config
         .remnant_pricer
@@ -2612,26 +2655,79 @@ pub fn SettingsView(
                                 }
 
                                 div { class: "space-y-4 p-4",
-                                    div {
-                                        class: "flex flex-wrap gap-1.5",
-                                        role: "group",
-                                        aria_label: "Map and Waystone danger modifier presets",
-                                        for preset in DangerModPreset::ALL {
-                                            {
-                                                let active = pc_cur.danger_mods.is_enabled(preset);
-                                                rsx! {
+                                    div { class: "flex flex-wrap items-center justify-between gap-2",
+                                        BoardSearchInput {
+                                            id: "settings-danger-filter".to_owned(),
+                                            value: pc_danger_filter(),
+                                            placeholder: "Filter danger mods…".to_owned(),
+                                            aria_label: "Filter map and waystone danger mods".to_owned(),
+                                            compact: true,
+                                            container_class: "w-full max-w-xs".to_owned(),
+                                            oninput: move |v| pc_danger_filter.set(v),
+                                            onclear: move |()| pc_danger_filter.set(String::new()),
+                                        }
+                                    }
+
+                                    {
+                                        let query = pc_danger_filter();
+                                        let visible_groups: Vec<(&str, Vec<DangerModPreset>)> =
+                                            DANGER_MOD_GROUPS
+                                                .iter()
+                                                .filter_map(|&(heading, presets)| {
+                                                    let items: Vec<DangerModPreset> = presets
+                                                        .iter()
+                                                        .copied()
+                                                        .filter(|&p| danger_mod_matches_query(p, &query))
+                                                        .collect();
+                                                    (!items.is_empty()).then_some((heading, items))
+                                                })
+                                                .collect();
+                                        if visible_groups.is_empty() {
+                                            rsx! {
+                                                div { class: "flex items-center justify-between gap-2 rounded-xs border border-line bg-sunken px-3 py-2 text-xs text-muted",
+                                                    span { "No danger mods match \"{query.trim()}\"." }
                                                     button {
-                                                        key: "{preset.label()}",
                                                         r#type: "button",
-                                                        class: "pill-toggle",
-                                                        aria_pressed: active.to_string(),
-                                                        title: "{preset.tooltip()}",
-                                                        onclick: move |_| {
-                                                            commit_pc(&|pc| {
-                                                                pc.danger_mods = pc.danger_mods.with_toggled(preset);
-                                                            });
-                                                        },
-                                                        "{preset.label()}"
+                                                        class: "btn-ghost btn-sm",
+                                                        onclick: move |_| pc_danger_filter.set(String::new()),
+                                                        "Clear"
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            rsx! {
+                                                div { class: "space-y-3",
+                                                    for (heading, presets) in visible_groups {
+                                                        div {
+                                                            key: "{heading}",
+                                                            class: "space-y-1.5",
+                                                            span { class: "label-sc block text-faint", "{heading}" }
+                                                            div {
+                                                                class: "flex flex-wrap gap-1.5",
+                                                                role: "group",
+                                                                aria_label: "{heading} danger modifier presets",
+                                                                for preset in presets {
+                                                                    {
+                                                                        let active = pc_cur.danger_mods.is_enabled(preset);
+                                                                        rsx! {
+                                                                            button {
+                                                                                key: "{preset.label()}",
+                                                                                r#type: "button",
+                                                                                class: "pill-toggle",
+                                                                                aria_pressed: active.to_string(),
+                                                                                title: "{preset.tooltip()}",
+                                                                                onclick: move |_| {
+                                                                                    commit_pc(&|pc| {
+                                                                                        pc.danger_mods = pc.danger_mods.with_toggled(preset);
+                                                                                    });
+                                                                                },
+                                                                                "{preset.label()}"
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -3941,5 +4037,45 @@ mod tests {
 
         let logged_in: Vec<NotificationCategory> = visible_notification_categories(true).collect();
         assert_eq!(logged_in.as_slice(), NotificationCategory::ALL.as_slice());
+    }
+
+    #[test]
+    fn danger_mod_groups_cover_every_preset_exactly_once() {
+        let mut seen = Vec::new();
+        for &(heading, presets) in DANGER_MOD_GROUPS {
+            assert_ne!(heading, "");
+            assert_ne!(presets, []);
+            for &preset in presets {
+                assert!(
+                    !seen.contains(&preset),
+                    "duplicate danger mod preset {preset:?} in DANGER_MOD_GROUPS"
+                );
+                seen.push(preset);
+            }
+        }
+        assert_eq!(seen.len(), DangerModPreset::ALL.len());
+        for preset in DangerModPreset::ALL {
+            assert!(
+                seen.contains(&preset),
+                "missing danger mod preset {preset:?} from DANGER_MOD_GROUPS"
+            );
+        }
+    }
+
+    #[test]
+    fn danger_mod_query_matches_label_and_tooltip_case_insensitively() {
+        assert!(danger_mod_matches_query(DangerModPreset::NoRegen, ""));
+        assert!(danger_mod_matches_query(
+            DangerModPreset::ElementalReflect,
+            "REFLECT"
+        ));
+        assert!(danger_mod_matches_query(
+            DangerModPreset::TemporalChains,
+            "temporal"
+        ));
+        assert!(!danger_mod_matches_query(
+            DangerModPreset::NoLeech,
+            "reflect"
+        ));
     }
 }

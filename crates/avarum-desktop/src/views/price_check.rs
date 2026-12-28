@@ -84,6 +84,7 @@ use crate::ui::primitives::{
     VirtualBoard, use_collapsible_presence, use_debounced_query, use_presence, use_presence_value,
     use_virtual_board_with_row_height,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::ledger_pane::LogFlipAction;
 
 const WORKBENCH_AUTO_SEARCH_GRACE_MS: u64 = 280;
@@ -1132,21 +1133,18 @@ pub fn PriceCheckView(
                 // Mode toggle + search + filter / triage floor bar
                 div { class: "flex shrink-0 flex-col gap-1.5",
                 div { class: "flex flex-wrap items-center gap-2",
-                    div { class: "seg", role: "group", aria_label: "Workbench mode",
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (!is_triage).to_string(),
-                            onclick: move |_| workbench_mode.set(WorkbenchMode::Ledger),
-                            "Ledger"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: is_triage.to_string(),
-                            onclick: move |_| workbench_mode.set(WorkbenchMode::Triage),
-                            "Triage"
-                        }
+                    SegmentedTablist {
+                        id_prefix: "pc-workbench-mode".to_owned(),
+                        aria_label: "Workbench mode".to_owned(),
+                        tabs: vec![
+                            TabItem::new("ledger", "Ledger"),
+                            TabItem::new("triage", "Triage"),
+                        ],
+                        active_key: (if is_triage { "triage" } else { "ledger" }).to_owned(),
+                        on_select: move |key: String| match key.as_str() {
+                            "triage" => workbench_mode.set(WorkbenchMode::Triage),
+                            _ => workbench_mode.set(WorkbenchMode::Ledger),
+                        },
                     }
                     crate::ui::primitives::BoardSearchInput {
                         id: "ledger-search".to_owned(),

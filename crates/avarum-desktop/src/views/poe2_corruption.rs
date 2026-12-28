@@ -29,6 +29,7 @@ use crate::ui::primitives::{
     handle_board_row_keydown, is_transient_decimal_draft, select_visible_calc_error,
     should_show_calc_error, use_deferred_validation, use_presence_value,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::corrupted_links::format_price_input;
 
 const DEFAULT_BASE_UNIT: &str = "ex";
@@ -900,37 +901,11 @@ pub fn Poe2CorruptionView(
     rsx! {
         div { class: "flex h-full min-h-0 flex-1 flex-col overflow-hidden min-[1120px]:flex-row {pane_cls}",
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
-                // Header + top segmented Skill Gems | Uniques tabs + live reload controls
+                // Header + live reload controls
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
                     div { class: "flex flex-wrap items-center gap-3",
                         h1 { class: "title-page",
                             "{ToolId::Poe2Corruption.label()}"
-                        }
-                        div { class: "seg", role: "group", aria_label: "Corruption calculator mode",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn gap-1.5",
-                                aria_pressed: (active_tab == CorruptionTab::SkillGems).to_string(),
-                                onclick: move |_| {
-                                    validation.reveal_now();
-                                    tab.set(CorruptionTab::SkillGems);
-                                    selected_row.set(None);
-                                },
-                                Glyph { kind: GlyphKind::Gem, size: 12 }
-                                span { "Skill Gems" }
-                            }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn gap-1.5",
-                                aria_pressed: (active_tab == CorruptionTab::Uniques).to_string(),
-                                onclick: move |_| {
-                                    validation.reveal_now();
-                                    tab.set(CorruptionTab::Uniques);
-                                    selected_row.set(None);
-                                },
-                                Glyph { kind: GlyphKind::Corrupt, size: 12 }
-                                span { "Uniques" }
-                            }
                         }
                         if from_live_index() {
                             span { class: "tag tag-profit",
@@ -1070,6 +1045,31 @@ pub fn Poe2CorruptionView(
                     },
                     on_dismiss: move |()| live_load_error.set(None),
                     on_open_settings,
+                }
+
+                // Calculator mode tablist toolbar below heading row
+                div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    SegmentedTablist {
+                        id_prefix: "poe2-corruption-mode".to_owned(),
+                        aria_label: "Corruption calculator mode".to_owned(),
+                        tabs: vec![
+                            TabItem::new("skill-gems", "Skill Gems").with_icon(GlyphKind::Gem),
+                            TabItem::new("uniques", "Uniques").with_icon(GlyphKind::Corrupt),
+                        ],
+                        active_key: match active_tab {
+                            CorruptionTab::SkillGems => "skill-gems",
+                            CorruptionTab::Uniques => "uniques",
+                        }
+                        .to_owned(),
+                        on_select: move |key: String| {
+                            validation.reveal_now();
+                            tab.set(match key.as_str() {
+                                "uniques" => CorruptionTab::Uniques,
+                                _ => CorruptionTab::SkillGems,
+                            });
+                            selected_row.set(None);
+                        },
+                    }
                 }
 
                 // Tab-specific controls + editable inputs plate

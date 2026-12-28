@@ -36,6 +36,7 @@ use crate::ui::primitives::{
     cmp_opt_f64, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
     use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::exchange_playbook::ExchangePlaybookPanel;
 use crate::views::invest_orders::PinOrderAction;
 
@@ -689,22 +690,6 @@ pub fn ExchangeView(
                         h1 { class: "title-page",
                             "Exchange"
                         }
-                        div { class: "seg", role: "group", aria_label: "Exchange view",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (active_tab() == ExchangeTab::Board).to_string(),
-                                onclick: move |_| active_tab.set(ExchangeTab::Board),
-                                "Board"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (active_tab() == ExchangeTab::Playbook).to_string(),
-                                onclick: move |_| active_tab.set(ExchangeTab::Playbook),
-                                "Playbook"
-                            }
-                        }
                         if resp_snap.as_ref().is_some_and(|r| r.ended) {
                             span { class: "tag tag-stale", "Ended" }
                         }
@@ -721,6 +706,27 @@ pub fn ExchangeView(
                             Glyph { kind: GlyphKind::Refresh, size: 13 }
                             span { "Refresh" }
                         }
+                    }
+                }
+
+                // Persistent view tablist mounted above the Board / Playbook split
+                div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    SegmentedTablist {
+                        id_prefix: "exchange-view".to_owned(),
+                        aria_label: "Exchange view".to_owned(),
+                        tabs: vec![
+                            TabItem::new("board", "Board"),
+                            TabItem::new("playbook", "Playbook"),
+                        ],
+                        active_key: match active_tab() {
+                            ExchangeTab::Board => "board",
+                            ExchangeTab::Playbook => "playbook",
+                        }
+                        .to_owned(),
+                        on_select: move |key: String| match key.as_str() {
+                            "playbook" => active_tab.set(ExchangeTab::Playbook),
+                            _ => active_tab.set(ExchangeTab::Board),
+                        },
                     }
                 }
 
@@ -765,26 +771,30 @@ pub fn ExchangeView(
                         && !resp.board.groups.is_empty()
                         && cur_search.trim().is_empty()
                     {
-                        div { class: "seg toolbar-reveal", role: "group", aria_label: "Pricing currency",
-                            for (idx, grp) in resp.board.groups.iter().enumerate() {
-                                {
-                                    let active = active_group_idx == idx;
-                                    let label = group_label(grp);
-                                    rsx! {
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: active.to_string(),
-                                            onclick: move |_| {
-                                                if *selected_group.peek() != idx {
-                                                    selected_group.set(idx);
-                                                    group_swapped.set(true);
-                                                    vboard.reset();
-                                                }
-                                            },
-                                            "{label}"
+                        {
+                            let group_tabs: Vec<TabItem> = resp
+                                .board
+                                .groups
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, grp)| TabItem::new(idx.to_string(), group_label(grp)))
+                                .collect();
+                            rsx! {
+                                SegmentedTablist {
+                                    id_prefix: "exchange-currency".to_owned(),
+                                    aria_label: "Pricing currency".to_owned(),
+                                    class: "toolbar-reveal".to_owned(),
+                                    tabs: group_tabs,
+                                    active_key: active_group_idx.to_string(),
+                                    on_select: move |key: String| {
+                                        if let Ok(idx) = key.parse::<usize>()
+                                            && *selected_group.peek() != idx
+                                        {
+                                            selected_group.set(idx);
+                                            group_swapped.set(true);
+                                            vboard.reset();
                                         }
-                                    }
+                                    },
                                 }
                             }
                         }

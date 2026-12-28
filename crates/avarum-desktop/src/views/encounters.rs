@@ -32,6 +32,7 @@ use crate::ui::primitives::{
     handle_board_row_keydown, next_sort_state, use_presence_value,
     use_virtual_board_with_row_height,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::encounters_boss_pane::BossDetailPane;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -783,38 +784,32 @@ pub fn EncountersView(
                         div { class: "flex shrink-0 flex-wrap items-center justify-between gap-3",
                             div { class: "flex flex-wrap items-center gap-3",
                                 if game == Game::Poe2 {
-                                    div { class: "seg", role: "group", aria_label: "Encounter category",
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: (cur_tab == EncountersTab::Bosses).to_string(),
-                                            onclick: move |_| {
-                                                active_tab.set(EncountersTab::Bosses);
-                                                selected_id.set(None);
-                                            },
-                                            "Bosses"
+                                    SegmentedTablist {
+                                        id_prefix: "encounters-category".to_owned(),
+                                        aria_label: "Encounter category".to_owned(),
+                                        tabs: vec![
+                                            TabItem::new("bosses", "Bosses"),
+                                            TabItem::new("sekhemas", "Sekhemas"),
+                                            TabItem::new("trial-of-chaos", "Trial of Chaos"),
+                                        ],
+                                        active_key: match cur_tab {
+                                            EncountersTab::Bosses => "bosses",
+                                            EncountersTab::Sekhemas => "sekhemas",
+                                            EncountersTab::TrialOfChaos => "trial-of-chaos",
                                         }
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: (cur_tab == EncountersTab::Sekhemas).to_string(),
-                                            onclick: move |_| {
-                                                active_tab.set(EncountersTab::Sekhemas);
-                                                selected_id.set(None);
-                                            },
-                                            "Sekhemas"
-                                        }
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: (cur_tab == EncountersTab::TrialOfChaos).to_string(),
-                                            onclick: move |_| {
-                                                active_tab.set(EncountersTab::TrialOfChaos);
-                                                selected_id.set(None);
+                                        .to_owned(),
+                                        on_select: move |key: String| {
+                                            let target = match key.as_str() {
+                                                "sekhemas" => EncountersTab::Sekhemas,
+                                                "trial-of-chaos" => EncountersTab::TrialOfChaos,
+                                                _ => EncountersTab::Bosses,
+                                            };
+                                            active_tab.set(target);
+                                            selected_id.set(None);
+                                            if target == EncountersTab::TrialOfChaos {
                                                 vboard.reset();
-                                            },
-                                            "Trial of Chaos"
-                                        }
+                                            }
+                                        },
                                     }
                                 }
 

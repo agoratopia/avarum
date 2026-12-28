@@ -35,6 +35,7 @@ use crate::ui::primitives::{
     WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state, use_debounced_query,
     use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{GroupedTabSelector, SegmentedTablist, TabGroup, TabItem};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum GemsSortCol {
@@ -92,6 +93,23 @@ impl TopGemTab {
         Self::Brambleback,
     ];
 
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Rollup => "rollup",
+            Self::Vaal => "vaal",
+            Self::Doryani => "doryani",
+            Self::Quality => "quality",
+            Self::VendorFlip => "vendor-flip",
+            Self::Level => "level",
+            Self::Font => "font",
+            Self::Brambleback => "brambleback",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+
     const fn label(self) -> &'static str {
         match self {
             Self::Rollup => "Best",
@@ -104,6 +122,34 @@ impl TopGemTab {
             Self::Brambleback => "Brambleback",
         }
     }
+}
+
+/// Semantic groupings for the 8 PoE 1 gem boards so the toolbar avoids an
+/// overflowing flat pill wall.
+const GEM_TAB_GROUPS: &[(&str, &[TopGemTab])] = &[
+    ("Overview", &[TopGemTab::Rollup]),
+    ("Corruption", &[TopGemTab::Vaal, TopGemTab::Doryani]),
+    (
+        "Quality & Levelling",
+        &[TopGemTab::Quality, TopGemTab::Level, TopGemTab::VendorFlip],
+    ),
+    (
+        "Labyrinth & Beasts",
+        &[TopGemTab::Font, TopGemTab::Brambleback],
+    ),
+];
+
+fn gem_tab_groups() -> Vec<TabGroup> {
+    GEM_TAB_GROUPS
+        .iter()
+        .map(|(heading, items)| TabGroup {
+            heading: (*heading).to_owned(),
+            items: items
+                .iter()
+                .map(|t| TabItem::new(t.key(), t.label()))
+                .collect(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1035,8 +1081,61 @@ pub fn GemsView(
                     }
                 }
 
-                // Search + Thin toggle
+                // Toolbar: grouped gem board selector + Divine Font sub-mode + Search + Thin
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    GroupedTabSelector {
+                        id_prefix: "gems-board".to_owned(),
+                        aria_label: "Gem boards".to_owned(),
+                        groups: gem_tab_groups(),
+                        active_key: top_tab().key().to_owned(),
+                        on_select: move |key: String| {
+                            if let Some(t) = TopGemTab::from_key(&key) {
+                                if *top_tab.peek() != t {
+                                    top_tab.set(t);
+                                    tab_swapped.set(true);
+                                    sort_col.set(if t == TopGemTab::Level {
+                                        GemsSortCol::Rate
+                                    } else {
+                                        GemsSortCol::Profit
+                                    });
+                                    sort_dir.set(SortDir::Desc);
+                                }
+                                selected_key.set(None);
+                                vboard.reset();
+                            }
+                        },
+                    }
+                    if top_tab() == TopGemTab::Font {
+                        SegmentedTablist {
+                            id_prefix: "gems-font-sub".to_owned(),
+                            aria_label: "Divine Font craft".to_owned(),
+                            class: "toolbar-reveal".to_owned(),
+                            tab_class: "whitespace-nowrap".to_owned(),
+                            tabs: vec![
+                                TabItem::new("colour", "By Colour"),
+                                TabItem::new("pick", "By Gem"),
+                            ],
+                            active_key: match font_sub() {
+                                FontSubTab::Colour => "colour",
+                                FontSubTab::Pick => "pick",
+                            }
+                            .to_owned(),
+                            on_select: move |key: String| {
+                                let target = match key.as_str() {
+                                    "pick" => FontSubTab::Pick,
+                                    _ => FontSubTab::Colour,
+                                };
+                                if *font_sub.peek() != target {
+                                    font_sub.set(target);
+                                    tab_swapped.set(true);
+                                    sort_col.set(GemsSortCol::Profit);
+                                    sort_dir.set(SortDir::Desc);
+                                }
+                                selected_key.set(None);
+                                vboard.reset();
+                            },
+                        }
+                    }
                     BoardSearchInput {
                         id: "gems-search".to_owned(),
                         value: search.draft_value(),
@@ -1058,70 +1157,6 @@ pub fn GemsView(
                             include_thin.set(v);
                             vboard.reset();
                         },
-                    }
-                }
-
-                // Wrapping gem board tabs + inline Divine Font sub-mode (no vertical jump)
-                div { class: "flex shrink-0 flex-wrap items-center gap-2",
-                    div { class: "seg flex-wrap", role: "group", aria_label: "Gem boards",
-                        for t in TopGemTab::ALL {
-                            button {
-                                r#type: "button",
-                                class: "seg-btn whitespace-nowrap",
-                                aria_pressed: (top_tab() == t).to_string(),
-                                onclick: move |_| {
-                                    if *top_tab.peek() != t {
-                                        top_tab.set(t);
-                                        tab_swapped.set(true);
-                                        sort_col.set(if t == TopGemTab::Level {
-                                            GemsSortCol::Rate
-                                        } else {
-                                            GemsSortCol::Profit
-                                        });
-                                        sort_dir.set(SortDir::Desc);
-                                    }
-                                    selected_key.set(None);
-                                    vboard.reset();
-                                },
-                                "{t.label()}"
-                            }
-                        }
-                    }
-                    if top_tab() == TopGemTab::Font {
-                        div { class: "seg toolbar-reveal", role: "group", aria_label: "Divine Font craft",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn whitespace-nowrap",
-                                aria_pressed: (font_sub() == FontSubTab::Colour).to_string(),
-                                onclick: move |_| {
-                                    if *font_sub.peek() != FontSubTab::Colour {
-                                        font_sub.set(FontSubTab::Colour);
-                                        tab_swapped.set(true);
-                                        sort_col.set(GemsSortCol::Profit);
-                                        sort_dir.set(SortDir::Desc);
-                                    }
-                                    selected_key.set(None);
-                                    vboard.reset();
-                                },
-                                "By Colour"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn whitespace-nowrap",
-                                aria_pressed: (font_sub() == FontSubTab::Pick).to_string(),
-                                onclick: move |_| {
-                                    if *font_sub.peek() != FontSubTab::Pick {
-                                        font_sub.set(FontSubTab::Pick);
-                                        tab_swapped.set(true);
-                                        sort_col.set(GemsSortCol::Profit);
-                                        sort_dir.set(SortDir::Desc);
-                                    }
-                                    selected_key.set(None);
-                                    vboard.reset();
-                                },
-                                "By Gem"
-                            }
-                        }
                     }
                 }
 
@@ -3033,6 +3068,30 @@ mod tests {
             assert!(
                 visible_position_in_gem_tab(&boards, resolved_tab, &k, false).is_some(),
                 "way {way:?} missing from visible tab {resolved_tab:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gem_tab_groups_cover_every_top_gem_tab_exactly_once() {
+        let mut seen = Vec::new();
+        for (heading, items) in GEM_TAB_GROUPS {
+            assert_ne!(*heading, "");
+            assert_ne!(*items, []);
+            for &tab in *items {
+                assert!(
+                    !seen.contains(&tab),
+                    "duplicate gem tab {tab:?} in GEM_TAB_GROUPS"
+                );
+                assert_eq!(TopGemTab::from_key(tab.key()), Some(tab));
+                seen.push(tab);
+            }
+        }
+        assert_eq!(seen.len(), TopGemTab::ALL.len());
+        for tab in TopGemTab::ALL {
+            assert!(
+                seen.contains(&tab),
+                "missing gem tab {tab:?} from GEM_TAB_GROUPS"
             );
         }
     }

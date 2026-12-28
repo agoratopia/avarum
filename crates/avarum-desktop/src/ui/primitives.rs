@@ -55,7 +55,7 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
 
     var activeChild = function(c) {
       if (c.classList.contains('seg')) {
-        return c.querySelector('.seg-btn[aria-pressed="true"]');
+        return c.querySelector('.seg-btn[aria-pressed="true"], .seg-btn[aria-selected="true"]');
       }
       if (c.classList.contains('settings-tablist')) {
         return c.querySelector('.settings-tab[aria-selected="true"]');
@@ -297,6 +297,64 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
   } else {
     document.addEventListener('DOMContentLoaded', init, { once: true });
   }
+})();
+"#;
+
+/// Idempotent window-level capture listener wiring `Ctrl+F` / `Cmd+F` to focus
+/// and select text in the active view's board search input (`[data-board-search="true"]`).
+///
+/// Respects Settings hotkey recording (`window.__poeHotkeyRecording`), IME
+/// composition, and any blocking modal / command palette (`window.__poeModalStack`
+/// or visible `[aria-modal="true"]`), and falls back harmlessly on views without
+/// a search input.
+pub const BOARD_SEARCH_SHORTCUT_SCRIPT: &str = r#"
+(function() {
+  if (window.__poeBoardSearchShortcutInit) return;
+  window.__poeBoardSearchShortcutInit = true;
+  var hasBlockingModal = function() {
+    if (window.__poeModalStack && window.__poeModalStack.length > 0) {
+      return true;
+    }
+    var modals = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < modals.length; i++) {
+      var m = modals[i];
+      if (m.getAttribute('aria-hidden') === 'true' || m.hasAttribute('inert')) continue;
+      if (m.offsetParent !== null || m.getClientRects().length > 0) return true;
+    }
+    return false;
+  };
+  var findActiveBoardSearch = function() {
+    var root = document.getElementById('main-workspace') || document;
+    var inputs = root.querySelectorAll('input[data-board-search="true"]');
+    for (var i = 0; i < inputs.length; i++) {
+      var el = inputs[i];
+      if (el.disabled || el.hasAttribute('inert')) continue;
+      if (el.closest && el.closest('[inert], [aria-hidden="true"]')) continue;
+      if (el.offsetParent === null && el.getClientRects().length === 0) continue;
+      if (window.getComputedStyle(el).visibility === 'hidden') continue;
+      return el;
+    }
+    return null;
+  };
+  var onKeyDown = function(e) {
+    if (window.__poeHotkeyRecording || e.isComposing) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (typeof e.key !== 'string' || e.key.toLowerCase() !== 'f') return;
+    e.preventDefault();
+    if (hasBlockingModal()) return;
+    var input = findActiveBoardSearch();
+    if (!input) return;
+    e.stopPropagation();
+    input.focus({ preventScroll: false });
+    if (typeof input.select === 'function') {
+      input.select();
+    }
+  };
+  window.addEventListener('keydown', onKeyDown, true);
+  window.__poeBoardSearchShortcutCleanup = function() {
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.__poeBoardSearchShortcutInit = false;
+  };
 })();
 "#;
 
@@ -1381,16 +1439,35 @@ pub fn deactivate_modal_focus_guard(container_id: &str) {
 /// Anchors a `position: fixed` popover `#panel_id` below `#trigger_id` (or flipped
 /// above / clamped upward on short viewports so `top + maxHeight <= innerHeight - pad`
 /// always holds), keeps it positioned across window resizes, and moves focus into the panel.
-pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
+/// Positions a viewport-fixed popover (`panel_id`) relative to `trigger_id`,
+/// keeping it inside the desktop viewport and focusing its preferred or first
+/// interactive child on the next animation frame.
+///
+/// When `align_left` is `true`, aligns `panel_id`'s left edge to `trigger_id`'s
+/// left edge (clamped to `[12px, vw - width - 12px]`); otherwise aligns right
+/// edges for right-side toolbar triggers. When `initial_focus_id` is `Some`,
+/// focuses that descendant element if present before falling back to the first
+/// focusable child or `panel_id`.
+pub fn position_fixed_popover_aligned(
+    trigger_id: &str,
+    panel_id: &str,
+    align_left: bool,
+    initial_focus_id: Option<&str>,
+) {
     let trig_json = serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".to_owned());
     let panel_json = serde_json::to_string(panel_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let focus_json = initial_focus_id
+        .and_then(|id| serde_json::to_string(id).ok())
+        .unwrap_or_else(|| "null".to_owned());
+    let align_left_js = if align_left { "true" } else { "false" };
     let _ = dioxus::document::eval(&format!(
-        r#"(function(trigId, panelId) {{
+        r#"(function(trigId, panelId, alignLeft, focusId) {{
             var place = function() {{
                 var panel = document.getElementById(panelId);
                 if (!panel) return;
                 if (window.innerWidth < 768) {{
                     panel.style.top = '';
+                    panel.style.left = '';
                     panel.style.right = '';
                     panel.style.maxHeight = '';
                     return;
@@ -1417,23 +1494,34 @@ pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
                     var actualH = Math.min(maxH, panel.scrollHeight || maxH);
                     top = Math.max(pad, Math.floor(r.top - 6 - actualH));
                 }}
-                var right = Math.max(pad, Math.round(vw - r.right));
-                var maxRight = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
-                if (right > maxRight) right = maxRight;
                 panel.style.top = top + 'px';
-                panel.style.right = right + 'px';
+                if (alignLeft) {{
+                    var maxLeft = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
+                    var left = Math.max(pad, Math.min(Math.round(r.left), maxLeft));
+                    panel.style.left = left + 'px';
+                    panel.style.right = 'auto';
+                }} else {{
+                    var right = Math.max(pad, Math.round(vw - r.right));
+                    var maxRight = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
+                    if (right > maxRight) right = maxRight;
+                    panel.style.left = 'auto';
+                    panel.style.right = right + 'px';
+                }}
                 panel.style.maxHeight = maxH + 'px';
             }};
             window.__poePopoverResize = window.__poePopoverResize || {{}};
             if (window.__poePopoverResize[panelId]) window.__poePopoverResize[panelId]();
             window.addEventListener('resize', place);
-            window.__poePopoverResize[panelId] = function() {{
-                window.removeEventListener('resize', place);
-            }};
-            requestAnimationFrame(function() {{
+            var rafId = requestAnimationFrame(function() {{
+                rafId = 0;
                 place();
                 var panel = document.getElementById(panelId);
                 if (!panel) return;
+                var preferred = focusId ? document.getElementById(focusId) : null;
+                if (preferred && panel.contains(preferred) && typeof preferred.focus === 'function') {{
+                    preferred.focus({{ preventScroll: true }});
+                    return;
+                }}
                 var sel = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
                 var first = panel.querySelector(sel);
                 if (first && typeof first.focus === 'function') {{
@@ -1442,8 +1530,33 @@ pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
                     panel.focus({{ preventScroll: true }});
                 }}
             }});
-        }})({trig_json}, {panel_json});"#
+            window.__poePopoverResize[panelId] = function() {{
+                if (rafId) {{
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }}
+                window.removeEventListener('resize', place);
+            }};
+        }})({trig_json}, {panel_json}, {align_left_js}, {focus_json});"#
     ));
+}
+
+/// Detaches any active resize listener registered for `panel_id` by
+/// [`position_fixed_popover_aligned`].
+pub fn cleanup_fixed_popover(panel_id: &str) {
+    let panel_json = serde_json::to_string(panel_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let _ = dioxus::document::eval(&format!(
+        r"(function(panelId) {{
+            if (window.__poePopoverResize && window.__poePopoverResize[panelId]) {{
+                window.__poePopoverResize[panelId]();
+                delete window.__poePopoverResize[panelId];
+            }}
+        }})({panel_json});"
+    ));
+}
+
+pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
+    position_fixed_popover_aligned(trigger_id, panel_id, false, None);
 }
 
 /// Computes the target row index for keyboard arrow/Home/End navigation across
@@ -3312,6 +3425,7 @@ pub fn BoardSearchInput(
     placeholder: String,
     aria_label: String,
     #[props(default = false)] compact: bool,
+    #[props(default = true)] board_search: bool,
     #[props(default = String::new())] container_class: String,
     oninput: EventHandler<String>,
     onclear: EventHandler<()>,
@@ -3342,6 +3456,7 @@ pub fn BoardSearchInput(
             input {
                 id: "{id}",
                 r#type: "search",
+                "data-board-search": board_search.then_some("true"),
                 class: "{input_cls}",
                 placeholder: "{placeholder}",
                 aria_label: "{aria_label}",
@@ -5569,5 +5684,23 @@ mod tests {
             assert!(!tip.is_empty(), "empty jargon tip for {term}");
         }
         assert_eq!(market_jargon_tip("Item"), None);
+    }
+
+    #[test]
+    fn sliding_indicators_script_tracks_seg_tablist_selection() {
+        assert!(
+            SLIDING_INDICATORS_SCRIPT
+                .contains(".seg-btn[aria-pressed=\"true\"], .seg-btn[aria-selected=\"true\"]")
+        );
+    }
+
+    #[test]
+    fn board_search_shortcut_script_focuses_active_board_search_and_respects_modals() {
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeBoardSearchShortcutInit"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeHotkeyRecording"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeModalStack"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("aria-modal=\"true\""));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("input[data-board-search=\"true\"]"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("input.select()"));
     }
 }

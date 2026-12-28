@@ -38,6 +38,7 @@ use crate::ui::primitives::{
     SortDir, SortableColHead, SwitchToggle, Tip, WindowStat, cmp_f64, cmp_str_ci, next_sort_state,
     use_debounced_query, use_presence_value, use_virtual_board, use_virtual_board_with_row_height,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::shocks_radar::{
     DrainSortCol, ForbiddenDetailPane, ForbiddenPairsTable, ForbiddenSortCol, ItemDrainDetailPane,
     ItemDrainTable, filter_and_sort_drain_indices, filter_and_sort_forbidden_indices,
@@ -780,75 +781,51 @@ pub fn ShocksView(
                 }
 
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                    div { class: "seg", role: "group", aria_label: "Shock regime",
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (active_tab == ShocksTab::Squeezes).to_string(),
-                            onclick: move |_| {
-                                pending_focus_tab.set(None);
-                                if *tab.peek() != ShocksTab::Squeezes {
-                                    tab.set(ShocksTab::Squeezes);
-                                    tab_swapped.set(true);
-                                    sort_col.set(ShockSortCol::Score);
-                                    sort_dir.set(SortDir::Desc);
-                                }
-                                selected_id.set(None);
-                                selected_radar_key.set(None);
-                                vboard.reset();
-                            },
-                            "Squeezes"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (active_tab == ShocksTab::Dumps).to_string(),
-                            onclick: move |_| {
-                                pending_focus_tab.set(None);
-                                if *tab.peek() != ShocksTab::Dumps {
-                                    tab.set(ShocksTab::Dumps);
-                                    tab_swapped.set(true);
-                                    sort_col.set(ShockSortCol::Score);
-                                    sort_dir.set(SortDir::Desc);
-                                }
-                                selected_id.set(None);
-                                selected_radar_key.set(None);
-                                vboard.reset();
-                            },
-                            "Dumps"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (active_tab == ShocksTab::ItemDrain).to_string(),
-                            onclick: move |_| {
-                                pending_focus_tab.set(None);
-                                if *tab.peek() != ShocksTab::ItemDrain {
-                                    tab.set(ShocksTab::ItemDrain);
-                                    tab_swapped.set(true);
-                                }
-                                selected_id.set(None);
-                                selected_radar_key.set(None);
-                                radar_vboard.reset();
-                            },
-                            "Item Drain"
-                        }
+                    {
+                        let mut shock_tabs = vec![
+                            TabItem::new("squeezes", "Squeezes"),
+                            TabItem::new("dumps", "Dumps"),
+                            TabItem::new("item-drain", "Item Drain"),
+                        ];
                         if game == Game::Poe1 {
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (active_tab == ShocksTab::Forbidden).to_string(),
-                                onclick: move |_| {
+                            shock_tabs.push(TabItem::new("forbidden", "Forbidden"));
+                        }
+                        rsx! {
+                            SegmentedTablist {
+                                id_prefix: "shocks-regime".to_owned(),
+                                aria_label: "Shock regime".to_owned(),
+                                tabs: shock_tabs,
+                                active_key: match active_tab {
+                                    ShocksTab::Squeezes => "squeezes",
+                                    ShocksTab::Dumps => "dumps",
+                                    ShocksTab::ItemDrain => "item-drain",
+                                    ShocksTab::Forbidden => "forbidden",
+                                }
+                                .to_owned(),
+                                on_select: move |key: String| {
                                     pending_focus_tab.set(None);
-                                    if *tab.peek() != ShocksTab::Forbidden {
-                                        tab.set(ShocksTab::Forbidden);
+                                    let target = match key.as_str() {
+                                        "dumps" => ShocksTab::Dumps,
+                                        "item-drain" => ShocksTab::ItemDrain,
+                                        "forbidden" if game == Game::Poe1 => ShocksTab::Forbidden,
+                                        _ => ShocksTab::Squeezes,
+                                    };
+                                    if *tab.peek() != target {
+                                        tab.set(target);
                                         tab_swapped.set(true);
+                                        if matches!(target, ShocksTab::Squeezes | ShocksTab::Dumps) {
+                                            sort_col.set(ShockSortCol::Score);
+                                            sort_dir.set(SortDir::Desc);
+                                        }
                                     }
                                     selected_id.set(None);
                                     selected_radar_key.set(None);
-                                    radar_vboard.reset();
+                                    if matches!(target, ShocksTab::Squeezes | ShocksTab::Dumps) {
+                                        vboard.reset();
+                                    } else {
+                                        radar_vboard.reset();
+                                    }
                                 },
-                                "Forbidden"
                             }
                         }
                     }

@@ -36,6 +36,7 @@ use crate::ui::primitives::{
     market_jargon_tip, next_sort_state, use_budget_state, use_debounced_query, use_presence_value,
     use_virtual_board, use_virtual_board_with_row_height,
 };
+use crate::ui::tablist::{GroupedTabSelector, SegmentedTablist, TabGroup, TabItem};
 use crate::views::instill_anoint::{
     AnointCostTable, AnointDetailPane, AnointSortCol, InstillAnointSubMode,
     WaystoneEmotionDetailPane, WaystoneInstillTable, WaystoneSortCol, filter_and_sort_anoints,
@@ -145,6 +146,43 @@ enum Poe1Tab {
     Harvest,
 }
 
+impl Poe1Tab {
+    const ALL: [Self; 6] = [
+        Self::Upgrades,
+        Self::Splinters,
+        Self::Shards,
+        Self::Vendor,
+        Self::Swaps,
+        Self::Harvest,
+    ];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Upgrades => "upgrades",
+            Self::Splinters => "splinters",
+            Self::Shards => "shards",
+            Self::Vendor => "vendor",
+            Self::Swaps => "swaps",
+            Self::Harvest => "harvest",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Upgrades => "Upgrades",
+            Self::Splinters => "Splinters",
+            Self::Shards => "Shards",
+            Self::Vendor => "Vendor",
+            Self::Swaps => "Swaps",
+            Self::Harvest => "Harvest",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Poe2Tab {
     Emotions,
@@ -155,6 +193,76 @@ enum Poe2Tab {
     Verisium,
     SoulCores,
     UniqueReforge,
+}
+
+impl Poe2Tab {
+    const ALL: [Self; 8] = [
+        Self::Emotions,
+        Self::InstillAnoint,
+        Self::Runes,
+        Self::Splinters,
+        Self::Shards,
+        Self::Verisium,
+        Self::SoulCores,
+        Self::UniqueReforge,
+    ];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Emotions => "emotions",
+            Self::InstillAnoint => "instill-anoint",
+            Self::Runes => "runes",
+            Self::Splinters => "splinters",
+            Self::Shards => "shards",
+            Self::Verisium => "verisium",
+            Self::SoulCores => "soul-cores",
+            Self::UniqueReforge => "unique-reforge",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Emotions => "Emotions",
+            Self::InstillAnoint => "Instill & Anoint",
+            Self::Runes => "Runes",
+            Self::Splinters => "Splinters",
+            Self::Shards => "Shards",
+            Self::Verisium => "Verisium",
+            Self::SoulCores => "Soul Cores",
+            Self::UniqueReforge => "3→1 Uniques",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// Semantic groupings for the 8 PoE 2 Reforge boards.
+const POE2_REFORGE_TAB_GROUPS: &[(&str, &[Poe2Tab])] = &[
+    (
+        "Delirium & Anoints",
+        &[Poe2Tab::Emotions, Poe2Tab::InstillAnoint],
+    ),
+    ("Runes & Socketables", &[Poe2Tab::Runes, Poe2Tab::SoulCores]),
+    (
+        "Currency & Shards",
+        &[Poe2Tab::Splinters, Poe2Tab::Shards, Poe2Tab::Verisium],
+    ),
+    ("Uniques", &[Poe2Tab::UniqueReforge]),
+];
+
+fn poe2_reforge_tab_groups() -> Vec<TabGroup> {
+    POE2_REFORGE_TAB_GROUPS
+        .iter()
+        .map(|(heading, items)| TabGroup {
+            heading: (*heading).to_owned(),
+            items: items
+                .iter()
+                .map(|t| TabItem::new(t.key(), t.label()))
+                .collect(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -804,31 +912,26 @@ pub fn ConversionsView(
                         id: "conv-budget".to_owned(),
                         state: budget,
                     }
-                    div { class: "seg seg-wrap", role: "group", aria_label: "Conversion category",
-                        for (t, label) in [
-                            (Poe1Tab::Upgrades, "Upgrades"),
-                            (Poe1Tab::Splinters, "Splinters"),
-                            (Poe1Tab::Shards, "Shards"),
-                            (Poe1Tab::Vendor, "Vendor"),
-                            (Poe1Tab::Swaps, "Swaps"),
-                            (Poe1Tab::Harvest, "Harvest"),
-                        ] {
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (tab() == t).to_string(),
-                                onclick: move |_| {
-                                    if *tab.peek() != t {
-                                        tab.set(t);
-                                        tab_swapped.set(true);
-                                    }
-                                    selected_id.set(None);
-                                    vboard.reset();
-                                    influence_vboard.reset();
-                                },
-                                "{label}"
+                    SegmentedTablist {
+                        id_prefix: "conversions-category".to_owned(),
+                        aria_label: "Conversion category".to_owned(),
+                        wrap: true,
+                        tabs: Poe1Tab::ALL
+                            .into_iter()
+                            .map(|t| TabItem::new(t.key(), t.label()))
+                            .collect(),
+                        active_key: tab().key().to_owned(),
+                        on_select: move |key: String| {
+                            if let Some(t) = Poe1Tab::from_key(&key) {
+                                if *tab.peek() != t {
+                                    tab.set(t);
+                                    tab_swapped.set(true);
+                                }
+                                selected_id.set(None);
+                                vboard.reset();
+                                influence_vboard.reset();
                             }
-                        }
+                        },
                     }
                     SwitchToggle {
                         label: "Thin".to_owned(),
@@ -1571,34 +1674,23 @@ pub fn ReforgeView(
                             state: budget,
                         }
                     }
-                    div { class: "seg seg-wrap", role: "group", aria_label: "Reforge category",
-                        for (t, label) in [
-                            (Poe2Tab::Emotions, "Emotions"),
-                            (Poe2Tab::InstillAnoint, "Instill & Anoint"),
-                            (Poe2Tab::Runes, "Runes"),
-                            (Poe2Tab::Splinters, "Splinters"),
-                            (Poe2Tab::Shards, "Shards"),
-                            (Poe2Tab::Verisium, "Verisium"),
-                            (Poe2Tab::SoulCores, "Soul Cores"),
-                            (Poe2Tab::UniqueReforge, "3→1 Uniques"),
-                        ] {
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (tab() == t).to_string(),
-                                onclick: move |_| {
-                                    if *tab.peek() != t {
-                                        tab.set(t);
-                                        tab_swapped.set(true);
-                                    }
-                                    selected_id.set(None);
-                                    vboard.reset();
-                                    unique_vboard.reset();
-                                    anoint_vboard.reset();
-                                },
-                                "{label}"
+                    GroupedTabSelector {
+                        id_prefix: "reforge-category".to_owned(),
+                        aria_label: "Reforge category".to_owned(),
+                        groups: poe2_reforge_tab_groups(),
+                        active_key: cur_tab.key().to_owned(),
+                        on_select: move |key: String| {
+                            if let Some(t) = Poe2Tab::from_key(&key) {
+                                if *tab.peek() != t {
+                                    tab.set(t);
+                                    tab_swapped.set(true);
+                                }
+                                selected_id.set(None);
+                                vboard.reset();
+                                unique_vboard.reset();
+                                anoint_vboard.reset();
                             }
-                        }
+                        },
                     }
                     SwitchToggle {
                         label: "Thin".to_owned(),
@@ -1621,28 +1713,29 @@ pub fn ReforgeView(
 
                 if cur_tab == Poe2Tab::InstillAnoint {
                     div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                        div { class: "seg", role: "group", aria_label: "Instill or Anoint mode",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (instill_sub_mode() == InstillAnointSubMode::Waystones).to_string(),
-                                onclick: move |_| {
-                                    instill_sub_mode.set(InstillAnointSubMode::Waystones);
-                                    selected_id.set(None);
-                                },
-                                "Waystone Instilling"
+                        SegmentedTablist {
+                            id_prefix: "reforge-instill-mode".to_owned(),
+                            aria_label: "Instill or Anoint mode".to_owned(),
+                            tabs: vec![
+                                TabItem::new("waystones", "Waystone Instilling"),
+                                TabItem::new("anoints", "Amulet Anoints"),
+                            ],
+                            active_key: match instill_sub_mode() {
+                                InstillAnointSubMode::Waystones => "waystones",
+                                InstillAnointSubMode::Anoints => "anoints",
                             }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (instill_sub_mode() == InstillAnointSubMode::Anoints).to_string(),
-                                onclick: move |_| {
-                                    instill_sub_mode.set(InstillAnointSubMode::Anoints);
-                                    selected_id.set(None);
+                            .to_owned(),
+                            on_select: move |key: String| {
+                                let target = match key.as_str() {
+                                    "anoints" => InstillAnointSubMode::Anoints,
+                                    _ => InstillAnointSubMode::Waystones,
+                                };
+                                instill_sub_mode.set(target);
+                                selected_id.set(None);
+                                if target == InstillAnointSubMode::Anoints {
                                     anoint_vboard.reset();
-                                },
-                                "Amulet Anoints"
-                            }
+                                }
+                            },
                         }
 
                         if instill_sub_mode() == InstillAnointSubMode::Waystones {
@@ -3540,5 +3633,29 @@ mod tests {
         assert_eq!(unique_category_label("UniqueCharms"), "Charms");
         assert_eq!(unique_category_label("UniqueJewels"), "Jewels");
         assert_eq!(unique_category_label("UniqueTablets"), "Tablets");
+    }
+
+    #[test]
+    fn poe2_reforge_tab_groups_cover_every_tab_exactly_once() {
+        let mut seen = Vec::new();
+        for (heading, items) in POE2_REFORGE_TAB_GROUPS {
+            assert_ne!(*heading, "");
+            assert_ne!(*items, []);
+            for &tab in *items {
+                assert!(
+                    !seen.contains(&tab),
+                    "duplicate PoE 2 reforge tab {tab:?} in POE2_REFORGE_TAB_GROUPS"
+                );
+                assert_eq!(Poe2Tab::from_key(tab.key()), Some(tab));
+                seen.push(tab);
+            }
+        }
+        assert_eq!(seen.len(), Poe2Tab::ALL.len());
+        for tab in Poe2Tab::ALL {
+            assert!(
+                seen.contains(&tab),
+                "missing PoE 2 reforge tab {tab:?} from POE2_REFORGE_TAB_GROUPS"
+            );
+        }
     }
 }

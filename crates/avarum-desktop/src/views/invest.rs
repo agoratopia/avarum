@@ -51,6 +51,7 @@ use crate::ui::primitives::{
     restore_focus_slot, sell_trap_tooltip, use_budget_state, use_debounced_query,
     use_gold_budget_state, use_presence, use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::invest_orders::{
     DeletedOrderUndoBar, OrderDetailPane, OrderHistoryBoardTable, OrderHistoryDetailPane,
     OrdersBoardTable, OrdersFilter, OrdersLoadErrorBanner, OrdersSortCol, OrdersSummaryStrip,
@@ -1634,30 +1635,33 @@ pub fn InvestView(
 
                 // Primary horizon tabs + shared Budget / Gold / Slots / Search toolbar
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                    div { class: "seg", role: "group", aria_label: "Investment horizon",
-                        for t in InvestTab::ALL {
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (cur_tab == t).to_string(),
-                                onclick: move |_| {
-                                    if *tab.peek() != t {
-                                        tab.set(t);
-                                        tab_swapped.set(true);
-                                        faustus_filters_open.set(false);
-                                        selected_id.set(None);
-                                        selected_pos_id.set(None);
-                                        selected_order_id.set(None);
-                                        selected_history_id.set(None);
-                                        vboard.reset();
-                                        if let Some(cb) = on_tab_change {
-                                            cb.call(t);
-                                        }
-                                    }
-                                },
-                                "{t.label()}"
+                    SegmentedTablist {
+                        id_prefix: "invest-horizon".to_owned(),
+                        aria_label: "Investment horizon".to_owned(),
+                        tabs: InvestTab::ALL
+                            .into_iter()
+                            .map(|t| TabItem::new(t.key(), t.label()))
+                            .collect(),
+                        active_key: cur_tab.key().to_owned(),
+                        on_select: move |key: String| {
+                            if let Some(t) = InvestTab::ALL
+                                .into_iter()
+                                .find(|candidate| candidate.key() == key)
+                                && *tab.peek() != t
+                            {
+                                tab.set(t);
+                                tab_swapped.set(true);
+                                faustus_filters_open.set(false);
+                                selected_id.set(None);
+                                selected_pos_id.set(None);
+                                selected_order_id.set(None);
+                                selected_history_id.set(None);
+                                vboard.reset();
+                                if let Some(cb) = on_tab_change {
+                                    cb.call(t);
+                                }
                             }
-                        }
+                        },
                     }
 
                     if !matches!(cur_tab, InvestTab::Positions | InvestTab::Orders) {

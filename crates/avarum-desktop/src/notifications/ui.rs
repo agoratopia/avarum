@@ -410,6 +410,27 @@ fn HistoryRow(
     }
 }
 
+/// Semantic sub-groups for the Notification History category filter strip.
+const NOTIFICATION_CATEGORY_GROUPS: &[(&str, &[NotificationCategory])] = &[
+    (
+        "Trading & Market",
+        &[
+            NotificationCategory::Watchlist,
+            NotificationCategory::Orders,
+            NotificationCategory::Trade,
+            NotificationCategory::Market,
+        ],
+    ),
+    (
+        "Tracking & System",
+        &[
+            NotificationCategory::Bosses,
+            NotificationCategory::Filter,
+            NotificationCategory::System,
+        ],
+    ),
+];
+
 /// Quiet slide-over Notification History Drawer (`400px` right drawer on desktop,
 /// bottom sheet on narrow `< 1120px` viewports) with category filters and DND toggle.
 #[component]
@@ -615,43 +636,54 @@ pub fn NotificationHistoryDrawer(
                 on_dismiss: move |()| clear_undo_banner(),
             }
 
-            // Category filter strip
+            // Grouped category filter strip
             div {
-                class: "flex flex-wrap items-center gap-1.5 border-b border-line bg-canvas px-4 py-2.5",
+                class: "space-y-2 border-b border-line bg-canvas px-4 py-2.5",
                 role: "group",
                 aria_label: "Filter by category",
-                button {
-                    r#type: "button",
-                    disabled: exiting,
-                    class: "pill-toggle",
-                    aria_pressed: active_cat.is_none().to_string(),
-                    onclick: move |_| {
-                        if !exiting && filter_cat.peek().is_some() {
-                            filter_cat.set(None);
-                            let next = list_swap_seq.peek().wrapping_add(1);
-                            list_swap_seq.set(next);
-                        }
-                    },
-                    "All"
+                div { class: "flex flex-wrap items-center gap-1.5",
+                    button {
+                        r#type: "button",
+                        disabled: exiting,
+                        class: "pill-toggle",
+                        aria_pressed: active_cat.is_none().to_string(),
+                        onclick: move |_| {
+                            if !exiting && filter_cat.peek().is_some() {
+                                filter_cat.set(None);
+                                let next = list_swap_seq.peek().wrapping_add(1);
+                                list_swap_seq.set(next);
+                            }
+                        },
+                        "All"
+                    }
                 }
-                for cat in NotificationCategory::ALL {
-                    {
-                        let pressed = active_cat == Some(cat);
-                        rsx! {
-                            button {
-                                key: "{cat.label()}",
-                                r#type: "button",
-                                disabled: exiting,
-                                class: "pill-toggle",
-                                aria_pressed: pressed.to_string(),
-                                onclick: move |_| {
-                                    if !exiting && *filter_cat.peek() != Some(cat) {
-                                        filter_cat.set(Some(cat));
-                                        let next = list_swap_seq.peek().wrapping_add(1);
-                                        list_swap_seq.set(next);
+                for &(heading, cats) in NOTIFICATION_CATEGORY_GROUPS {
+                    div {
+                        key: "{heading}",
+                        class: "space-y-1",
+                        span { class: "label-sc block text-faint", "{heading}" }
+                        div { class: "flex flex-wrap items-center gap-1.5",
+                            for &cat in cats {
+                                {
+                                    let pressed = active_cat == Some(cat);
+                                    rsx! {
+                                        button {
+                                            key: "{cat.label()}",
+                                            r#type: "button",
+                                            disabled: exiting,
+                                            class: "pill-toggle",
+                                            aria_pressed: pressed.to_string(),
+                                            onclick: move |_| {
+                                                if !exiting && *filter_cat.peek() != Some(cat) {
+                                                    filter_cat.set(Some(cat));
+                                                    let next = list_swap_seq.peek().wrapping_add(1);
+                                                    list_swap_seq.set(next);
+                                                }
+                                            },
+                                            "{cat.label()}"
+                                        }
                                     }
-                                },
-                                "{cat.label()}"
+                                }
                             }
                         }
                     }
@@ -777,5 +809,28 @@ mod tests {
     fn format_cleared_undo_label_handles_singular_and_plural() {
         assert_eq!(format_cleared_undo_label(1), "Cleared 1 notification");
         assert_eq!(format_cleared_undo_label(4), "Cleared 4 notifications");
+    }
+
+    #[test]
+    fn notification_category_groups_cover_every_category_exactly_once() {
+        let mut seen = Vec::new();
+        for &(heading, cats) in NOTIFICATION_CATEGORY_GROUPS {
+            assert_ne!(heading, "");
+            assert_ne!(cats, []);
+            for &cat in cats {
+                assert!(
+                    !seen.contains(&cat),
+                    "duplicate notification category {cat:?} in NOTIFICATION_CATEGORY_GROUPS"
+                );
+                seen.push(cat);
+            }
+        }
+        assert_eq!(seen.len(), NotificationCategory::ALL.len());
+        for cat in NotificationCategory::ALL {
+            assert!(
+                seen.contains(&cat),
+                "missing notification category {cat:?} from NOTIFICATION_CATEGORY_GROUPS"
+            );
+        }
     }
 }

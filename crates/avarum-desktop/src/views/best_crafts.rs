@@ -47,8 +47,67 @@ use crate::ui::primitives::{
     restore_focus_slot, use_budget_state, use_debounced_query, use_presence, use_presence_list,
     use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::invest_orders::PinOrderAction;
 use crate::views::ledger_pane::LogFlipAction;
+
+/// Semantic groupings for `Best Crafts` mechanic filter pills per game.
+fn craft_provider_groups(game: Game) -> &'static [(&'static str, &'static [&'static str])] {
+    match game {
+        Game::Poe1 => &[
+            (
+                "Currency & Assembly",
+                &[
+                    "poe1-oils",
+                    "poe1-essences",
+                    "poe1-splinters",
+                    "poe1-shards",
+                    "poe1-vendor-currency",
+                ],
+            ),
+            (
+                "Harvest",
+                &[
+                    "poe1-harvest-swaps",
+                    "poe1-harvest-rerolls",
+                    "poe1-harvest-influence",
+                ],
+            ),
+            (
+                "Gear, Gems & Cards",
+                &[
+                    "poe1-gems",
+                    "poe1-links",
+                    "poe1-cards",
+                    "poe1-unique-recipes",
+                ],
+            ),
+        ],
+        Game::Poe2 => &[
+            (
+                "Delirium & Socketables",
+                &[
+                    "poe2-emotions",
+                    "poe2-runes",
+                    "poe2-masterwork-runes",
+                    "poe2-soul-cores",
+                ],
+            ),
+            (
+                "Currency & Shards",
+                &["poe2-splinters", "poe2-shards", "poe2-verisium"],
+            ),
+        ],
+    }
+}
+
+/// Returns whether a mechanic filter option matches `needle` (case-insensitive).
+fn craft_provider_matches_query(prov_id: &str, prov_label: &str, needle: &str) -> bool {
+    let q = needle.trim().to_ascii_lowercase();
+    q.is_empty()
+        || prov_label.to_ascii_lowercase().contains(&q)
+        || prov_id.to_ascii_lowercase().contains(&q)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CraftFilterChipKind {
@@ -628,6 +687,7 @@ pub fn BestCraftsView(
     let mut max_depth = use_signal(|| init_saved.option_num);
     let mut include_thin = use_signal(|| init_saved.flag.unwrap_or(true));
     let mut filters_open = use_signal(|| false);
+    let mut mechanic_filter_query = use_signal(String::new);
     let init_mode = match init_saved.mode {
         Some(1) => BestCraftsExecutionMode::TradeSite,
         Some(2) => BestCraftsExecutionMode::All,
@@ -742,6 +802,7 @@ pub fn BestCraftsView(
             last_game_seen.set(cur_game);
             selected_venues.set(Vec::new());
             selected_providers.set(Vec::new());
+            mechanic_filter_query.set(String::new());
             selected_id.set(None);
             vboard.reset();
             if cur_game == Game::Poe2
@@ -1103,50 +1164,61 @@ pub fn BestCraftsView(
                                 state: budget,
                             }
 
-                            // Market execution mode segmented control (Instant CX / Trade Site / All)
-                            div { class: "seg", role: "group", aria_label: "Execution mode",
-                                for mode_opt in BestCraftsExecutionMode::ALL {
-                                    {
-                                        let active = cur_mode == mode_opt;
-                                        rsx! {
-                                            button {
-                                                r#type: "button",
-                                                class: "seg-btn",
-                                                aria_pressed: active.to_string(),
-                                                onclick: move |_| {
-                                                    if *execution_mode.peek() != mode_opt {
-                                                        let prev_sort = *sort.peek();
-                                                        let next_sort = resolve_sort_on_mode_change(
-                                                            prev_sort,
-                                                            *user_picked_sort.peek(),
-                                                            mode_opt,
-                                                        );
-                                                        if matches!(
-                                                            (mode_opt, prev_sort),
-                                                            (
-                                                                BestCraftsExecutionMode::TradeSite,
-                                                                BestCraftsSort::PassProfit
-                                                                    | BestCraftsSort::ProfitPerGold
-                                                                    | BestCraftsSort::ProfitPerHour
-                                                            )
-                                                        ) {
-                                                            user_picked_sort.set(false);
-                                                        }
-                                                        execution_mode.set(mode_opt);
-                                                        mode_swapped.set(true);
-                                                        if next_sort != prev_sort {
-                                                            sort.set(next_sort);
-                                                            sort_dir.set(next_sort.default_dir());
-                                                        }
-                                                        selected_id.set(None);
-                                                        vboard.reset();
-                                                    }
-                                                },
-                                                "{mode_opt.label()}"
-                                            }
-                                        }
-                                    }
+                            // Market execution mode segmented tablist (Instant CX / Trade Site / All)
+                            SegmentedTablist {
+                                id_prefix: "crafts-exec-mode".to_owned(),
+                                aria_label: "Execution mode".to_owned(),
+                                tabs: BestCraftsExecutionMode::ALL
+                                    .into_iter()
+                                    .map(|m| {
+                                        let key = match m {
+                                            BestCraftsExecutionMode::InstantCx => "instant-cx",
+                                            BestCraftsExecutionMode::TradeSite => "trade-site",
+                                            BestCraftsExecutionMode::All => "all",
+                                        };
+                                        TabItem::new(key, m.label())
+                                    })
+                                    .collect(),
+                                active_key: match cur_mode {
+                                    BestCraftsExecutionMode::InstantCx => "instant-cx",
+                                    BestCraftsExecutionMode::TradeSite => "trade-site",
+                                    BestCraftsExecutionMode::All => "all",
                                 }
+                                .to_owned(),
+                                on_select: move |key: String| {
+                                    let mode_opt = match key.as_str() {
+                                        "trade-site" => BestCraftsExecutionMode::TradeSite,
+                                        "all" => BestCraftsExecutionMode::All,
+                                        _ => BestCraftsExecutionMode::InstantCx,
+                                    };
+                                    if *execution_mode.peek() != mode_opt {
+                                        let prev_sort = *sort.peek();
+                                        let next_sort = resolve_sort_on_mode_change(
+                                            prev_sort,
+                                            *user_picked_sort.peek(),
+                                            mode_opt,
+                                        );
+                                        if matches!(
+                                            (mode_opt, prev_sort),
+                                            (
+                                                BestCraftsExecutionMode::TradeSite,
+                                                BestCraftsSort::PassProfit
+                                                    | BestCraftsSort::ProfitPerGold
+                                                    | BestCraftsSort::ProfitPerHour
+                                            )
+                                        ) {
+                                            user_picked_sort.set(false);
+                                        }
+                                        execution_mode.set(mode_opt);
+                                        mode_swapped.set(true);
+                                        if next_sort != prev_sort {
+                                            sort.set(next_sort);
+                                            sort_dir.set(next_sort.default_dir());
+                                        }
+                                        selected_id.set(None);
+                                        vboard.reset();
+                                    }
+                                },
                             }
                         }
 
@@ -1272,26 +1344,92 @@ pub fn BestCraftsView(
                                             }
                                         }
 
-                                        div { class: "flex flex-wrap items-center gap-1.5",
-                                            span { class: "label-sc w-20 shrink-0", "Mechanic" }
-                                            for &(prov_id, prov_label) in game_providers {
-                                                {
-                                                    let active = selected_providers().iter().any(|p| p == prov_id);
+                                        div { class: "space-y-2.5 border-t border-line pt-2.5",
+                                            div { class: "flex flex-wrap items-center justify-between gap-2",
+                                                span { class: "label-sc shrink-0", "Mechanic" }
+                                                BoardSearchInput {
+                                                    id: "crafts-mechanic-filter".to_owned(),
+                                                    value: mechanic_filter_query(),
+                                                    placeholder: "Filter mechanics…".to_owned(),
+                                                    aria_label: "Filter crafting mechanics".to_owned(),
+                                                    compact: true,
+                                                    board_search: false,
+                                                    container_class: "w-44".to_owned(),
+                                                    oninput: move |v| mechanic_filter_query.set(v),
+                                                    onclear: move |()| mechanic_filter_query.set(String::new()),
+                                                }
+                                            }
+                                            {
+                                                let query = mechanic_filter_query();
+                                                let groups = craft_provider_groups(game);
+                                                let visible_groups: Vec<(&str, Vec<(&str, &str)>)> = groups
+                                                    .iter()
+                                                    .filter_map(|&(heading, ids)| {
+                                                        let items: Vec<(&str, &str)> = ids
+                                                            .iter()
+                                                            .filter_map(|&pid| {
+                                                                game_providers
+                                                                    .iter()
+                                                                    .copied()
+                                                                    .find(|(id, _)| *id == pid)
+                                                            })
+                                                            .filter(|(id, lbl)| {
+                                                                craft_provider_matches_query(id, lbl, &query)
+                                                            })
+                                                            .collect();
+                                                        (!items.is_empty()).then_some((heading, items))
+                                                    })
+                                                    .collect();
+                                                if visible_groups.is_empty() {
                                                     rsx! {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "pill-toggle",
-                                                            aria_pressed: active.to_string(),
-                                                            onclick: move |_| {
-                                                                let mut next = selected_providers();
-                                                                if let Some(idx) = next.iter().position(|p| p == prov_id) {
-                                                                    next.remove(idx);
-                                                                } else {
-                                                                    next.push(prov_id.to_owned());
+                                                        div { class: "flex items-center justify-between gap-2 py-1 text-xs text-muted",
+                                                            span { "No mechanics match \"{query.trim()}\"." }
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "btn-ghost btn-sm",
+                                                                onclick: move |_| mechanic_filter_query.set(String::new()),
+                                                                "Clear"
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    rsx! {
+                                                        div { class: "space-y-2",
+                                                            for (heading, items) in visible_groups {
+                                                                div {
+                                                                    key: "{heading}",
+                                                                    class: "space-y-1",
+                                                                    span { class: "label-sc block text-faint", "{heading}" }
+                                                                    div {
+                                                                        class: "flex flex-wrap items-center gap-1.5",
+                                                                        role: "group",
+                                                                        aria_label: "{heading} mechanics",
+                                                                        for (prov_id, prov_label) in items {
+                                                                            {
+                                                                                let active = selected_providers().iter().any(|p| p == prov_id);
+                                                                                rsx! {
+                                                                                    button {
+                                                                                        key: "{prov_id}",
+                                                                                        r#type: "button",
+                                                                                        class: "pill-toggle",
+                                                                                        aria_pressed: active.to_string(),
+                                                                                        onclick: move |_| {
+                                                                                            let mut next = selected_providers();
+                                                                                            if let Some(idx) = next.iter().position(|p| p == prov_id) {
+                                                                                                next.remove(idx);
+                                                                                            } else {
+                                                                                                next.push(prov_id.to_owned());
+                                                                                            }
+                                                                                            selected_providers.set(next);
+                                                                                        },
+                                                                                        "{prov_label}"
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
-                                                                selected_providers.set(next);
-                                                            },
-                                                            "{prov_label}"
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -3459,5 +3597,60 @@ mod tests {
             format_leg_unit_rate(Some(&market), 1, 100.0, PricingCurrency::Unknown, "?").as_deref(),
             Some("12.5 ?/ea")
         );
+    }
+
+    #[test]
+    fn craft_provider_groups_cover_every_game_provider_exactly_once() {
+        for game in [Game::Poe1, Game::Poe2] {
+            let catalog = craft_providers_for_game(game);
+            let groups = craft_provider_groups(game);
+            let mut seen = Vec::new();
+            for &(heading, ids) in groups {
+                assert_ne!(heading, "");
+                assert_ne!(ids, &[] as &[&str]);
+                for &id in ids {
+                    assert!(
+                        !seen.contains(&id),
+                        "duplicate provider {id} in {game:?} craft_provider_groups"
+                    );
+                    assert!(
+                        catalog.iter().any(|(cid, _)| *cid == id),
+                        "unknown provider {id} in {game:?} craft_provider_groups"
+                    );
+                    seen.push(id);
+                }
+            }
+            assert_eq!(seen.len(), catalog.len());
+            for &(cid, _) in catalog {
+                assert!(
+                    seen.contains(&cid),
+                    "missing provider {cid} from {game:?} craft_provider_groups"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn craft_provider_query_matches_label_and_id_case_insensitively() {
+        assert!(craft_provider_matches_query(
+            "poe1-harvest-swaps",
+            "Harvest Swaps",
+            ""
+        ));
+        assert!(craft_provider_matches_query(
+            "poe1-harvest-swaps",
+            "Harvest Swaps",
+            "HARVEST"
+        ));
+        assert!(craft_provider_matches_query(
+            "poe2-soul-cores",
+            "Soul Cores",
+            "cores"
+        ));
+        assert!(!craft_provider_matches_query(
+            "poe1-oils",
+            "Oils",
+            "harvest"
+        ));
     }
 }

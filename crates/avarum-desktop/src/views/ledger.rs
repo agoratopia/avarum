@@ -30,6 +30,7 @@ use crate::ui::primitives::{
     SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir, SortableColHead, Tip, UndoBanner,
     cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::ledger_pane::{FlipDetailPane, NewFlipPane, format_hold_duration};
 use crate::views::merchant::MerchantSection;
 
@@ -412,37 +413,7 @@ pub fn LedgerView(
         };
     };
 
-    if active_tab() == LedgerTab::Merchant {
-        let header_tabs = rsx! {
-            div { class: "flex items-center gap-3",
-                h1 { class: "title-page",
-                    "Ledger"
-                }
-                div { class: "seg", role: "group", aria_label: "Ledger section",
-                    for tab in LedgerTab::ALL {
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (active_tab() == tab).to_string(),
-                            onclick: move |_| active_tab.set(tab),
-                            "{tab.label()}"
-                        }
-                    }
-                }
-            }
-        };
-        return rsx! {
-            MerchantSection {
-                game,
-                league: league_name,
-                trade_client,
-                close_detail_seq,
-                on_recheck_item,
-                header_tabs,
-            }
-        };
-    }
-
+    let is_merchant_tab = active_tab() == LedgerTab::Merchant;
     let load_err = flips_handle.load_error.read().clone();
     let save_err = flips_handle.save_error.read().clone();
     let live_div = flips_handle.live_div_rate(game, &league_name);
@@ -489,7 +460,7 @@ pub fn LedgerView(
             .collect()
     };
 
-    let pane_cls = if present_pane.is_some() {
+    let pane_cls = if !is_merchant_tab && present_pane.is_some() {
         "board-has-pane"
     } else {
         ""
@@ -500,74 +471,95 @@ pub fn LedgerView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-center gap-3",
-                        h1 { class: "title-page",
-                            "Ledger"
-                        }
-                        div { class: "seg", role: "group", aria_label: "Ledger section",
-                            for tab in LedgerTab::ALL {
+                    h1 { class: "title-page",
+                        "Ledger"
+                    }
+                    if !is_merchant_tab {
+                        div { class: "flex items-center gap-2",
+                            if summary.hideout_secs > 0 || summary.map_secs > 0 {
                                 button {
                                     r#type: "button",
-                                    class: "seg-btn",
-                                    aria_pressed: (active_tab() == tab).to_string(),
-                                    onclick: move |_| active_tab.set(tab),
-                                    "{tab.label()}"
+                                    class: "btn-ghost btn-sm",
+                                    title: "Reset Hideout / Map session timers for this league",
+                                    onclick: {
+                                        let flips = flips_handle.clone();
+                                        let lg = league_name.clone();
+                                        move |_| {
+                                            let prior =
+                                                flips.reset_scope_time(game, Realm::Pc, &lg);
+                                            if prior.hideout_secs > 0 || prior.map_secs > 0 {
+                                                if let Some(t) = undo_task.write().take() {
+                                                    t.cancel();
+                                                }
+                                                let merged = merge_timer_reset_undo(
+                                                    undo_action.peek().as_ref(),
+                                                    game,
+                                                    &lg,
+                                                    prior,
+                                                );
+                                                let seq = undo_seq.peek().wrapping_add(1);
+                                                undo_seq.set(seq);
+                                                undo_action.set(Some((game, lg.clone(), merged)));
+                                                let task = spawn(async move {
+                                                    tokio::time::sleep(Duration::from_millis(
+                                                        DELETE_UNDO_TTL_MS,
+                                                    ))
+                                                    .await;
+                                                    if *undo_seq.peek() == seq {
+                                                        undo_action.set(None);
+                                                    }
+                                                });
+                                                undo_task.set(Some(task));
+                                            }
+                                        }
+                                    },
+                                    "Reset Timer"
                                 }
                             }
-                        }
-                    }
-                    div { class: "flex items-center gap-2",
-                        if summary.hideout_secs > 0 || summary.map_secs > 0 {
                             button {
                                 r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                title: "Reset Hideout / Map session timers for this league",
-                                onclick: {
-                                    let flips = flips_handle.clone();
-                                    let lg = league_name.clone();
-                                    move |_| {
-                                        let prior = flips.reset_scope_time(game, Realm::Pc, &lg);
-                                        if prior.hideout_secs > 0 || prior.map_secs > 0 {
-                                            if let Some(t) = undo_task.write().take() {
-                                                t.cancel();
-                                            }
-                                            let merged = merge_timer_reset_undo(
-                                                undo_action.peek().as_ref(),
-                                                game,
-                                                &lg,
-                                                prior,
-                                            );
-                                            let seq = undo_seq.peek().wrapping_add(1);
-                                            undo_seq.set(seq);
-                                            undo_action.set(Some((game, lg.clone(), merged)));
-                                            let task = spawn(async move {
-                                                tokio::time::sleep(Duration::from_millis(
-                                                    DELETE_UNDO_TTL_MS,
-                                                ))
-                                                .await;
-                                                if *undo_seq.peek() == seq {
-                                                    undo_action.set(None);
-                                                }
-                                            });
-                                            undo_task.set(Some(task));
-                                        }
-                                    }
-                                },
-                                "Reset Timer"
+                                class: "btn-bronze btn-sm",
+                                onclick: move |_| pane_mode.set(LedgerPaneMode::NewFlip {
+                                    draft: None,
+                                    source_whisper: None,
+                                }),
+                                Glyph { kind: GlyphKind::Ledger, size: 13 }
+                                span { "Log Flip" }
                             }
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn-bronze btn-sm",
-                            onclick: move |_| pane_mode.set(LedgerPaneMode::NewFlip {
-                                draft: None,
-                                source_whisper: None,
-                            }),
-                            Glyph { kind: GlyphKind::Ledger, size: 13 }
-                            span { "Log Flip" }
                         }
                     }
                 }
+
+                // Persistent section tablist toolbar mounted above all three Ledger tabs
+                div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    SegmentedTablist {
+                        id_prefix: "ledger-section".to_owned(),
+                        aria_label: "Ledger section".to_owned(),
+                        tabs: LedgerTab::ALL
+                            .into_iter()
+                            .map(|t| TabItem::new(t.label().to_ascii_lowercase(), t.label()))
+                            .collect(),
+                        active_key: active_tab().label().to_ascii_lowercase(),
+                        on_select: move |key: String| {
+                            if let Some(target) = LedgerTab::ALL
+                                .into_iter()
+                                .find(|t| t.label().eq_ignore_ascii_case(&key))
+                            {
+                                active_tab.set(target);
+                            }
+                        },
+                    }
+                }
+
+                if is_merchant_tab {
+                    MerchantSection {
+                        game,
+                        league: league_name.clone(),
+                        trade_client,
+                        close_detail_seq,
+                        on_recheck_item,
+                    }
+                } else {
 
                 // Load / save / action error banners
                 {
@@ -1190,10 +1182,11 @@ pub fn LedgerView(
                         }
                     }
                 }
+                }
             }
 
             // Docked NewFlip or FlipDetail Pane (retained across parent-initiated closures)
-            if let Some((pane, pane_phase)) = present_pane {
+            if !is_merchant_tab && let Some((pane, pane_phase)) = present_pane {
                 match pane {
                     LedgerOpenPane::NewFlip {
                         draft,
