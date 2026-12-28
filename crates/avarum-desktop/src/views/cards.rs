@@ -35,8 +35,8 @@ use crate::ui::primitives::{
     BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane,
     EmptyState, FieldErrorBanner, FigureSize, FreshnessNote, LeagueUnavailableState, PresencePhase,
     PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir,
-    SortableColHead, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state,
-    use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
+    SortableColHead, Tip, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, market_jargon_tip,
+    next_sort_state, use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1042,7 +1042,16 @@ fn CardDetailPane(
                 }
                 if let Some(p) = row.profit {
                     div { class: "flex items-baseline justify-between gap-3 py-1",
-                        span { class: "label-sc", "{profit_label}" }
+                        span { class: "label-sc",
+                            if let Some(tip) = market_jargon_tip(profit_label) {
+                                Tip {
+                                    label: profit_label.to_owned(),
+                                    detail: tip.to_owned(),
+                                }
+                            } else {
+                                "{profit_label}"
+                            }
+                        }
                         SignedFigure {
                             value: p,
                             unit: "div".to_owned(),
@@ -1052,7 +1061,16 @@ fn CardDetailPane(
                     }
                 } else {
                     div { class: "flex items-center justify-between gap-3 py-1",
-                        span { class: "label-sc", "{profit_label}" }
+                        span { class: "label-sc",
+                            if let Some(tip) = market_jargon_tip(profit_label) {
+                                Tip {
+                                    label: profit_label.to_owned(),
+                                    detail: tip.to_owned(),
+                                }
+                            } else {
+                                "{profit_label}"
+                            }
+                        }
                         span { class: "tag tag-warn",
                             Glyph { kind: GlyphKind::Warn, size: 11 }
                             if applied_budget.is_some_and(|b| row.entry > b) {

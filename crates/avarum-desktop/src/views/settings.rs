@@ -1844,7 +1844,7 @@ pub fn SettingsView(
                                                         }
                                                         Tip {
                                                             label: "About Client Log Watcher".to_owned(),
-                                                            detail: "Opt-in read-only watcher for PoE 1 Client.txt and PoE 2 LatestClient.txt. Reads local zone transitions, area level, AFK lines, and (when opted in) @From/@To trade whispers.".to_owned(),
+                                                            detail: "Read-only watcher for Client.txt / LatestClient.txt (zone changes, AFK, and optional trade whispers).".to_owned(),
                                                             icon: Some(GlyphKind::Info),
                                                         }
                                                         if let Some(summary) = log_summary {
@@ -1860,7 +1860,6 @@ pub fn SettingsView(
                                                             label: String::new(),
                                                             aria_label: Some("Enable opt-in client log watcher".to_owned()),
                                                             checked: log_enabled,
-                                                            title: Some("Opt in to read local PoE client logs for Sessions map counting, Filter area-level nudges, and notification batching".to_owned()),
                                                             onchange: move |v| commit_client_log(&|c| c.enabled = v),
                                                         }
                                                     }
@@ -1875,7 +1874,7 @@ pub fn SettingsView(
                                                         }
                                                         Tip {
                                                             label: "About Capture Trade Whispers".to_owned(),
-                                                            detail: "Read local @From and @To trade-site whispers to surface 1-click Log Sale / Log Buy shortcuts in Ledger. Non-trade chat is ignored.".to_owned(),
+                                                            detail: "Read local @From/@To trade whispers for 1-click Ledger shortcuts.".to_owned(),
                                                             icon: Some(GlyphKind::Info),
                                                         }
                                                     }
@@ -1885,7 +1884,6 @@ pub fn SettingsView(
                                                         aria_label: Some("Capture trade whispers for Ledger".to_owned()),
                                                         checked: log_cur.capture_trade_whispers,
                                                         disabled: !log_enabled,
-                                                        title: Some("Surface 1-click trade whisper shortcuts in Ledger".to_owned()),
                                                         onchange: move |v| commit_client_log(&|c| c.capture_trade_whispers = v),
                                                     }
                                                 }
@@ -2723,18 +2721,23 @@ pub fn SettingsView(
                                         }
 
                                         div { class: "settings-row",
-                                            label {
-                                                r#for: "settings-notif-dnd",
-                                                class: "font-nums cursor-pointer text-[13px] text-value",
-                                                title: "Suppress HUD popups and audio cues while keeping History",
-                                                "Do Not Disturb"
+                                            div { class: "inline-flex items-center gap-1.5",
+                                                label {
+                                                    r#for: "settings-notif-dnd",
+                                                    class: "font-nums cursor-pointer text-[13px] text-value",
+                                                    "Do Not Disturb"
+                                                }
+                                                Tip {
+                                                    label: "About Do Not Disturb".to_owned(),
+                                                    detail: "Mute HUD popups and sound cues while keeping alerts in History.".to_owned(),
+                                                    icon: Some(GlyphKind::Info),
+                                                }
                                             }
                                             SwitchToggle {
                                                 id: Some("settings-notif-dnd".to_owned()),
                                                 label: String::new(),
                                                 aria_label: Some("Do Not Disturb".to_owned()),
                                                 checked: notif_cur.dnd,
-                                                title: Some("Suppress HUD popups and audio cues while keeping History".to_owned()),
                                                 onchange: move |v| commit_notif(&|n| n.dnd = v),
                                             }
                                         }
@@ -2748,7 +2751,7 @@ pub fn SettingsView(
                                                 }
                                                 Tip {
                                                     label: "About Force Click-Through".to_owned(),
-                                                    detail: "Overrides interactive HUD alerts so every click passes through to Path of Exile; buttons stay clickable in History.".to_owned(),
+                                                    detail: "Pass all HUD clicks through to Path of Exile; actions stay clickable in History.".to_owned(),
                                                     icon: Some(GlyphKind::Info),
                                                 }
                                             }
@@ -2757,7 +2760,6 @@ pub fn SettingsView(
                                                 label: String::new(),
                                                 aria_label: Some("Force Click-Through".to_owned()),
                                                 checked: notif_cur.force_click_through,
-                                                title: Some("Pass all clicks through HUD alerts to Path of Exile".to_owned()),
                                                 onchange: move |v| commit_notif(&|n| n.force_click_through = v),
                                             }
                                         }
@@ -2836,7 +2838,7 @@ pub fn SettingsView(
                                                         }
                                                         Tip {
                                                             label: "About Batch While In Map".to_owned(),
-                                                            detail: "Hold non-urgent Market, Filter, and System HUD/audio alerts during maps and bosses until returning to hideout or town. Critical, Watchlist, Orders, and Trade still break through.".to_owned(),
+                                                            detail: "Defer non-urgent alerts in maps until returning to hideout. Critical, Watchlist, Orders, and Trade still break through.".to_owned(),
                                                             icon: Some(GlyphKind::Info),
                                                         }
                                                     }
@@ -2846,7 +2848,6 @@ pub fn SettingsView(
                                                         aria_label: Some("Batch non-urgent notifications while in map".to_owned()),
                                                         checked: log_cur.batch_in_map,
                                                         disabled: !log_enabled,
-                                                        title: Some("Hold non-urgent alerts during maps and flush on hideout return".to_owned()),
                                                         onchange: move |v| commit_client_log(&|c| c.batch_in_map = v),
                                                     }
                                                 }
@@ -2860,7 +2861,7 @@ pub fn SettingsView(
                                                         }
                                                         Tip {
                                                             label: "About Suppress While AFK".to_owned(),
-                                                            detail: "Mute HUD popups and audio cues while Path of Exile AFK mode is ON (alerts stay in History).".to_owned(),
+                                                            detail: "Mute HUD popups and sounds while PoE AFK is on; alerts stay in History.".to_owned(),
                                                             icon: Some(GlyphKind::Info),
                                                         }
                                                     }
@@ -2870,7 +2871,6 @@ pub fn SettingsView(
                                                         aria_label: Some("Suppress HUD and audio while AFK".to_owned()),
                                                         checked: log_cur.suppress_when_afk,
                                                         disabled: !log_enabled,
-                                                        title: Some("Mute HUD popups and audio cues while AFK".to_owned()),
                                                         onchange: move |v| commit_client_log(&|c| c.suppress_when_afk = v),
                                                     }
                                                 }
@@ -2885,7 +2885,7 @@ pub fn SettingsView(
                                                             }
                                                             Tip {
                                                                 label: "About Boss Drop Prompts".to_owned(),
-                                                                detail: "Auto-detect tracked boss arenas from Client.txt / LatestClient.txt and show an interactive drop-logging card when you leave.".to_owned(),
+                                                                detail: "Detect tracked boss arenas from client logs and prompt to log drops on exit.".to_owned(),
                                                                 icon: Some(GlyphKind::Info),
                                                             }
                                                         }
@@ -2895,7 +2895,6 @@ pub fn SettingsView(
                                                             aria_label: Some("Show interactive boss drop prompt on exit".to_owned()),
                                                             checked: log_cur.boss_drop_prompts,
                                                             disabled: !log_enabled,
-                                                            title: Some("Prompt to log your drop when leaving a tracked boss arena".to_owned()),
                                                             onchange: move |v| commit_client_log(&|c| c.boss_drop_prompts = v),
                                                         }
                                                     }
@@ -2935,7 +2934,7 @@ pub fn SettingsView(
                                                         }
                                                         Tip {
                                                             label: "About Mobile Push".to_owned(),
-                                                            detail: "Sends iOS push notifications via ntfy (hosted ntfy.sh or self-hosted). Subscribe to the same topic in the ntfy iOS app.".to_owned(),
+                                                            detail: "Forward alerts to the ntfy app on your phone using a shared topic.".to_owned(),
                                                             icon: Some(GlyphKind::Info),
                                                         }
                                                     }
@@ -2944,7 +2943,6 @@ pub fn SettingsView(
                                                         label: String::new(),
                                                         aria_label: Some("Enable mobile push notifications".to_owned()),
                                                         checked: push_cur.enabled,
-                                                        title: Some("Forward alerts from Avarum to your phone via ntfy".to_owned()),
                                                         onchange: move |v| commit_notif(&|n| n.push.enabled = v),
                                                     }
                                                 }
@@ -3191,7 +3189,7 @@ pub fn SettingsView(
                                                             }
                                                             Tip {
                                                                 label: "About 24/7 Server Push".to_owned(),
-                                                                detail: "Syncs this ntfy topic to the Avarum server so Market shocks, dumps, and new leagues still alert your phone when your PC is off (auto-dedupes desktop Market pushes while connected).".to_owned(),
+                                                                detail: "Syncs your ntfy topic to Avarum for 24/7 market and league alerts when your PC is off.".to_owned(),
                                                                 icon: Some(GlyphKind::Info),
                                                             }
                                                         }
@@ -3201,7 +3199,6 @@ pub fn SettingsView(
                                                             aria_label: Some("Enable 24/7 server market push".to_owned()),
                                                             checked: push_cur.server_24x7_enabled,
                                                             disabled: push_sync_busy_now,
-                                                            title: Some("Dispatch Market shocks and new leagues directly from the Avarum server 24/7".to_owned()),
                                                             onchange: move |v| {
                                                                 let committed = commit_push_endpoint(false);
                                                                 if v {

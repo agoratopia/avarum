@@ -32,7 +32,8 @@ use crate::ui::primitives::{
     BoardRowAction, BoardSpacerRow, CorruptStoreBanner, DetailPane, EmptyState, FieldErrorBanner,
     FigureSize, ItemLabel, MarketCrossLinks, PresencePhase, PriceFigure, SignedFigure,
     SignedPercent, SortDir, SortableColHead, SwitchToggle, Tip, UndoBanner, VirtualBoard,
-    WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, focus_dom_field, next_sort_state,
+    WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, focus_dom_field, market_jargon_tip,
+    next_sort_state,
 };
 use crate::views::ledger_pane::LogFlipAction;
 
@@ -1328,7 +1329,14 @@ pub fn PositionDetailPane(
                     span { class: "label-sc", "Origin" }
                     span { class: "inline-flex items-center gap-1 font-medium {origin_tone(position.origin)}",
                         Glyph { kind: origin_glyph(position.origin), size: 12 }
-                        "{position.origin.label()}"
+                        if let Some(tip) = market_jargon_tip(position.origin.label()) {
+                            Tip {
+                                label: position.origin.label().to_owned(),
+                                detail: tip.to_owned(),
+                            }
+                        } else {
+                            "{position.origin.label()}"
+                        }
                     }
                 }
                 div { class: "flex items-center justify-between text-xs",

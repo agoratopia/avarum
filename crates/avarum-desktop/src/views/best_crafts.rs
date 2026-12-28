@@ -43,9 +43,9 @@ use crate::ui::primitives::{
     SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead,
     SwitchToggle, Tip, VelocityDetailSection, WindowStat, activate_modal_focus_guard,
     capture_focus_and_focus_container, cmp_f64, cmp_opt_f64, cmp_str_ci,
-    deactivate_modal_focus_guard, next_sort_state, position_fixed_popover, restore_focus_slot,
-    use_budget_state, use_debounced_query, use_presence, use_presence_list, use_presence_value,
-    use_virtual_board,
+    deactivate_modal_focus_guard, market_jargon_tip, next_sort_state, position_fixed_popover,
+    restore_focus_slot, use_budget_state, use_debounced_query, use_presence, use_presence_list,
+    use_presence_value, use_virtual_board,
 };
 use crate::views::invest_orders::PinOrderAction;
 use crate::views::ledger_pane::LogFlipAction;
@@ -1625,6 +1625,8 @@ pub fn BestCraftsView(
                                         active: cur_sort == BestCraftsSort::PayChance,
                                         sort_dir: cur_sort_dir,
                                         detail_col: cur_sort != BestCraftsSort::PayChance,
+                                        tip: market_jargon_tip(BestCraftsSort::PayChance.label())
+                                            .map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
                                                 *sort.peek(),
@@ -1640,13 +1642,34 @@ pub fn BestCraftsView(
                                     }
                                     if cur_mode == BestCraftsExecutionMode::TradeSite {
                                         th { scope: "col", class: "board-detail text-right",
-                                            "{BestCraftsSort::PassProfit.label()}"
+                                            Tip {
+                                                label: BestCraftsSort::PassProfit.label().to_owned(),
+                                                detail: market_jargon_tip(
+                                                    BestCraftsSort::PassProfit.label(),
+                                                )
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            }
                                         }
                                         th { scope: "col", class: "board-detail text-right",
-                                            "{BestCraftsSort::ProfitPerGold.label()}"
+                                            Tip {
+                                                label: BestCraftsSort::ProfitPerGold.label().to_owned(),
+                                                detail: market_jargon_tip(
+                                                    BestCraftsSort::ProfitPerGold.label(),
+                                                )
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            }
                                         }
                                         th { scope: "col", class: "board-detail text-right",
-                                            "{BestCraftsSort::ProfitPerHour.label()}"
+                                            Tip {
+                                                label: BestCraftsSort::ProfitPerHour.label().to_owned(),
+                                                detail: market_jargon_tip(
+                                                    BestCraftsSort::ProfitPerHour.label(),
+                                                )
+                                                .unwrap_or_default()
+                                                .to_owned(),
+                                            }
                                         }
                                     } else {
                                         SortableColHead {
@@ -1654,6 +1677,10 @@ pub fn BestCraftsView(
                                             active: cur_sort == BestCraftsSort::PassProfit,
                                             sort_dir: cur_sort_dir,
                                             detail_col: cur_sort != BestCraftsSort::PassProfit,
+                                            tip: market_jargon_tip(
+                                                BestCraftsSort::PassProfit.label(),
+                                            )
+                                            .map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
                                                     *sort.peek(),
@@ -1672,6 +1699,10 @@ pub fn BestCraftsView(
                                             active: cur_sort == BestCraftsSort::ProfitPerGold,
                                             sort_dir: cur_sort_dir,
                                             detail_col: cur_sort != BestCraftsSort::ProfitPerGold,
+                                            tip: market_jargon_tip(
+                                                BestCraftsSort::ProfitPerGold.label(),
+                                            )
+                                            .map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
                                                     *sort.peek(),
@@ -1690,6 +1721,10 @@ pub fn BestCraftsView(
                                             active: cur_sort == BestCraftsSort::ProfitPerHour,
                                             sort_dir: cur_sort_dir,
                                             detail_col: cur_sort != BestCraftsSort::ProfitPerHour,
+                                            tip: market_jargon_tip(
+                                                BestCraftsSort::ProfitPerHour.label(),
+                                            )
+                                            .map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
                                                     *sort.peek(),
@@ -2397,7 +2432,14 @@ fn CraftDetailPane(
                         dd { class: "nums text-sm text-value", "{format_signed_percent(row.margin)}" }
                     }
                     div {
-                        dt { class: "label-sc", "Pay Chance" }
+                        dt { class: "label-sc",
+                            Tip {
+                                label: "Pay Chance".to_owned(),
+                                detail: market_jargon_tip("Pay Chance")
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        }
                         dd { class: "nums text-sm text-value", "{format_probability(row.pay_chance)}" }
                     }
                     if let Some(runs) = row.pass_runs {
@@ -2408,7 +2450,14 @@ fn CraftDetailPane(
                     }
                     if let Some(pass_profit) = row.pass_profit {
                         div {
-                            dt { class: "label-sc", "Pass Profit" }
+                            dt { class: "label-sc",
+                                Tip {
+                                    label: "Pass Profit".to_owned(),
+                                    detail: market_jargon_tip("Pass Profit")
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                }
+                            }
                             dd {
                                 SignedFigure {
                                     value: pass_profit,
@@ -2425,7 +2474,14 @@ fn CraftDetailPane(
                             dd { class: "nums text-sm text-value", "{format_int(gold_spent)} g" }
                         }
                         div {
-                            dt { class: "label-sc", "Profit / 10k Gold" }
+                            dt { class: "label-sc",
+                                Tip {
+                                    label: "Profit / 10k Gold".to_owned(),
+                                    detail: market_jargon_tip("Profit / 10k Gold")
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                }
+                            }
                             dd {
                                 if let Some(p10k) = row.gold.profit_per_10k_gold {
                                     SignedFigure {

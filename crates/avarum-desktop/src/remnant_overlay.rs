@@ -873,7 +873,9 @@ pub fn RemnantOverlayApp(props: RemnantOverlayAppProps) -> Element {
             // Body: error status pill, empty status pill, or row-aligned badge track
             if let Some(err) = req.error_message.as_deref() {
                 div { class: "flex min-h-0 flex-1 items-center p-2",
-                    div { class: "flex w-full items-start gap-2 rounded-sm border border-danger-edge bg-raised px-2.5 py-2 text-xs text-danger-text",
+                    div {
+                        role: "alert",
+                        class: "flex w-full items-start gap-2 rounded-sm border border-danger-edge bg-raised px-2.5 py-2 text-xs text-danger-text",
                         span { class: "mt-0.5 shrink-0",
                             Glyph { kind: GlyphKind::Warn, size: 13 }
                         }

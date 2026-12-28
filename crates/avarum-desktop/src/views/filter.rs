@@ -33,12 +33,29 @@ use crate::routes::{SavedViewState, ToolId, ViewMemoryHandle};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     BoardRefreshErrorBanner, Checkbox, CloseButton, DEFAULT_EXIT_MS, FieldErrorBanner,
-    FreshnessNote, LeagueSwitchHandle, SEARCH_DEBOUNCE_MS, SwitchToggle,
+    FreshnessNote, LeagueSwitchHandle, SEARCH_DEBOUNCE_MS, SwitchToggle, Tip,
     activate_modal_focus_guard, capture_focus_and_focus_container, deactivate_modal_focus_guard,
-    focus_dom_field, position_fixed_popover, restore_focus_slot, use_collapsible_presence,
-    use_debounced_query, use_presence,
+    focus_dom_field, market_jargon_tip, position_fixed_popover, restore_focus_slot,
+    use_collapsible_presence, use_debounced_query, use_presence,
 };
 use crate::views::filter_simulator::FilterDropSimulator;
+
+/// Validates an optional custom loot filter output folder override.
+///
+/// Empty or whitespace-only input resets to the game's default folder (`Ok(None)`).
+///
+/// # Errors
+/// Returns a plain-sentence validation error if the non-empty path fails syntax checks.
+pub fn validate_custom_output_dir(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    crate::local_path::validate_local_path_syntax(trimmed).map_err(|err| err.to_string())?;
+    Ok(Some(trimmed.to_owned()))
+}
+
+const FILTER_OUTPUT_DIR_ERR_ID: &str = "filter-output-dir-err";
 
 /// Formats a numeric cutoff for editable text inputs without thousands commas,
 /// rounding, or Unicode minus signs.
@@ -1414,18 +1431,18 @@ fn CoreSetupStrip(
 
     let apply_dir = move || {
         let mut next = profile_for_dir_apply.clone();
-        let trimmed = dir_draft().trim().to_owned();
-        if !trimmed.is_empty()
-            && let Err(err) = crate::local_path::validate_local_path_syntax(&trimmed)
-        {
-            dir_error.set(Some(err.to_string()));
-            return;
+        match validate_custom_output_dir(&dir_draft()) {
+            Ok(override_path) => {
+                dir_error.set(None);
+                next.output_dir_override = override_path;
+                restore_folder_focus.set(true);
+                editing_dir.set(false);
+                on_profile_change.call(next);
+            }
+            Err(err) => {
+                dir_error.set(Some(err));
+            }
         }
-        dir_error.set(None);
-        next.output_dir_override = (!trimmed.is_empty()).then_some(trimmed);
-        restore_folder_focus.set(true);
-        editing_dir.set(false);
-        on_profile_change.call(next);
     };
     let mut apply_dir_key = apply_dir.clone();
     let mut apply_dir_btn = apply_dir;
@@ -1628,53 +1645,68 @@ fn CoreSetupStrip(
                             }
                         }
                     } else {
-                        label { r#for: "filter-output-dir", class: "label-sc shrink-0", "Target File" }
-                        input {
-                            id: "filter-output-dir",
-                            r#type: "text",
-                            autofocus: true,
-                            class: "field field-sm w-full min-w-0 font-mono sm:w-auto sm:min-w-[220px] sm:flex-1",
-                            placeholder: "Custom folder path (leave blank for default)",
-                            value: "{dir_draft}",
-                            onmounted: move |_| focus_dom_field("filter-output-dir"),
-                            oninput: move |ev| {
-                                dir_error.set(None);
-                                dir_draft.set(ev.value());
-                            },
-                            onkeydown: move |ev| match ev.key() {
-                                Key::Enter => {
-                                    ev.stop_propagation();
-                                    apply_dir_key();
+                        {
+                            let cur_dir_error = dir_error();
+                            let dir_has_error = cur_dir_error.is_some();
+                            rsx! {
+                                label { r#for: "filter-output-dir", class: "label-sc shrink-0", "Target File" }
+                                input {
+                                    id: "filter-output-dir",
+                                    r#type: "text",
+                                    autofocus: true,
+                                    aria_invalid: dir_has_error.to_string(),
+                                    aria_describedby: dir_has_error.then_some(FILTER_OUTPUT_DIR_ERR_ID),
+                                    class: if dir_has_error {
+                                        "field field-sm field-error w-full min-w-0 font-mono sm:w-auto sm:min-w-[220px] sm:flex-1"
+                                    } else {
+                                        "field field-sm w-full min-w-0 font-mono sm:w-auto sm:min-w-[220px] sm:flex-1"
+                                    },
+                                    placeholder: "Custom folder path (leave blank for default)",
+                                    value: "{dir_draft}",
+                                    onmounted: move |_| focus_dom_field("filter-output-dir"),
+                                    oninput: move |ev| {
+                                        dir_error.set(None);
+                                        dir_draft.set(ev.value());
+                                    },
+                                    onkeydown: move |ev| match ev.key() {
+                                        Key::Enter => {
+                                            ev.stop_propagation();
+                                            apply_dir_key();
+                                        }
+                                        Key::Escape => {
+                                            ev.stop_propagation();
+                                            dir_error.set(None);
+                                            restore_folder_focus.set(true);
+                                            editing_dir.set(false);
+                                        }
+                                        _ => {}
+                                    },
                                 }
-                                Key::Escape => {
-                                    ev.stop_propagation();
-                                    dir_error.set(None);
-                                    restore_folder_focus.set(true);
-                                    editing_dir.set(false);
+                                button {
+                                    r#type: "button",
+                                    class: "btn-bronze btn-sm",
+                                    onclick: move |_| apply_dir_btn(),
+                                    "Apply"
                                 }
-                                _ => {}
-                            },
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn-bronze btn-sm",
-                            onclick: move |_| apply_dir_btn(),
-                            "Apply"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "btn-ghost btn-sm",
-                            onclick: move |_| {
-                                dir_error.set(None);
-                                restore_folder_focus.set(true);
-                                editing_dir.set(false);
-                            },
-                            "Cancel"
-                        }
-                        if let Some(err) = dir_error() {
-                            span {
-                                class: "w-full text-xs text-danger-text",
-                                "{err}"
+                                button {
+                                    r#type: "button",
+                                    class: "btn-ghost btn-sm",
+                                    onclick: move |_| {
+                                        dir_error.set(None);
+                                        restore_folder_focus.set(true);
+                                        editing_dir.set(false);
+                                    },
+                                    "Cancel"
+                                }
+                                if let Some(err) = cur_dir_error {
+                                    div {
+                                        id: "{FILTER_OUTPUT_DIR_ERR_ID}",
+                                        role: "alert",
+                                        class: "flex w-full items-center gap-1.5 text-xs text-danger-text",
+                                        Glyph { kind: GlyphKind::Warn, size: 13 }
+                                        span { "{err}" }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1724,6 +1756,7 @@ fn ThresholdInputsRow(
                 id: CutoffField::S.element_id(),
                 error_id: CutoffField::S.error_id(),
                 label: "S · Tink",
+                tip: market_jargon_tip("S · Tink"),
                 unit: "div",
                 value: snap.s_draft,
                 error: snap.s_err,
@@ -1789,6 +1822,7 @@ fn ThresholdField(
     id: &'static str,
     error_id: &'static str,
     label: &'static str,
+    #[props(default = None)] tip: Option<&'static str>,
     unit: &'static str,
     value: String,
     error: Option<String>,
@@ -1799,7 +1833,16 @@ fn ThresholdField(
     let has_error = error.is_some();
     rsx! {
         div { class: "flex flex-col gap-1",
-            label { r#for: "{id}", class: "label-sc", "{label}" }
+            div { class: "inline-flex items-center gap-1",
+                label { r#for: "{id}", class: "label-sc", "{label}" }
+                if let Some(detail) = tip {
+                    Tip {
+                        label: format!("About {label}"),
+                        detail: detail.to_owned(),
+                        icon: Some(GlyphKind::Info),
+                    }
+                }
+            }
             div {
                 class: if has_error {
                     "field field-error flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-focus"
@@ -1917,16 +1960,16 @@ fn MarketDropsRows(
     rsx! {
         div { class: "flex flex-col",
             div { class: "filter-setting-row",
-                span {
-                    class: "filter-setting-label",
-                    title: "Keep thinly traded items with few listings from being auto-hidden.",
-                    "Protect low-volume items"
+                span { class: "filter-setting-label",
+                    Tip {
+                        label: "Protect low-volume items".to_owned(),
+                        detail: "Keep thinly traded items with few listings from being auto-hidden.".to_owned(),
+                    }
                 }
                 SwitchToggle {
                     label: String::new(),
                     aria_label: Some("Protect low-volume items".to_owned()),
                     checked: profile.thin_listing_guard,
-                    title: Some("Keep thinly traded items with few listings from being auto-hidden.".to_owned()),
                     onchange: move |v| {
                         let mut next = p_thin.clone();
                         next.thin_listing_guard = v;
@@ -1936,16 +1979,16 @@ fn MarketDropsRows(
             }
 
             div { class: "filter-setting-row",
-                span {
-                    class: "filter-setting-label",
-                    title: "Prefer live Currency Exchange trade prices over poe.ninja estimates when available.",
-                    "Use Currency Exchange prices"
+                span { class: "filter-setting-label",
+                    Tip {
+                        label: "Use Currency Exchange prices".to_owned(),
+                        detail: "Prefer live Currency Exchange trade prices over poe.ninja estimates when available.".to_owned(),
+                    }
                 }
                 SwitchToggle {
                     label: String::new(),
                     aria_label: Some("Use Currency Exchange prices".to_owned()),
                     checked: profile.cx_liquidity_weighting,
-                    title: Some("Prefer live Currency Exchange trade prices over poe.ninja estimates when available.".to_owned()),
                     onchange: move |v| {
                         let mut next = p_cx.clone();
                         next.cx_liquidity_weighting = v;
@@ -2021,18 +2064,23 @@ fn MarketDropsRows(
             }
 
             div { class: "filter-setting-row",
-                label {
-                    r#for: "filter-plain-rares",
-                    class: "filter-setting-label",
-                    title: "{profile.plain_rares.tooltip_for(game)}",
-                    "Plain Rares"
+                div { class: "inline-flex items-center gap-1.5",
+                    label {
+                        r#for: "filter-plain-rares",
+                        class: "filter-setting-label",
+                        "Plain Rares"
+                    }
+                    Tip {
+                        label: "About Plain Rares".to_owned(),
+                        detail: profile.plain_rares.tooltip_for(game).to_owned(),
+                        icon: Some(GlyphKind::Info),
+                    }
                 }
                 div { class: "relative w-full sm:w-[236px]",
                     select {
                         id: "filter-plain-rares",
                         class: "field field-sm field-select w-full",
                         value: "{profile.plain_rares.slug()}",
-                        title: "{profile.plain_rares.tooltip_for(game)}",
                         onchange: move |ev| {
                             if let Some(mode) = PlainRareMode::from_slug(&ev.value()) {
                                 let mut next = p_rare.clone();
@@ -2112,8 +2160,15 @@ fn Poe1EndgameRows(
             }
 
             div { id: "filter-poe1-crafting-bases", class: "filter-setting-row",
-                label { r#for: "filter-poe1-crafting-bases-select", class: "filter-setting-label",
-                    "Crafting Bases"
+                div { class: "inline-flex items-center gap-1.5",
+                    label { r#for: "filter-poe1-crafting-bases-select", class: "filter-setting-label",
+                        "Crafting Bases"
+                    }
+                    Tip {
+                        label: "About Crafting Bases".to_owned(),
+                        detail: "86+ Priced shows B-tier and above ilvl 86+ bases; 86+ A/S Only keeps only top A and S tier bases.".to_owned(),
+                        icon: Some(GlyphKind::Info),
+                    }
                 }
                 div { class: "relative w-full sm:w-[236px]",
                     select {
@@ -2142,7 +2197,14 @@ fn Poe1EndgameRows(
             }
 
             div { class: "filter-setting-row",
-                span { class: "filter-setting-label", "Memory Strands" }
+                span { class: "filter-setting-label",
+                    Tip {
+                        label: "Memory Strands".to_owned(),
+                        detail: market_jargon_tip("Memory Strands")
+                            .unwrap_or_default()
+                            .to_owned(),
+                    }
+                }
                 div { class: "seg", role: "group", aria_label: "Memory strands floor",
                     for (label, min_val) in strand_options {
                         {
@@ -2421,14 +2483,18 @@ fn CategoryMatrixSection(
                             th {
                                 scope: "col",
                                 class: "text-center",
-                                title: "Hide items in this category when valued below the Hide Below cutoff.",
-                                "Auto-Hide"
+                                Tip {
+                                    label: "Auto-Hide".to_owned(),
+                                    detail: "Hide items in this category when valued below the Hide Below cutoff.".to_owned(),
+                                }
                             }
                             th {
                                 scope: "col",
                                 class: "text-center",
-                                title: "Play a soft drop sound for shown items below the B · Mid cutoff.",
-                                "Low-Tier Sound"
+                                Tip {
+                                    label: "Low-Tier Sound".to_owned(),
+                                    detail: "Play a soft drop sound for shown items below the B · Mid cutoff.".to_owned(),
+                                }
                             }
                         }
                     }
@@ -3504,5 +3570,13 @@ mod tests {
         let mut leveling_off = updated.clone();
         leveling_off.leveling.enabled = false;
         assert!(!drafts.has_pending_edits(&leveling_off));
+    }
+
+    #[test]
+    fn validate_custom_output_dir_accepts_blank_or_valid_and_rejects_bad_syntax() {
+        assert_eq!(validate_custom_output_dir(""), Ok(None));
+        assert_eq!(validate_custom_output_dir("   "), Ok(None));
+        assert!(validate_custom_output_dir("C:\\Users\\Exile\\Documents").is_ok());
+        assert!(validate_custom_output_dir("bad\0path").is_err());
     }
 }

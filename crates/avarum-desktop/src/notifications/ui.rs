@@ -277,16 +277,7 @@ fn HistoryRow(
 
     rsx! {
         article {
-            class: if unread {
-                "cursor-pointer px-4 py-3 transition-colors {row_tint}"
-            } else {
-                "px-4 py-3 transition-colors {row_tint}"
-            },
-            onclick: move |_| {
-                if !exiting && unread {
-                    onread.call(id);
-                }
-            },
+            class: "px-4 py-3 transition-colors {row_tint}",
             div { class: "flex items-start gap-2.5",
                 span {
                     class: "mt-0.5 shrink-0 {icon_cls}",
@@ -302,19 +293,48 @@ fn HistoryRow(
                     }
                 }
                 div { class: "min-w-0 flex-1",
-                    div { class: "flex items-baseline justify-between gap-2",
-                        span { class: "font-nums truncate text-[13px] font-medium leading-[18px] text-value",
-                            "{req.title}"
-                        }
-                        if let Some(ref metric) = req.metric {
-                            span { class: "nums shrink-0 text-[13px] font-medium leading-[18px] {metric.tone.text_class()}",
-                                "{metric.value}"
+                    if unread {
+                        button {
+                            r#type: "button",
+                            disabled: exiting,
+                            class: "block w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                            onclick: move |_| {
+                                if !exiting {
+                                    onread.call(id);
+                                }
+                            },
+                            span { class: "sr-only", "Mark as read: " }
+                            span { class: "flex items-baseline justify-between gap-2",
+                                span { class: "font-nums truncate text-[13px] font-medium leading-[18px] text-value",
+                                    "{req.title}"
+                                }
+                                if let Some(ref metric) = req.metric {
+                                    span { class: "nums shrink-0 text-[13px] font-medium leading-[18px] {metric.tone.text_class()}",
+                                        "{metric.value}"
+                                    }
+                                }
+                            }
+                            if let Some(ref summary) = req.summary {
+                                span { class: "block font-nums mt-0.5 truncate text-xs leading-4 text-muted",
+                                    "{summary}"
+                                }
                             }
                         }
-                    }
-                    if let Some(ref summary) = req.summary {
-                        div { class: "font-nums mt-0.5 truncate text-xs leading-4 text-muted",
-                            "{summary}"
+                    } else {
+                        div { class: "flex items-baseline justify-between gap-2",
+                            span { class: "font-nums truncate text-[13px] font-medium leading-[18px] text-value",
+                                "{req.title}"
+                            }
+                            if let Some(ref metric) = req.metric {
+                                span { class: "nums shrink-0 text-[13px] font-medium leading-[18px] {metric.tone.text_class()}",
+                                    "{metric.value}"
+                                }
+                            }
+                        }
+                        if let Some(ref summary) = req.summary {
+                            div { class: "font-nums mt-0.5 truncate text-xs leading-4 text-muted",
+                                "{summary}"
+                            }
                         }
                     }
                     div { class: "mt-1.5 flex items-center justify-between gap-2 text-faint",

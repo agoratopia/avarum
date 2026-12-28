@@ -31,9 +31,9 @@ use crate::ui::primitives::{
     EmptyState, FigureSize, FocusNoticeBanner, FreshnessNote, GoldBudgetErrorStrip, GoldBudgetWell,
     ItemLabel, LeagueUnavailableState, MarketCrossLinks, PresencePhase, PriceFigure,
     SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip,
-    VelocityDetailSection, WindowStat, cmp_f64, cmp_opt_f64, next_sort_state, sell_trap_tooltip,
-    use_budget_state, use_debounced_query, use_gold_budget_state, use_presence_value,
-    use_virtual_board,
+    VelocityDetailSection, WindowStat, cmp_f64, cmp_opt_f64, market_jargon_tip, next_sort_state,
+    sell_trap_tooltip, use_budget_state, use_debounced_query, use_gold_budget_state,
+    use_presence_value, use_virtual_board,
 };
 
 #[derive(Clone)]
@@ -836,18 +836,24 @@ pub fn SpreadsView(
                         }
                     }
 
-                    button {
-                        r#type: "button",
-                        class: "pill-toggle",
-                        aria_pressed: cur_hide_traps.to_string(),
-                        title: "Hide markets whose sell queue clears 3× slower than the buy queue",
-                        onclick: move |_| {
-                            let next = !*hide_traps.peek();
-                            hide_traps.set(next);
-                            vboard.reset();
-                        },
-                        Glyph { kind: GlyphKind::Warn, size: 11 }
-                        span { "Hide traps" }
+                    div { class: "inline-flex items-center gap-1",
+                        button {
+                            r#type: "button",
+                            class: "pill-toggle",
+                            aria_pressed: cur_hide_traps.to_string(),
+                            onclick: move |_| {
+                                let next = !*hide_traps.peek();
+                                hide_traps.set(next);
+                                vboard.reset();
+                            },
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            span { "Hide traps" }
+                        }
+                        Tip {
+                            label: "About Hide traps".to_owned(),
+                            detail: "Hide markets whose sell queue clears 3× slower than the buy queue.".to_owned(),
+                            icon: Some(GlyphKind::Info),
+                        }
                     }
                 }
 
@@ -995,12 +1001,20 @@ pub fn SpreadsView(
                                             },
                                         }
                                         th { scope: "col", class: "board-detail text-right", "Held" }
-                                        th { scope: "col", class: "board-detail text-right", "Pass" }
+                                        th { scope: "col", class: "board-detail text-right",
+                                            Tip {
+                                                label: "Pass".to_owned(),
+                                                detail: market_jargon_tip("Pass")
+                                                    .unwrap_or_default()
+                                                    .to_owned(),
+                                            }
+                                        }
                                         SortableColHead {
                                             label: "Profit / 10k Gold".to_owned(),
                                             active: cur_sort == SpreadSort::Gold,
                                             sort_dir: cur_sort_dir,
                                             detail_col: cur_sort != SpreadSort::Gold,
+                                            tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
                                                     *sort.peek(),
@@ -1018,6 +1032,7 @@ pub fn SpreadsView(
                                             active: cur_sort == SpreadSort::ProfitPerHour,
                                             sort_dir: cur_sort_dir,
                                             detail_col: cur_sort != SpreadSort::ProfitPerHour,
+                                            tip: market_jargon_tip("Est. Profit / hr").map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
                                                     *sort.peek(),
@@ -1340,6 +1355,7 @@ pub fn SpreadsView(
                                         active: cur_sort == SpreadSort::Gold,
                                         sort_dir: cur_sort_dir,
                                         detail_col: cur_sort != SpreadSort::Gold,
+                                        tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
                                                 *sort.peek(),
@@ -1357,6 +1373,7 @@ pub fn SpreadsView(
                                         active: cur_sort == SpreadSort::ProfitPerHour,
                                         sort_dir: cur_sort_dir,
                                         detail_col: cur_sort != SpreadSort::ProfitPerHour,
+                                        tip: market_jargon_tip("Est. Profit / hr").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
                                                 *sort.peek(),
@@ -1373,6 +1390,7 @@ pub fn SpreadsView(
                                         label: "Pass Profit".to_owned(),
                                         active: cur_sort == SpreadSort::Margin,
                                         sort_dir: cur_sort_dir,
+                                        tip: market_jargon_tip("Pass Profit").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
                                                 *sort.peek(),
@@ -1728,7 +1746,14 @@ fn DirectSpreadDetail(
                     }
                     if let Some(margin) = row.margin {
                         div {
-                            dt { class: "label-sc", "Pass Profit" }
+                            dt { class: "label-sc",
+                                Tip {
+                                    label: "Pass Profit".to_owned(),
+                                    detail: market_jargon_tip("Pass Profit")
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                }
+                            }
                             dd { SignedFigure { value: margin, unit: "div".to_owned(), size: FigureSize::Base, muted: row.thin } }
                         }
                     }
@@ -1757,7 +1782,14 @@ fn DirectSpreadDetail(
                         }
                         if let Some(p10k) = row.gold.profit_per_10k_gold {
                             div {
-                                dt { class: "label-sc", "Profit / 10k Gold" }
+                                dt { class: "label-sc",
+                                    Tip {
+                                        label: "Profit / 10k Gold".to_owned(),
+                                        detail: market_jargon_tip("Profit / 10k Gold")
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }
+                                }
                                 dd { SignedFigure { value: p10k, unit: "div".to_owned(), size: FigureSize::Base, muted: row.thin } }
                             }
                         }
@@ -1824,7 +1856,14 @@ fn CrossSpreadDetail(
 
                 if let Some(margin) = row.margin {
                     div { class: "flex items-baseline justify-between gap-3 py-1",
-                        span { class: "label-sc", "Pass Profit" }
+                        span { class: "label-sc",
+                            Tip {
+                                label: "Pass Profit".to_owned(),
+                                detail: market_jargon_tip("Pass Profit")
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        }
                         SignedFigure {
                             value: margin,
                             unit: "div".to_owned(),
@@ -1928,7 +1967,14 @@ fn CrossSpreadDetail(
                         }
                         if let Some(p10k) = row.gold.profit_per_10k_gold {
                             div {
-                                dt { class: "label-sc", "Profit / 10k Gold" }
+                                dt { class: "label-sc",
+                                    Tip {
+                                        label: "Profit / 10k Gold".to_owned(),
+                                        detail: market_jargon_tip("Profit / 10k Gold")
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }
+                                }
                                 dd { SignedFigure { value: p10k, unit: "div".to_owned(), size: FigureSize::Base, muted: row.thin } }
                             }
                         }

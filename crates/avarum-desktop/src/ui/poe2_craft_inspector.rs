@@ -83,7 +83,7 @@ pub fn Poe2CraftInspectorStrip(
                 role: "status",
                 div { class: "flex min-w-0 items-center gap-2",
                     Glyph { kind: GlyphKind::Warn, size: 13, class: "shrink-0 text-warn".to_owned() }
-                    span { class: "truncate", "Ctrl+Alt+C required" }
+                    span { class: "truncate", "Copy with Ctrl+Alt+C in PoE 2 for affix tiers" }
                 }
                 span { class: "label-sc shrink-0 text-faint", "Craft Inspector" }
             }
@@ -129,7 +129,7 @@ pub fn Poe2CraftInspectorStrip(
                     div { class: "flex flex-wrap items-center justify-between gap-2 px-3 py-2",
                         button {
                             r#type: "button",
-                            class: "flex min-w-0 items-center gap-2 text-left hover:text-value focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus",
+                            class: "flex min-w-0 items-center gap-2 rounded-xs text-left hover:text-value focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                             aria_expanded: "{is_open}",
                             onclick: move |_| expanded.set(!is_open),
                             Glyph {

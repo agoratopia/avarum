@@ -25,8 +25,8 @@ use crate::ui::primitives::{
     EmptyState, FigureSize, FreshnessNote, GoldBudgetErrorStrip, GoldBudgetWell,
     LeagueUnavailableState, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure,
     SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip, WindowStat, cmp_f64, cmp_opt_f64,
-    next_sort_state, use_budget_state, use_debounced_query, use_gold_budget_state,
-    use_presence_value, use_virtual_board,
+    market_jargon_tip, next_sort_state, use_budget_state, use_debounced_query,
+    use_gold_budget_state, use_presence_value, use_virtual_board,
 };
 
 fn loop_path_summary(row: &LoopRow) -> String {
@@ -610,6 +610,7 @@ pub fn LoopsView(
                                         active: cur_sort == LoopSort::Gold,
                                         sort_dir: cur_sort_dir,
                                         detail_col: cur_sort != LoopSort::Gold,
+                                        tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
                                                 *sort.peek(),
@@ -799,7 +800,14 @@ fn LoopDetailPane(
 
                 if let Some(profit) = row.profit {
                     div { class: "flex items-baseline justify-between gap-3 py-1",
-                        span { class: "label-sc", "Pass Profit" }
+                        span { class: "label-sc",
+                            Tip {
+                                label: "Pass Profit".to_owned(),
+                                detail: market_jargon_tip("Pass Profit")
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        }
                         SignedFigure {
                             value: profit,
                             unit: "div".to_owned(),
@@ -904,7 +912,14 @@ fn LoopDetailPane(
                         }
                         if let Some(p10k) = row.gold.profit_per_10k_gold {
                             div {
-                                dt { class: "label-sc", "Profit / 10k Gold" }
+                                dt { class: "label-sc",
+                                    Tip {
+                                        label: "Profit / 10k Gold".to_owned(),
+                                        detail: market_jargon_tip("Profit / 10k Gold")
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }
+                                }
                                 dd {
                                     SignedFigure {
                                         value: p10k,
