@@ -1,5 +1,7 @@
 //! Tabbed desktop settings view with explicit connection saving and instant-save preferences.
 
+use std::sync::OnceLock;
+
 use avarum_core::Game;
 use avarum_core::map_danger::{DangerModConfig, DangerModPreset};
 use avarum_core::push::{
@@ -88,6 +90,16 @@ pub enum NotificationTestTrigger {
         /// Master volume percentage (`0..=100`).
         volume_pct: u8,
     },
+}
+
+/// Process-scoped trade client for manual `POESESSID` checks so `session_bucket`
+/// rate-limit cooldowns survive navigating away from Settings and back.
+static SESSION_PROBE_CLIENT: OnceLock<Result<TradeClient, TradeClientError>> = OnceLock::new();
+
+fn session_probe_client() -> Result<TradeClient, TradeClientError> {
+    SESSION_PROBE_CLIENT
+        .get_or_init(|| TradeClient::new(""))
+        .clone()
 }
 
 /// Result of a live Avarum API server probe triggered from Settings.
@@ -576,8 +588,6 @@ pub fn SettingsView(
     let mut session_probe = use_signal(|| Option::<SessionProbeOutcome>::None);
     let mut session_probe_seq = use_signal(|| 0u64);
     let mut session_probe_task = use_signal(|| Option::<Task>::None);
-    // Persistent trade client preserves session_bucket rate-limit cooldowns across clicks.
-    let session_trade_client = use_hook(|| TradeClient::new(""));
 
     // Latest persisted snapshots synced from props + local commits so rapid back-to-back
     // edits compose without losing updates while still honoring external config mutations.
@@ -786,10 +796,14 @@ pub fn SettingsView(
     let notif_bus_for_drop = notif_bus;
     use_drop(move || {
         on_recording_hotkey.call(false);
-        if let Some(prev) = server_probe_task.write().take() {
+        if let Ok(mut guard) = server_probe_task.try_write()
+            && let Some(prev) = guard.take()
+        {
             prev.cancel();
         }
-        if let Some(prev) = session_probe_task.write().take() {
+        if let Ok(mut guard) = session_probe_task.try_write()
+            && let Some(prev) = guard.take()
+        {
             prev.cancel();
         }
         if let Some(bus) = notif_bus_for_drop {
@@ -1250,7 +1264,6 @@ pub fn SettingsView(
         server_probe_task.set(Some(task));
     };
 
-    let session_trade_client_for_test = session_trade_client.clone();
     let on_test_session = move |_| {
         let draft = pc_session.peek().clone();
         let validation = validate_connection_fields(&draft);
@@ -1271,7 +1284,7 @@ pub fn SettingsView(
         session_probe_seq.set(seq);
         session_probe.set(None);
         testing_session.set(true);
-        let client_res = session_trade_client_for_test.clone();
+        let client_res = session_probe_client();
         let task = spawn(async move {
             let outcome = match client_res {
                 Ok(client) => {

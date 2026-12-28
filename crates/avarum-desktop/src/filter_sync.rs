@@ -554,8 +554,8 @@ pub fn resolve_validated_filter_path(profile: &FilterProfile) -> Result<PathBuf,
 }
 
 /// Returns the active pinned league name for `profile` only when
-/// `profile.pinned_league` is non-empty and either `leagues` is empty (offline)
-/// or `(profile.game, name)` is present in `leagues`.
+/// `profile.pinned_league` is non-empty and either no leagues for `profile.game`
+/// are loaded yet or `(profile.game, name)` is present in `leagues`.
 #[must_use]
 pub fn active_pinned_league<'a>(
     leagues: &[LeagueInfo],
@@ -566,7 +566,8 @@ pub fn active_pinned_league<'a>(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
-    if leagues.is_empty()
+    let has_game_leagues = leagues.iter().any(|l| l.game == profile.game);
+    if !has_game_leagues
         || leagues
             .iter()
             .any(|l| l.game == profile.game && l.name == name)
@@ -579,8 +580,9 @@ pub fn active_pinned_league<'a>(
 
 /// Resolves the effective filter league for `profile`.
 ///
-/// - When `profile.pinned_league` is configured and available (or when offline),
-///   uses the explicit pinned league regardless of `active_league`.
+/// - When `profile.pinned_league` is configured and available (or when no
+///   leagues for `profile.game` are loaded), uses the explicit pinned league
+///   regardless of `active_league`.
 /// - When `profile.pinned_league` is unset (`None`, blank, or ended), follows the
 ///   active `TitleBar` league (`active_league`) when available, falling back to
 ///   the game's default softcore challenge league via [`pick_default_league`]
@@ -601,9 +603,10 @@ pub fn resolve_pinned_filter_league(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
+    let has_game_leagues = leagues.iter().any(|l| l.game == profile.game);
     let active = active_league.map(str::trim).filter(|s| !s.is_empty());
     if let Some(name) = active
-        && leagues.is_empty()
+        && !has_game_leagues
     {
         return Some(name.to_owned());
     }
@@ -1003,6 +1006,38 @@ mod tests {
 
         profile.pinned_league = Some("   ".to_owned());
         assert_eq!(active_pinned_league(&leagues, &profile), None);
+
+        // A leagues slice containing only the other game behaves like no leagues loaded for this game.
+        let poe2_only = vec![LeagueInfo {
+            id: 10,
+            game: Game::Poe2,
+            realm: Realm::Pc,
+            name: "Dawn of the Hunt".to_owned(),
+            started_at: None,
+            last_seen_at: Some(1_700_000_000),
+            ended_at: None,
+            rated_markets: 300,
+        }];
+        profile.pinned_league = None;
+        assert_eq!(
+            resolve_pinned_filter_league(&poe2_only, &profile, Some("Standard")).as_deref(),
+            Some("Standard")
+        );
+        profile.pinned_league = Some("Hardcore Settlers".to_owned());
+        assert_eq!(
+            active_pinned_league(&poe2_only, &profile),
+            Some("Hardcore Settlers")
+        );
+        assert_eq!(
+            resolve_pinned_filter_league(&poe2_only, &profile, Some("Standard")).as_deref(),
+            Some("Hardcore Settlers")
+        );
+        assert!(is_pinned_league_mismatch(
+            &poe2_only,
+            &profile,
+            Some("Hardcore Settlers"),
+            Some("Standard")
+        ));
     }
 
     #[test]
