@@ -98,6 +98,12 @@ use crate::ui::primitives::{
     DEFAULT_EXIT_MS, DetailPaneDismissSignals, LeagueSwitchHandle, use_presence,
 };
 use crate::ui::quick_switcher::{QuickSwitcher, QuickSwitcherAction};
+use crate::ui::sidebar::{
+    RAIL_MENU_HOVER_CLOSE_MS, RailCategoryMenu, RailFlyoutState, category_glyph,
+    ensure_tool_category_expanded, focus_rail_trigger, format_rail_flyout_label,
+    position_rail_category_menu, rail_category_has_active, rail_menu_id, rail_trigger_id,
+    sidebar_group_is_folded, sidebar_shows_expanded_nav,
+};
 use crate::views::beasts::BeastsView;
 use crate::views::best_crafts::BestCraftsView;
 use crate::views::cards::CardsView;
@@ -372,30 +378,6 @@ fn format_route_announcement(tool: ToolId, game: Game) -> String {
     }
 }
 
-/// Returns `true` when the left navigation rail should display expanded labels
-/// and category headers (kept expanded while the mobile drawer is mounted -
-/// including during its slide-out exit).
-const fn sidebar_shows_expanded_nav(collapsed: bool, mobile_drawer_mounted: bool) -> bool {
-    !collapsed || mobile_drawer_mounted
-}
-
-/// Returns `true` when `category` should render folded in the sidebar.
-///
-/// In the collapsed `56px` icon rail every group stays open so no tool becomes
-/// unreachable while accordion headers are hidden; pinned categories (`Play`)
-/// never fold.
-fn sidebar_group_is_folded(is_rail: bool, cfg: &AppConfig, category: ToolCategory) -> bool {
-    !is_rail && cfg.is_category_collapsed(category)
-}
-
-/// Formats the concise label shown in the collapsed sidebar rail flyout.
-fn format_rail_flyout_label(category: Option<&str>, label: &str) -> String {
-    match category {
-        Some(cat) if !cat.is_empty() => format!("{cat} · {label}"),
-        _ => label.to_owned(),
-    }
-}
-
 /// Root desktop application shell with collapsible sidebar, live SSE updates,
 /// Settings, Best Crafts, Market boards, Crafting boards, and local Calculators.
 #[component]
@@ -521,6 +503,10 @@ fn App() -> Element {
     let mut prefill_poe2_corruption = use_signal(|| Option::<Poe2CorruptionPrefill>::None);
     let prefill_poe2_corruption_seq = use_signal(|| 0u64);
     let mut sidebar_open_mobile = use_signal(|| false);
+    let mut rail_flyout = use_signal(RailFlyoutState::default);
+    let mut rail_flyout_hover_gen = use_signal(|| 0u64);
+    let rail_flyout_focus_seq = use_signal(|| 0u64);
+    let mut last_rail_flyout_focus_seq = use_signal(|| 0u64);
     let mut notif_drawer_open = use_signal(|| false);
     let mut quick_switcher_open = use_signal(|| false);
     let mut leagues = use_signal(Vec::<LeagueInfo>::new);
@@ -761,6 +747,7 @@ fn App() -> Element {
             if !*hotkey_recording.peek() && onboarding_mode.peek().is_none() {
                 if !*quick_switcher_open.peek() {
                     sidebar_open_mobile.set(false);
+                    rail_flyout.write().close();
                     notif_drawer_open.set(false);
                 }
                 quick_switcher_open.toggle();
@@ -770,6 +757,46 @@ fn App() -> Element {
     use_drop(move || {
         let _ = dioxus::document::eval(
             "if (window.__poeQuickSwitcherCleanup) { window.__poeQuickSwitcherCleanup(); delete window.__poeQuickSwitcherCleanup; } delete window.__poeHotkeyRecording;",
+        );
+    });
+
+    // Click-outside and window-blur dismissal for the collapsed-rail category popover menu.
+    use_future(move || async move {
+        let mut eval = dioxus::document::eval(
+            r#"
+            if (window.__poeRailMenuOutsideCleanup) window.__poeRailMenuOutsideCleanup();
+            const onPointerDown = (e) => {
+                const menu = document.querySelector("[data-rail-cat-menu]");
+                if (!menu) return;
+                const t = e.target;
+                if (t && t.closest && (t.closest("[data-rail-cat-menu]") || t.closest("[data-rail-cat-trigger]"))) {
+                    return;
+                }
+                dioxus.send(true);
+            };
+            const onBlur = () => {
+                if (document.querySelector("[data-rail-cat-menu]")) {
+                    dioxus.send(true);
+                }
+            };
+            document.addEventListener("pointerdown", onPointerDown, true);
+            window.addEventListener("blur", onBlur);
+            window.__poeRailMenuOutsideCleanup = () => {
+                document.removeEventListener("pointerdown", onPointerDown, true);
+                window.removeEventListener("blur", onBlur);
+            };
+            await new Promise(() => {});
+            "#,
+        );
+        while let Ok(true) = eval.recv::<bool>().await {
+            let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+            rail_flyout_hover_gen.set(next_gen);
+            rail_flyout.write().close();
+        }
+    });
+    use_drop(move || {
+        let _ = dioxus::document::eval(
+            "if (window.__poeRailMenuOutsideCleanup) { window.__poeRailMenuOutsideCleanup(); delete window.__poeRailMenuOutsideCleanup; }",
         );
     });
 
@@ -941,7 +968,7 @@ fn App() -> Element {
                 activeItem = item;
               };
               document.addEventListener('pointerover', function(ev) {
-                var t = ev.target && ev.target.closest ? ev.target.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]') : null;
+                var t = ev.target && ev.target.closest ? ev.target.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]:not([data-rail-cat-trigger])') : null;
                 if (t) {
                   if (t !== activeItem) showFlyout(t);
                 } else if (activeItem) {
@@ -952,11 +979,11 @@ fn App() -> Element {
                 if (!activeItem) return;
                 var rel = ev.relatedTarget;
                 if (rel && activeItem.contains(rel)) return;
-                var next = rel && rel.closest ? rel.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]') : null;
+                var next = rel && rel.closest ? rel.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]:not([data-rail-cat-trigger])') : null;
                 if (!next) hideFlyout();
               }, true);
               document.addEventListener('focusin', function(ev) {
-                var t = ev.target && ev.target.closest ? ev.target.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]') : null;
+                var t = ev.target && ev.target.closest ? ev.target.closest('#mobile-nav-drawer[data-collapsed=true] .nav-item[data-rail-label]:not([aria-expanded=true])') : null;
                 if (t && t.matches(':focus-visible')) {
                   showFlyout(t);
                 } else if (activeItem) {
@@ -1754,12 +1781,14 @@ fn App() -> Element {
     let on_toggle_notif_drawer = use_callback(move |()| {
         quick_switcher_open.set(false);
         sidebar_open_mobile.set(false);
+        rail_flyout.write().close();
         notif_drawer_open.toggle();
     });
 
     let on_toggle_quick_switcher = use_callback(move |()| {
         if !*quick_switcher_open.peek() {
             sidebar_open_mobile.set(false);
+            rail_flyout.write().close();
             notif_drawer_open.set(false);
         }
         quick_switcher_open.toggle();
@@ -1997,11 +2026,46 @@ fn App() -> Element {
     let mobile_drawer_exiting = mobile_drawer_phase.is_exiting() && in_mobile;
     let show_expanded_nav = sidebar_shows_expanded_nav(collapsed, mobile_drawer_mounted);
     let is_rail = !show_expanded_nav;
+    let schedule_rail_hover_close = use_callback(move |()| {
+        let hover_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+        rail_flyout_hover_gen.set(hover_gen);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(RAIL_MENU_HOVER_CLOSE_MS)).await;
+            if *rail_flyout_hover_gen.peek() == hover_gen {
+                rail_flyout.write().on_hover_leave();
+            }
+        });
+    });
     use_effect(use_reactive(&is_rail, move |collapsed_rail| {
         if !collapsed_rail {
+            let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+            rail_flyout_hover_gen.set(next_gen);
+            rail_flyout.write().close();
             let _ = document::eval("if (window.__poeHideRailFlyout) window.__poeHideRailFlyout();");
         }
     }));
+    use_effect(use_reactive(
+        &(
+            is_rail,
+            rail_flyout().open_category(),
+            cur_game,
+            rail_flyout_focus_seq(),
+        ),
+        move |(collapsed_rail, open_cat, _g, focus_seq)| {
+            if !collapsed_rail {
+                return;
+            }
+            let Some(cat) = open_cat else {
+                return;
+            };
+            let _ = document::eval("if (window.__poeHideRailFlyout) window.__poeHideRailFlyout();");
+            let should_focus = focus_seq != *last_rail_flyout_focus_seq.peek();
+            if should_focus {
+                last_rail_flyout_focus_seq.set(focus_seq);
+            }
+            position_rail_category_menu(cat, should_focus);
+        },
+    ));
     use_effect(use_reactive(&active_view_key, move |view_key| {
         let key_json = serde_json::to_string(&view_key).unwrap_or_else(|_| "\"\"".to_owned());
         let _ = document::eval(&format!(
@@ -2225,6 +2289,7 @@ fn App() -> Element {
     let view_mem_for_game = view_mem.clone();
     let on_select_game = use_callback(move |g: Game| {
         quick_switcher_open.set(false);
+        rail_flyout.write().close();
         if cfg.peek().last_game == g {
             return;
         }
@@ -2329,6 +2394,14 @@ fn App() -> Element {
                     }
                     if *sidebar_open_mobile.peek() {
                         sidebar_open_mobile.set(false);
+                        return;
+                    }
+                    let open_cat = rail_flyout.peek().open_category();
+                    if let Some(open_cat) = open_cat {
+                        let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                        rail_flyout_hover_gen.set(next_gen);
+                        rail_flyout.write().close();
+                        focus_rail_trigger(open_cat);
                         return;
                     }
                     if *detail_pane_open_count.peek() > 0 {
@@ -2584,97 +2657,252 @@ fn App() -> Element {
                         }
                     }
 
-                    // Collapsible domain tool navigation (Play pinned; Crafting/Market/Tools collapsible; zero badges/dots)
+                    // Domain tool navigation:
+                    // - Expanded sidebar & mobile drawer: Play pinned; Crafting/Market/Tools collapsible accordions
+                    // - Collapsed 56px rail: pinned Play icons + compact category flyout triggers (zero badges/dots)
                     nav { class: "flex-1 overflow-y-auto overflow-x-hidden px-2 py-2",
                         div { class: "sidebar-nav-list",
-                            for (idx, (category, tools)) in sections.into_iter().enumerate() {
-                                {
-                                    let collapsible = category.is_collapsible();
-                                    let folded = sidebar_group_is_folded(is_rail, &current_cfg, category);
-                                    let group_has_active = tools.contains(&active_tool());
-                                    let group_id = format!("nav-group-{}", category.key());
-                                    rsx! {
+                            if is_rail {
+                                for (idx, (category, tools)) in sections.iter().enumerate() {
+                                    if !category.is_rail_flyout() {
                                         div {
                                             class: "sidebar-group",
-                                            "data-collapsed": is_rail.to_string(),
-                                            if idx > 0 {
-                                                div {
-                                                    class: "sidebar-rail-divider",
-                                                    "data-collapsed": is_rail.to_string(),
-                                                    aria_hidden: "true",
-                                                }
-                                            }
-                                            div {
-                                                class: "sidebar-cat-slot",
-                                                "data-collapsed": is_rail.to_string(),
-                                                aria_hidden: if is_rail { Some("true") } else { None },
-                                                div { class: "sidebar-cat-slot-inner",
-                                                    if collapsible {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "sidebar-group-toggle",
-                                                            disabled: is_rail || mobile_drawer_exiting,
-                                                            tabindex: if is_rail { Some("-1") } else { None },
-                                                            aria_expanded: (!folded).to_string(),
-                                                            aria_controls: "{group_id}",
-                                                            "data-folded": folded.to_string(),
-                                                            "data-has-active": (folded && group_has_active).to_string(),
-                                                            onclick: move |_| {
-                                                                if !is_rail && !mobile_drawer_exiting {
-                                                                    on_toggle_category.call(category);
+                                            "data-collapsed": "true",
+                                            div { class: "space-y-0.5",
+                                                for tool in tools.iter().copied() {
+                                                    {
+                                                        let is_current = active_tool() == tool;
+                                                        let icon = tool_glyph(tool);
+                                                        let tool_label = tool.label_for(cur_game);
+                                                        let rail_flyout_lbl = format_rail_flyout_label(
+                                                            Some(category.label()),
+                                                            tool_label,
+                                                        );
+                                                        rsx! {
+                                                            button {
+                                                                r#type: "button",
+                                                                disabled: mobile_drawer_exiting,
+                                                                class: "nav-item",
+                                                                aria_label: "{rail_flyout_lbl}",
+                                                                aria_current: if is_current { Some("page") } else { None },
+                                                                "data-rail-cat": category.label(),
+                                                                "data-rail-label": tool_label,
+                                                                onmouseenter: move |_| {
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    rail_flyout.write().on_hover_leave();
+                                                                },
+                                                                onclick: move |_| {
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    rail_flyout.write().close();
+                                                                    if !mobile_drawer_exiting {
+                                                                        open_tool(tool);
+                                                                    }
+                                                                },
+                                                                Glyph { kind: icon, size: 15, class: "shrink-0".to_owned() }
+                                                                span {
+                                                                    class: "sidebar-label truncate",
+                                                                    aria_hidden: "true",
+                                                                    "{tool_label}"
                                                                 }
-                                                            },
-                                                            span { class: "label-sc whitespace-nowrap",
-                                                                "{category.label()}"
                                                             }
-                                                            span { class: "sidebar-group-chevron", "aria-hidden": "true",
-                                                                Glyph { kind: GlyphKind::ChevronDown, size: 11 }
-                                                            }
-                                                        }
-                                                    } else {
-                                                        div { class: "sidebar-group-pinned label-sc whitespace-nowrap px-2.5 text-muted select-none",
-                                                            "{category.label()}"
                                                         }
                                                     }
                                                 }
                                             }
+                                        }
+                                    } else {
+                                        {
+                                            let category = *category;
+                                            let is_first_flyout = idx == 1;
+                                            let cat_open = rail_flyout().is_open_for(category);
+                                            let cat_has_active = rail_category_has_active(category, active_tool(), cur_game);
+                                            let trig_id = rail_trigger_id(category);
+                                            let menu_id = rail_menu_id(category);
+                                            let cat_label = category.label();
+                                            let cat_icon = category_glyph(category);
+                                            rsx! {
+                                                if is_first_flyout {
+                                                    div {
+                                                        class: "sidebar-rail-divider",
+                                                        "data-collapsed": "true",
+                                                        aria_hidden: "true",
+                                                    }
+                                                }
+                                                div { class: "sidebar-rail-trigger-slot",
+                                                    button {
+                                                        r#type: "button",
+                                                        id: "{trig_id}",
+                                                        disabled: mobile_drawer_exiting,
+                                                        class: "nav-item rail-category-trigger",
+                                                        aria_label: "{cat_label}",
+                                                        aria_haspopup: "menu",
+                                                        aria_expanded: cat_open.to_string(),
+                                                        aria_controls: if cat_open { Some(menu_id) } else { None },
+                                                        "data-has-active": cat_has_active.to_string(),
+                                                        "data-rail-cat-trigger": category.key(),
+                                                        "data-rail-label": cat_label,
+                                                        onmouseenter: move |_| {
+                                                            if !mobile_drawer_exiting {
+                                                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                rail_flyout_hover_gen.set(next_gen);
+                                                                rail_flyout.write().on_trigger_hover(category);
+                                                            }
+                                                        },
+                                                        onmouseleave: move |_| {
+                                                            schedule_rail_hover_close.call(());
+                                                        },
+                                                        onclick: move |_| {
+                                                            if !mobile_drawer_exiting {
+                                                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                rail_flyout_hover_gen.set(next_gen);
+                                                                rail_flyout.write().on_trigger_click(category);
+                                                            }
+                                                        },
+                                                        onkeydown: move |ev| {
+                                                            if mobile_drawer_exiting {
+                                                                return;
+                                                            }
+                                                            let cur_state = *rail_flyout.peek();
+                                                            match ev.key() {
+                                                                Key::ArrowRight | Key::ArrowDown => {
+                                                                    ev.prevent_default();
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    rail_flyout.write().on_trigger_keyboard_open(category);
+                                                                    bump(rail_flyout_focus_seq);
+                                                                }
+                                                                Key::Enter => {
+                                                                    ev.prevent_default();
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    if cur_state.is_open_for(category)
+                                                                        && cur_state.is_pinned()
+                                                                    {
+                                                                        rail_flyout.write().close();
+                                                                    } else {
+                                                                        rail_flyout.write().on_trigger_keyboard_open(category);
+                                                                        bump(rail_flyout_focus_seq);
+                                                                    }
+                                                                }
+                                                                Key::Character(ref ch) if ch == " " => {
+                                                                    ev.prevent_default();
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    if cur_state.is_open_for(category)
+                                                                        && cur_state.is_pinned()
+                                                                    {
+                                                                        rail_flyout.write().close();
+                                                                    } else {
+                                                                        rail_flyout.write().on_trigger_keyboard_open(category);
+                                                                        bump(rail_flyout_focus_seq);
+                                                                    }
+                                                                }
+                                                                Key::Escape if cur_state.is_open_for(category) => {
+                                                                    ev.prevent_default();
+                                                                    ev.stop_propagation();
+                                                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                                                    rail_flyout_hover_gen.set(next_gen);
+                                                                    rail_flyout.write().close();
+                                                                }
+                                                                _ => {}
+                                                            }
+                                                        },
+                                                        Glyph { kind: cat_icon, size: 15, class: "shrink-0".to_owned() }
+                                                        span {
+                                                            class: "rail-category-chevron",
+                                                            aria_hidden: "true",
+                                                            Glyph { kind: GlyphKind::ChevronRight, size: 9 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (idx, (category, tools)) in sections.iter().enumerate() {
+                                    {
+                                        let category = *category;
+                                        let collapsible = category.is_collapsible();
+                                        let folded = sidebar_group_is_folded(false, &current_cfg, category);
+                                        let group_has_active = tools.contains(&active_tool());
+                                        let group_id = format!("nav-group-{}", category.key());
+                                        rsx! {
                                             div {
-                                                id: "{group_id}",
-                                                class: "sidebar-group-body",
-                                                "data-folded": folded.to_string(),
-                                                aria_hidden: if folded { Some("true") } else { None },
-                                                div { class: "sidebar-group-body-inner",
-                                                    div { class: "space-y-0.5",
-                                                        for tool in tools {
-                                                            {
-                                                                let is_current = active_tool() == tool;
-                                                                let icon = tool_glyph(tool);
-                                                                let tool_label = tool.label_for(cur_game);
-                                                                let rail_flyout = format_rail_flyout_label(
-                                                                    Some(category.label()),
-                                                                    tool_label,
-                                                                );
-                                                                rsx! {
-                                                                    button {
-                                                                        r#type: "button",
-                                                                        disabled: mobile_drawer_exiting || folded,
-                                                                        tabindex: if folded { Some("-1") } else { None },
-                                                                        class: "nav-item",
-                                                                        aria_label: if is_rail { rail_flyout.as_str() } else { tool_label },
-                                                                        aria_current: if is_current { Some("page") } else { None },
-                                                                        "data-rail-cat": category.label(),
-                                                                        "data-rail-label": tool_label,
-                                                                        title: if is_rail { None } else { Some(tool_label) },
-                                                                        onclick: move |_| {
-                                                                            if !mobile_drawer_exiting && !folded {
-                                                                                open_tool(tool);
+                                                class: "sidebar-group",
+                                                "data-collapsed": "false",
+                                                if idx > 0 {
+                                                    div {
+                                                        class: "sidebar-rail-divider",
+                                                        "data-collapsed": "false",
+                                                        aria_hidden: "true",
+                                                    }
+                                                }
+                                                div {
+                                                    class: "sidebar-cat-slot",
+                                                    "data-collapsed": "false",
+                                                    div { class: "sidebar-cat-slot-inner",
+                                                        if collapsible {
+                                                            button {
+                                                                r#type: "button",
+                                                                class: "sidebar-group-toggle",
+                                                                disabled: mobile_drawer_exiting,
+                                                                aria_expanded: (!folded).to_string(),
+                                                                aria_controls: "{group_id}",
+                                                                "data-folded": folded.to_string(),
+                                                                "data-has-active": (folded && group_has_active).to_string(),
+                                                                onclick: move |_| {
+                                                                    if !mobile_drawer_exiting {
+                                                                        on_toggle_category.call(category);
+                                                                    }
+                                                                },
+                                                                span { class: "label-sc whitespace-nowrap",
+                                                                    "{category.label()}"
+                                                                }
+                                                                span { class: "sidebar-group-chevron", "aria-hidden": "true",
+                                                                    Glyph { kind: GlyphKind::ChevronDown, size: 11 }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            div { class: "sidebar-group-pinned label-sc whitespace-nowrap px-2.5 text-muted select-none",
+                                                                "{category.label()}"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                div {
+                                                    id: "{group_id}",
+                                                    class: "sidebar-group-body",
+                                                    "data-folded": folded.to_string(),
+                                                    aria_hidden: if folded { Some("true") } else { None },
+                                                    div { class: "sidebar-group-body-inner",
+                                                        div { class: "space-y-0.5",
+                                                            for tool in tools.iter().copied() {
+                                                                {
+                                                                    let is_current = active_tool() == tool;
+                                                                    let icon = tool_glyph(tool);
+                                                                    let tool_label = tool.label_for(cur_game);
+                                                                    rsx! {
+                                                                        button {
+                                                                            r#type: "button",
+                                                                            disabled: mobile_drawer_exiting || folded,
+                                                                            tabindex: if folded { Some("-1") } else { None },
+                                                                            class: "nav-item",
+                                                                            aria_label: "{tool_label}",
+                                                                            aria_current: if is_current { Some("page") } else { None },
+                                                                            title: "{tool_label}",
+                                                                            onclick: move |_| {
+                                                                                if !mobile_drawer_exiting && !folded {
+                                                                                    open_tool(tool);
+                                                                                }
+                                                                            },
+                                                                            Glyph { kind: icon, size: 15, class: "shrink-0".to_owned() }
+                                                                            span {
+                                                                                class: "sidebar-label truncate",
+                                                                                "{tool_label}"
                                                                             }
-                                                                        },
-                                                                        Glyph { kind: icon, size: 15, class: "shrink-0".to_owned() }
-                                                                        span {
-                                                                            class: "sidebar-label truncate",
-                                                                            aria_hidden: if is_rail { Some("true") } else { None },
-                                                                            "{tool_label}"
                                                                         }
                                                                     }
                                                                 }
@@ -2704,7 +2932,13 @@ fn App() -> Element {
                                 } else {
                                     Some(format!("Restart Avarum to install v{}", staged_upd.version))
                                 },
+                                onmouseenter: move |_| {
+                                    let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                    rail_flyout_hover_gen.set(next_gen);
+                                    rail_flyout.write().on_hover_leave();
+                                },
                                 onclick: move |_| {
+                                    rail_flyout.write().close();
                                     if !mobile_drawer_exiting {
                                         on_install_update.call(());
                                     }
@@ -2730,7 +2964,13 @@ fn App() -> Element {
                             aria_current: if active_tool() == ToolId::Settings { Some("page") } else { None },
                             "data-rail-label": "Settings",
                             title: if is_rail { None } else { Some("Settings") },
+                            onmouseenter: move |_| {
+                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                rail_flyout_hover_gen.set(next_gen);
+                                rail_flyout.write().on_hover_leave();
+                            },
                             onclick: move |_| {
+                                rail_flyout.write().close();
                                 if !mobile_drawer_exiting {
                                     open_tool(ToolId::Settings);
                                 }
@@ -3623,6 +3863,40 @@ fn App() -> Element {
                 kbd { "data-part": "kbd", class: "sidebar-kbd-hint" }
             }
 
+            if is_rail {
+                if let Some(open_cat) = rail_flyout().open_category() {
+                    if let Some((_, cat_tools)) = sections.iter().find(|(cat, _)| *cat == open_cat) {
+                        RailCategoryMenu {
+                            category: open_cat,
+                            tools: cat_tools.clone(),
+                            game: cur_game,
+                            active_tool: active_tool(),
+                            on_select_tool: move |tool: ToolId| {
+                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                rail_flyout_hover_gen.set(next_gen);
+                                rail_flyout.write().close();
+                                open_tool(tool);
+                            },
+                            on_close: move |restore_focus: bool| {
+                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                rail_flyout_hover_gen.set(next_gen);
+                                rail_flyout.write().close();
+                                if restore_focus {
+                                    focus_rail_trigger(open_cat);
+                                }
+                            },
+                            on_pointer_enter: move |()| {
+                                let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+                                rail_flyout_hover_gen.set(next_gen);
+                            },
+                            on_pointer_leave: move |()| {
+                                schedule_rail_hover_close.call(());
+                            },
+                        }
+                    }
+                }
+            }
+
             QuickSwitcher {
                 open: quick_switcher_open(),
                 active_game: cur_game,
@@ -3650,6 +3924,18 @@ fn App() -> Element {
                         match action {
                             QuickSwitcherAction::OpenTool(tool) => {
                                 notif_drawer_open.set(false);
+                                rail_flyout.write().close();
+                                let mut next = cfg.peek().clone();
+                                if ensure_tool_category_expanded(&mut next, tool, is_rail) {
+                                    let _ = persist_cfg(
+                                        config_path,
+                                        cfg,
+                                        auto_persist_blocked,
+                                        &notif_qs,
+                                        &next,
+                                        false,
+                                    );
+                                }
                                 open_tool(tool);
                             }
                             QuickSwitcherAction::OpenSettingsTab(tab) => {
@@ -4038,15 +4324,13 @@ mod tests {
     use avarum_core::api::{BoardEventKind, BoardInvalidationEvent};
 
     use crate::api::ConnectionState;
-    use crate::config::AppConfig;
-    use crate::routes::{ToolCategory, ToolId, sidebar_sections};
+    use crate::routes::{ToolId, sidebar_sections};
     use crate::ui::glyphs::tool_glyph;
 
     use super::{
         BoardBumpAction, BoardBumpTarget, BoardInvalidationCoalescer,
-        embedded_auxiliary_stylesheet, embedded_stylesheet, format_rail_flyout_label,
-        format_route_announcement, inline_fonts_in_css, is_disrupted_connection_state,
-        resolve_board_invalidation_actions, sidebar_group_is_folded, sidebar_shows_expanded_nav,
+        embedded_auxiliary_stylesheet, embedded_stylesheet, format_route_announcement,
+        inline_fonts_in_css, is_disrupted_connection_state, resolve_board_invalidation_actions,
         transition_sse_live_resync, workspace_settle_key,
     };
 
@@ -4101,33 +4385,6 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_expanded_nav_stays_expanded_while_mobile_drawer_is_mounted() {
-        assert!(sidebar_shows_expanded_nav(false, false));
-        assert!(!sidebar_shows_expanded_nav(true, false));
-        assert!(sidebar_shows_expanded_nav(true, true));
-        assert!(sidebar_shows_expanded_nav(false, true));
-    }
-
-    #[test]
-    fn sidebar_group_folding_keeps_play_pinned_and_rail_groups_reachable() {
-        let mut cfg = AppConfig::default();
-        cfg.set_category_collapsed(ToolCategory::Market, true);
-        cfg.set_category_collapsed(ToolCategory::Play, true);
-
-        // Expanded mode respects collapsible categories and keeps Play pinned open.
-        assert!(!sidebar_group_is_folded(false, &cfg, ToolCategory::Play));
-        assert!(!sidebar_group_is_folded(
-            false,
-            &cfg,
-            ToolCategory::Crafting
-        ));
-        assert!(sidebar_group_is_folded(false, &cfg, ToolCategory::Market));
-
-        // Collapsed 56px rail keeps all groups unfolded so every icon remains reachable.
-        assert!(!sidebar_group_is_folded(true, &cfg, ToolCategory::Market));
-    }
-
-    #[test]
     fn every_tool_in_a_game_has_a_distinct_navigation_glyph() {
         for game in Game::ALL {
             let mut seen = Vec::new();
@@ -4173,6 +4430,9 @@ mod tests {
         assert!(css.contains(".sidebar-group-body"));
         assert!(css.contains(".sidebar-rail-divider"));
         assert!(css.contains(".sidebar-rail-flyout"));
+        assert!(css.contains(".rail-category-trigger"));
+        assert!(css.contains(".sidebar-rail-menu"));
+        assert!(css.contains(".sidebar-rail-menu-item"));
         assert!(css.contains(".quick-switcher-dialog"));
         assert!(css.contains(".quick-switcher-row"));
         assert!(css.contains(".window-frame-focused"));
@@ -4295,16 +4555,6 @@ mod tests {
             3
         );
         assert!(out.contains("url(\"https://example.test/img.png\")"));
-    }
-
-    #[test]
-    fn format_rail_flyout_label_formats_category_and_standalone_labels() {
-        assert_eq!(
-            format_rail_flyout_label(Some("Market"), "Exchange"),
-            "Market · Exchange"
-        );
-        assert_eq!(format_rail_flyout_label(None, "Settings"), "Settings");
-        assert_eq!(format_rail_flyout_label(Some(""), "Settings"), "Settings");
     }
 
     #[test]
