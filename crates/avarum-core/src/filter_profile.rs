@@ -144,14 +144,77 @@ impl PlainRareMode {
         Self::Hide,
     ];
 
-    /// Human-readable mode label.
+    /// Human-readable mode label (game-neutral fallback).
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::TopAndJewellery => "Top + Jewellery",
-            Self::JewelleryAndTop => "Jewellery + Top",
-            Self::JewelsAndTop => "Jewels + Top",
+            Self::TopAndJewellery => "All Jewellery + Top",
+            Self::JewelleryAndTop => "High Jewellery + Top",
+            Self::JewelsAndTop => "Top Bases Only",
             Self::Hide => "Hide",
+        }
+    }
+
+    /// Game-specific player-facing label reflecting exact item-level and slot rules.
+    #[must_use]
+    pub const fn label_for(self, game: Game) -> &'static str {
+        match (game, self) {
+            (Game::Poe1, Self::TopAndJewellery) => "All Jewellery + Top",
+            (Game::Poe1, Self::JewelleryAndTop) => "Jewellery 82+ & Top",
+            (Game::Poe1, Self::JewelsAndTop) => "Top Bases 84+",
+            (Game::Poe2, Self::TopAndJewellery) => "Jewellery, Offhands & Top",
+            (Game::Poe2, Self::JewelleryAndTop) => "Jewellery 78+ & Top 81+",
+            (Game::Poe2, Self::JewelsAndTop) => "Marquee & Top 82+",
+            (_, Self::Hide) => "Hide",
+        }
+    }
+
+    /// Terse tooltip describing which plain rares stay visible in `game`.
+    #[must_use]
+    pub const fn tooltip_for(self, game: Game) -> &'static str {
+        match (game, self) {
+            (Game::Poe1, Self::TopAndJewellery) => {
+                "Show all rare jewellery and top endgame weapon and armour bases."
+            }
+            (Game::Poe1, Self::JewelleryAndTop) => {
+                "Show ilvl 82+ rare jewellery and ilvl 84+ top endgame bases."
+            }
+            (Game::Poe1, Self::JewelsAndTop) => {
+                "Show ilvl 84+ top endgame bases only (rare jewels stay visible)."
+            }
+            (Game::Poe2, Self::TopAndJewellery) => {
+                "Show all rare jewellery, offhands, and top endgame bases."
+            }
+            (Game::Poe2, Self::JewelleryAndTop) => {
+                "Show ilvl 78+ rare jewellery and ilvl 81+ top endgame bases."
+            }
+            (Game::Poe2, Self::JewelsAndTop) => {
+                "Show marquee rare jewellery bases and ilvl 82+ top endgame bases."
+            }
+            (_, Self::Hide) => "Hide plain rare equipment and jewellery.",
+        }
+    }
+
+    /// Stable slug string for `<select>` bindings.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::TopAndJewellery => "top_and_jewellery",
+            Self::JewelleryAndTop => "jewellery_and_top",
+            Self::JewelsAndTop => "jewels_and_top",
+            Self::Hide => "hide",
+        }
+    }
+
+    /// Parses a `<select>` slug back into a [`PlainRareMode`].
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug {
+            "top_and_jewellery" => Some(Self::TopAndJewellery),
+            "jewellery_and_top" => Some(Self::JewelleryAndTop),
+            "jewels_and_top" => Some(Self::JewelsAndTop),
+            "hide" => Some(Self::Hide),
+            _ => None,
         }
     }
 }
@@ -215,10 +278,33 @@ impl Poe1CraftingBaseMode {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Ilvl84Plus => "84+",
+            Self::Ilvl84Plus => "84+ All Bases",
             Self::Ilvl86Priced => "86+ Priced",
-            Self::Ilvl86HighOnly => "86+ A/S",
+            Self::Ilvl86HighOnly => "86+ A/S Only",
             Self::Off => "Off",
+        }
+    }
+
+    /// Stable slug string for `<select>` bindings.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Ilvl84Plus => "ilvl84_plus",
+            Self::Ilvl86Priced => "ilvl86_priced",
+            Self::Ilvl86HighOnly => "ilvl86_high_only",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses a `<select>` slug back into a [`Poe1CraftingBaseMode`].
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug {
+            "ilvl84_plus" => Some(Self::Ilvl84Plus),
+            "ilvl86_priced" => Some(Self::Ilvl86Priced),
+            "ilvl86_high_only" => Some(Self::Ilvl86HighOnly),
+            "off" => Some(Self::Off),
+            _ => None,
         }
     }
 }
@@ -262,6 +348,31 @@ impl Poe2CraftingBaseMode {
             Self::Jewellery82Plus => "Jewellery 82+",
             Self::TopGear82Plus => "82+ Top Gear",
             Self::Off => "Off",
+        }
+    }
+
+    /// Stable slug string for `<select>` bindings.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::All80Plus => "all80_plus",
+            Self::Jewellery81Plus => "jewellery81_plus",
+            Self::Jewellery82Plus => "jewellery82_plus",
+            Self::TopGear82Plus => "top_gear82_plus",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses a `<select>` slug back into a [`Poe2CraftingBaseMode`].
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug {
+            "all80_plus" => Some(Self::All80Plus),
+            "jewellery81_plus" => Some(Self::Jewellery81Plus),
+            "jewellery82_plus" => Some(Self::Jewellery82Plus),
+            "top_gear82_plus" => Some(Self::TopGear82Plus),
+            "off" => Some(Self::Off),
+            _ => None,
         }
     }
 }
@@ -1102,5 +1213,31 @@ mod tests {
                 .any(|o| o.slug == "quarterstaff")
         );
         assert_eq!(LEVELING_DEFENSE_ARCHETYPES.len(), 6);
+    }
+
+    #[test]
+    fn plain_rare_and_crafting_base_modes_have_distinct_labels_and_slugs() {
+        for mode in PlainRareMode::ALL {
+            assert_eq!(PlainRareMode::from_slug(mode.slug()), Some(mode));
+            assert_ne!(mode.label_for(Game::Poe1), "");
+            assert_ne!(mode.label_for(Game::Poe2), "");
+            assert_ne!(mode.tooltip_for(Game::Poe1), "");
+            assert_ne!(mode.tooltip_for(Game::Poe2), "");
+        }
+        assert_ne!(
+            PlainRareMode::TopAndJewellery.label_for(Game::Poe2),
+            PlainRareMode::JewelleryAndTop.label_for(Game::Poe2)
+        );
+        assert_ne!(
+            PlainRareMode::TopAndJewellery.label_for(Game::Poe1),
+            PlainRareMode::JewelleryAndTop.label_for(Game::Poe1)
+        );
+
+        for mode in Poe1CraftingBaseMode::ALL {
+            assert_eq!(Poe1CraftingBaseMode::from_slug(mode.slug()), Some(mode));
+        }
+        for mode in Poe2CraftingBaseMode::ALL {
+            assert_eq!(Poe2CraftingBaseMode::from_slug(mode.slug()), Some(mode));
+        }
     }
 }

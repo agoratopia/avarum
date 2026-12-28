@@ -12,6 +12,7 @@ pub mod encounters_boss_pane;
 pub mod exchange;
 pub mod exchange_playbook;
 pub mod filter;
+pub mod filter_simulator;
 pub mod gambles;
 pub mod gems;
 pub mod instill_anoint;

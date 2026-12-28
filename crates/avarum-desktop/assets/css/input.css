@@ -5350,3 +5350,53 @@
     transform: translate(-50%, -50%);
   }
 }
+
+/* Loot Filter hairline settings rows and targeted nudge highlight. */
+.filter-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline-row);
+}
+
+.filter-setting-row:last-child {
+  border-bottom: none;
+}
+
+.filter-setting-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--text-body);
+}
+
+@keyframes filter-nudge-tint {
+  0% {
+    background-color: var(--changed-tint);
+    box-shadow: inset 0 0 0 1px var(--bronze-edge-hover);
+  }
+  70% {
+    background-color: var(--changed-tint);
+    box-shadow: inset 0 0 0 1px var(--bronze-edge);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+.filter-nudge-flash {
+  border-radius: 4px;
+  animation: filter-nudge-tint var(--dur-tint) var(--ease-out) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-nudge-flash {
+    animation: none;
+    background-color: var(--changed-tint);
+    box-shadow: inset 0 0 0 1px var(--bronze-edge);
+  }
+}
