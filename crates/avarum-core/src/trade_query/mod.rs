@@ -39,7 +39,7 @@ pub use relax::{
 };
 pub use smart_filters::{
     build_smart_filters, can_normalize_q20, equipment_filter_specs, normalize_q20_u32,
-    normalize_weapon_dps_q20,
+    normalize_weapon_dps_q20, poe2_normal_max_rune_sockets,
 };
 pub use stat_index::{MatchedStat, StatIndex, WeightedStatTerm, normalize_mod_template};
 pub use what_if::{
@@ -349,9 +349,12 @@ pub struct ActiveFilters {
     pub max_ilvl: Option<u16>,
     /// Optional minimum linked socket count (`5` or `6`, PoE 1).
     pub min_links: Option<u8>,
-    /// Optional minimum rune socket count (`1` or `2`, PoE 2).
+    /// Optional minimum rune socket count (PoE 2, e.g. `1`..=`3`).
     #[serde(default)]
     pub min_sockets: Option<u8>,
+    /// Optional minimum non-gem item quality filter (e.g. PoE 2 over-quality `> 20%`).
+    #[serde(default)]
+    pub min_quality: Option<u8>,
     /// Optional corrupted state filter (`Some(true)` / `Some(false)` / `None` = any).
     pub corrupted: Option<bool>,
     /// Optional fractured filter.

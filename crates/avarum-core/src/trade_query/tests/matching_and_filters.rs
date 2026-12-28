@@ -4,8 +4,10 @@
 use serde_json::json;
 
 use crate::Game;
-use crate::item_parser::{ModKind, ParsedMod, parse_item_text};
-use crate::price_check::{TradeCatalogResponse, TradeStatEntry, TradeStatGroup, TradeStatOption};
+use crate::item_parser::{ItemFlag, ModKind, ParsedMod, parse_item_text};
+use crate::price_check::{
+    TradeCatalogResponse, TradeItemEntry, TradeStatEntry, TradeStatGroup, TradeStatOption,
+};
 use crate::trade_query::*;
 
 use super::{duplicate_stat_test_catalog, sample_catalog, sample_poe2_tablet_stat_index};
@@ -2032,4 +2034,145 @@ Adds 1 to 72(68-78) Lightning Damage",
         .find(|m| m.stat_id.as_deref() == Some("explicit.stat_flat_lightning"))
         .unwrap();
     assert_eq!(divined_light.min, Some(39.0));
+}
+
+#[test]
+fn poe2_exceptional_base_emits_canonical_type_and_socket_or_quality_filters() {
+    let catalog = TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_734_500_000),
+        stats: Vec::new(),
+        items: vec![TradeItemEntry {
+            base_type: "Holy Longsword".to_owned(),
+            name: None,
+            category: "Weapons".to_owned(),
+            unique: false,
+            disc: None,
+        }],
+        currencies: Vec::new(),
+    };
+    let idx = StatIndex::from_catalog(&catalog);
+
+    let sword = parse_item_text(
+        "\
+Item Class: Two Hand Swords
+Rarity: Normal
+Exceptional Holy Longsword
+--------
+Physical Damage: 79-131
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.25
+--------
+Requires: Level 75, 95 Str, 67 Dex
+--------
+Sockets: S S S 
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Purifies on Killing Blow",
+    )
+    .unwrap();
+    let filters = build_smart_filters(&sword, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert!(filters.match_base_type);
+    assert_eq!(filters.rarity, Some(TradeRarityFilter::Normal));
+    assert_eq!(filters.min_sockets, Some(3));
+    assert_eq!(filters.min_quality, None);
+    let payload = build_trade_search_payload(&sword, &filters, Game::Poe2);
+    assert_eq!(payload["query"]["type"], "Holy Longsword");
+    assert_eq!(
+        payload["query"]["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"],
+        3
+    );
+    assert!(
+        payload["query"]["filters"]["type_filters"]["filters"]
+            .get("quality")
+            .is_none()
+    );
+
+    // Normal 2-socket 2H sword stays unconstrained on rune_sockets.
+    let normal_sword = parse_item_text(
+        "Item Class: Two Hand Swords\nRarity: Normal\nHoly Longsword\n--------\nSockets: S S \n--------\nItem Level: 82",
+    )
+    .unwrap();
+    let normal_filters =
+        build_smart_filters(&normal_sword, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(normal_filters.min_sockets, None);
+    assert_eq!(normal_filters.min_quality, None);
+
+    // 1-socket slot (Gloves) with 2 rune sockets and 0-socket slot (Rings) with 1 rune socket.
+    let gloves = parse_item_text(
+        "Item Class: Gloves\nRarity: Normal\nExceptional Vaal Gloves\n--------\nSockets: S S \n--------\nItem Level: 82",
+    )
+    .unwrap();
+    let gloves_filters = build_smart_filters(&gloves, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(gloves_filters.min_sockets, Some(2));
+    assert_eq!(
+        build_trade_search_payload(&gloves, &gloves_filters, Game::Poe2)["query"]["type"],
+        "Vaal Gloves"
+    );
+
+    let ring = parse_item_text(
+        "Item Class: Rings\nRarity: Normal\nExceptional Breach Ring\n--------\nSockets: S \n--------\nItem Level: 82",
+    )
+    .unwrap();
+    let ring_filters = build_smart_filters(&ring, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(ring_filters.min_sockets, Some(1));
+}
+
+#[test]
+fn poe2_exceptional_over_quality_and_plain_magic_catalog_resolution() {
+    let catalog = TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_734_500_000),
+        stats: Vec::new(),
+        items: vec![TradeItemEntry {
+            base_type: "Holy Longsword".to_owned(),
+            name: None,
+            category: "Weapons".to_owned(),
+            unique: false,
+            disc: None,
+        }],
+        currencies: Vec::new(),
+    };
+    let idx = StatIndex::from_catalog(&catalog);
+
+    // Over-quality (> 20%) PoE 2 Exceptional gear sets type_filters.quality.min, while 20% does not.
+    let over_q = parse_item_text(
+        "Item Class: Two Hand Swords\nRarity: Normal\nExceptional Holy Longsword\n--------\nQuality: +24% (augmented)\n--------\nItem Level: 82",
+    )
+    .unwrap();
+    let over_q_filters = build_smart_filters(&over_q, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(over_q_filters.min_quality, Some(24));
+    assert_eq!(over_q_filters.min_sockets, None);
+    let over_q_payload = build_trade_search_payload(&over_q, &over_q_filters, Game::Poe2);
+    assert_eq!(over_q_payload["query"]["type"], "Holy Longsword");
+    assert_eq!(
+        over_q_payload["query"]["filters"]["type_filters"]["filters"]["quality"]["min"],
+        24
+    );
+
+    let q20 = parse_item_text(
+        "Item Class: Two Hand Swords\nRarity: Normal\nSuperior Holy Longsword\n--------\nQuality: +20% (augmented)\n--------\nItem Level: 82",
+    )
+    .unwrap();
+    let q20_filters = build_smart_filters(&q20, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(q20_filters.min_quality, None);
+
+    // PoE 1 >20% quality gear does not auto-enable PoE 2 Exceptional quality filtering.
+    let poe1_q24 = parse_item_text(
+        "Item Class: Body Armours\nRarity: Normal\nSuperior Vaal Regalia\n--------\nQuality: +24% (augmented)\n--------\nItem Level: 86",
+    )
+    .unwrap();
+    let poe1_filters = build_smart_filters(&poe1_q24, &idx, Game::Poe1, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(poe1_filters.min_quality, None);
+
+    // Plain Ctrl+C Magic Exceptional item resolves base type and sets Exceptional flag via catalog.
+    let mut magic_plain = parse_item_text(
+        "Item Class: Two Hand Swords\nRarity: Magic\nHeavy Exceptional Holy Longsword\n--------\nItem Level: 82\n--------\n45% increased Physical Damage",
+    )
+    .unwrap();
+    assert!(idx.resolve_magic_item_base_type(&mut magic_plain));
+    assert_eq!(magic_plain.base_type, "Holy Longsword");
+    assert!(magic_plain.has_flag(ItemFlag::Exceptional));
 }

@@ -228,6 +228,41 @@ fn slot_ward_threshold(item_class: &str) -> u32 {
     }
 }
 
+/// Returns the normal (non-exceptional) maximum rune socket count for a PoE 2
+/// `item_class`, or `None` for item classes that do not carry equipment rune
+/// sockets (gems, flasks, charms, jewels, waystones, tablets, currencies).
+///
+/// Mirrors the PoE 2 Exceptional loot-filter slot caps (`3+` on 2-socket slots,
+/// `2+` on 1-socket slots, `1+` on 0-socket jewellery and quivers).
+pub fn poe2_normal_max_rune_sockets(item_class: &str) -> Option<u8> {
+    match item_class.trim() {
+        "Body Armours" | "Two Hand Swords" | "Two Hand Axes" | "Two Hand Maces"
+        | "Quarterstaves" | "Staves" | "Warstaves" | "Bows" | "Crossbows" | "Talismans" => Some(2),
+        "Helmets"
+        | "Gloves"
+        | "Boots"
+        | "Shields"
+        | "Tower Shields"
+        | "Crest Shields"
+        | "Targes"
+        | "Bucklers"
+        | "Foci"
+        | "Focus"
+        | "One Hand Swords"
+        | "Thrusting One Hand Swords"
+        | "One Hand Axes"
+        | "One Hand Maces"
+        | "Daggers"
+        | "Claws"
+        | "Flails"
+        | "Spears"
+        | "Wands"
+        | "Sceptres" => Some(1),
+        "Amulets" | "Rings" | "Belts" | "Quivers" => Some(0),
+        _ => None,
+    }
+}
+
 pub(super) fn is_ilvl_crafting_base(item: &ParsedItem) -> bool {
     item.rarity == ItemRarity::Normal
         || (matches!(item.rarity, ItemRarity::Rare | ItemRarity::Magic)
@@ -599,6 +634,18 @@ pub fn build_smart_filters(
     }
 
     let min_links = (item.max_links() >= 5).then_some(item.max_links());
+    let min_sockets =
+        (game == Game::Poe2 && item.rarity != ItemRarity::Gem && !item.is_commodity())
+            .then(|| {
+                let normal_max = poe2_normal_max_rune_sockets(&item.item_class)?;
+                let rune_sockets = item.sockets.as_ref()?.rune_sockets;
+                (rune_sockets > normal_max).then_some(rune_sockets)
+            })
+            .flatten();
+    let min_quality =
+        (game == Game::Poe2 && item.rarity != ItemRarity::Gem && !item.is_commodity())
+            .then(|| item.quality.filter(|&q| q > 20))
+            .flatten();
     let min_ilvl = if is_ilvl_crafting_base(item)
         && item.item_level.is_some_and(|lvl| lvl >= 84)
         && !item.is_commodity()
@@ -733,7 +780,8 @@ pub fn build_smart_filters(
         min_ilvl,
         max_ilvl,
         min_links,
-        min_sockets: None,
+        min_sockets,
+        min_quality,
         corrupted,
         fractured: item.has_flag(ItemFlag::Fractured).then_some(true),
         synthesised: item.has_flag(ItemFlag::Synthesised).then_some(true),

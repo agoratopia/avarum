@@ -1110,6 +1110,11 @@ fn named_lookup_candidates(item: &ParsedItem) -> Vec<String> {
         candidates.push(named_lookup_key(&format!("Blighted {}", item.base_type)));
         return candidates;
     }
+    if item.has_flag(ItemFlag::Exceptional) {
+        // Never fall back to plain non-exceptional base price for Exceptional items.
+        candidates.push(named_lookup_key(&format!("Exceptional {}", item.base_type)));
+        return candidates;
+    }
     candidates.push(named_lookup_key(&item.name));
     if item.base_type != item.name {
         candidates.push(named_lookup_key(&item.base_type));
@@ -1225,6 +1230,7 @@ fn lookup_crafting_base<'a, A: PriceIndexAccess>(
         || item.has_flag(ItemFlag::Corrupted)
         || item.has_flag(ItemFlag::Mirrored)
         || item.has_flag(ItemFlag::Sanctified)
+        || item.has_flag(ItemFlag::Exceptional)
         || is_precursor_tablet(item)
         || item.map.is_some()
         || item.cluster_passives.is_some()
@@ -4020,5 +4026,91 @@ mod tests {
         .unwrap();
         assert_eq!(indexed.lookup(&dual_opal), None);
         assert_eq!(lookup_parsed_item(&index, &dual_opal), None);
+    }
+
+    #[test]
+    fn exceptional_bases_never_match_plain_base_prices_in_price_index() {
+        let mk_entry = |lookup_key: String,
+                        display_name: &str,
+                        base_type: Option<&str>,
+                        category: &str,
+                        base_value: f64| PriceIndexEntry {
+            lookup_key,
+            display_name: display_name.to_owned(),
+            base_type: base_type.map(str::to_owned),
+            variant: None,
+            category: category.to_owned(),
+            links: None,
+            corrupted: false,
+            gem_level: None,
+            gem_quality: None,
+            item_level: Some(82),
+            icon_file: None,
+            base_value: Some(base_value),
+            divine_value: None,
+            exchange_buy: None,
+            exchange_sell: None,
+            listings: Some(25),
+            volume_24h: None,
+            change_24h: None,
+            sparkline_48h: Vec::new(),
+            market_id: None,
+            stale: false,
+            profit_hooks: Vec::new(),
+        };
+        let index = PriceIndexResponse {
+            game: Game::Poe2,
+            league: "Dawn of the Hunt".to_owned(),
+            base_unit: "ex".to_owned(),
+            divine_rate: Some(120.0),
+            exalted_rate: None,
+            exchange_updated_at: Some(1_734_500_000),
+            ninja_updated_at: Some(1_734_500_000),
+            entries: vec![
+                mk_entry(
+                    named_lookup_key("Holy Longsword"),
+                    "Holy Longsword",
+                    None,
+                    "Item",
+                    2.0,
+                ),
+                mk_entry(
+                    base_type_lookup_key("Holy Longsword", 82, None),
+                    "Holy Longsword",
+                    Some("Holy Longsword"),
+                    "BaseType",
+                    5.0,
+                ),
+            ],
+        };
+        let indexed = PriceIndexLookup::from_response(index.clone());
+
+        let normal_plain = parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Normal\nHoly Longsword\n--------\nItem Level: 82",
+        )
+        .unwrap();
+        assert!(indexed.lookup(&normal_plain).is_some());
+
+        let normal_exceptional = parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Normal\nExceptional Holy Longsword\n--------\nSockets: S S S \n--------\nItem Level: 82",
+        )
+        .unwrap();
+        assert_eq!(indexed.lookup(&normal_exceptional), None);
+        assert_eq!(lookup_parsed_item(&index, &normal_exceptional), None);
+
+        let magic_exceptional = parse_item_text(
+            "\
+Item Class: Two Hand Swords
+Rarity: Magic
+Heavy Exceptional Holy Longsword
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Heavy\" (Tier: 8) — Damage, Physical }
+45% increased Physical Damage",
+        )
+        .unwrap();
+        assert_eq!(indexed.lookup(&magic_exceptional), None);
+        assert_eq!(lookup_parsed_item(&index, &magic_exceptional), None);
     }
 }

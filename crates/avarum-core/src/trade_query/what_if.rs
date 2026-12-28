@@ -383,7 +383,7 @@ fn poe2_iron_rune_line_pcts(item: &ParsedItem) -> Vec<f64> {
 fn count_satisfied_iron_rune_sockets(
     item: &ParsedItem,
     cur_sockets: u8,
-    max_sockets: u8,
+    target_sockets: u8,
     existing_rune_pct: f64,
     rune_tier: IronRuneTier,
 ) -> u8 {
@@ -403,20 +403,35 @@ fn count_satisfied_iron_rune_sockets(
         }
     } else if cur_sockets == 1 || existing_rune_pct <= 20.5 {
         u8::from(existing_rune_pct + 0.5 >= bonus)
-    } else if existing_rune_pct + 0.5 >= 2.0 * bonus {
-        2
     } else {
-        // Two Iron Runes already socketed in a single combined `(rune)` line with
-        // sum below 2 * target bonus (e.g. Lesser+Lesser = 28%, Lesser+Normal = 30%,
-        // Normal+Greater = 34%, Greater+Perfect = 38%); check whether one socket
-        // is guaranteed to meet `rune_tier`.
-        match rune_tier {
-            IronRuneTier::Iron => u8::from(existing_rune_pct + 0.5 >= 30.0),
-            IronRuneTier::Greater => u8::from(existing_rune_pct + 0.5 >= 34.0),
-            IronRuneTier::Perfect => u8::from(existing_rune_pct + 0.5 >= 38.0),
+        let capped_cur = cur_sockets.min(target_sockets);
+        // Bound the assumed count of socketed Iron Runes by the 14% Lesser floor
+        // so 2x combined Iron Runes inside a 3-socket Exceptional item (e.g. 36%
+        // or 40%) are not misattributed across all 3 sockets.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let max_iron_runes = ((existing_rune_pct + 0.5) / 14.0).floor().max(1.0) as u8;
+        let active_runes = capped_cur.min(max_iron_runes);
+        if existing_rune_pct + 0.5 >= f64::from(active_runes) * bonus {
+            active_runes
+        } else {
+            // Multiple Iron Runes in a single combined `(rune)` line with sum
+            // below `active_runes * bonus`: find the highest count guaranteed to
+            // meet `rune_tier` even if every other socket holds `bonus - 2`.
+            let prev_max = bonus - 2.0;
+            let max_perfect = f64::from(IronRuneTier::Perfect.bonus_pct());
+            let mut guaranteed = 0u8;
+            for m in (1..active_runes).rev() {
+                let max_with_fewer =
+                    f64::from(m - 1) * max_perfect + f64::from(active_runes - (m - 1)) * prev_max;
+                if existing_rune_pct + 0.5 >= max_with_fewer + 2.0 {
+                    guaranteed = m;
+                    break;
+                }
+            }
+            guaranteed
         }
     };
-    satisfied.min(cur_sockets).min(max_sockets)
+    satisfied.min(cur_sockets).min(target_sockets)
 }
 
 /// Returns `true` when applying `Artificer's Orb` + `rune_tier` actually adds
@@ -429,11 +444,17 @@ pub fn poe2_iron_rune_tier_upgrades_item(item: &ParsedItem, rune_tier: IronRuneT
         return false;
     };
     let cur_sockets = item.sockets.as_ref().map_or(0, |s| s.rune_sockets);
+    let target_sockets = max_sockets.max(cur_sockets);
     let missing_artificers = max_sockets.saturating_sub(cur_sockets);
     let existing_pct = poe2_existing_iron_rune_pct(item);
-    let satisfied =
-        count_satisfied_iron_rune_sockets(item, cur_sockets, max_sockets, existing_pct, rune_tier);
-    let needed_runes = max_sockets.saturating_sub(satisfied);
+    let satisfied = count_satisfied_iron_rune_sockets(
+        item,
+        cur_sockets,
+        target_sockets,
+        existing_pct,
+        rune_tier,
+    );
+    let needed_runes = target_sockets.saturating_sub(satisfied);
     missing_artificers > 0 || needed_runes > 0
 }
 
@@ -526,9 +547,10 @@ pub fn eligible_what_if_presets(item: &ParsedItem, game: Game) -> Vec<WhatIfPres
         }
         if let Some(max_sockets) = poe2_artificer_max_sockets(&item.item_class) {
             let cur_sockets = item.sockets.as_ref().map_or(0, |s| s.rune_sockets);
+            let target_sockets = max_sockets.max(cur_sockets);
             let existing_pct = poe2_existing_iron_rune_pct(item);
             let max_possible_pct =
-                f64::from(max_sockets) * f64::from(IronRuneTier::Perfect.bonus_pct());
+                f64::from(target_sockets) * f64::from(IronRuneTier::Perfect.bonus_pct());
             if cur_sockets < max_sockets || existing_pct + 0.5 < max_possible_pct {
                 out.push(WhatIfPreset::Poe2ArtificerIronRunes);
             }
@@ -843,7 +865,9 @@ pub fn compute_poe2_finished_stats(
         }
         WhatIfPreset::Poe2ArtificerIronRunes => {
             let max_sockets = poe2_artificer_max_sockets(&item.item_class)?;
-            let target_rune_pct = f64::from(max_sockets) * f64::from(rune_tier.bonus_pct());
+            let cur_sockets = item.sockets.as_ref().map_or(0, |s| s.rune_sockets);
+            let target_sockets = max_sockets.max(cur_sockets);
+            let target_rune_pct = f64::from(target_sockets) * f64::from(rune_tier.bonus_pct());
             if is_poe2_armour_slot(&item.item_class) {
                 let def = item.defences.as_ref()?;
                 let splits = poe2_armour_local_defence_pcts(item);
@@ -862,7 +886,7 @@ pub fn compute_poe2_finished_stats(
                         .map(|v| scale_u32_by_local_pct(v, splits.energy_shield, target_rune_pct)),
                     phys_dps: None,
                     total_dps: None,
-                    target_sockets: Some(max_sockets),
+                    target_sockets: Some(target_sockets),
                 })
             } else if is_poe2_martial_weapon_slot(&item.item_class) {
                 let weapon = item.weapon.as_ref()?;
@@ -882,7 +906,7 @@ pub fn compute_poe2_finished_stats(
                     energy_shield: None,
                     phys_dps: Some(phys_finished),
                     total_dps: Some(total_finished),
-                    target_sockets: Some(max_sockets),
+                    target_sockets: Some(target_sockets),
                 })
             } else {
                 None
@@ -1079,16 +1103,17 @@ pub fn estimate_poe2_what_if_upgrade_cost(
         WhatIfPreset::Poe2ArtificerIronRunes => {
             let max_sockets = poe2_artificer_max_sockets(&item.item_class)?;
             let cur_sockets = item.sockets.as_ref().map_or(0, |s| s.rune_sockets);
+            let target_sockets = max_sockets.max(cur_sockets);
             let missing_artificers = max_sockets.saturating_sub(cur_sockets);
             let existing_pct = poe2_existing_iron_rune_pct(item);
             let satisfied = count_satisfied_iron_rune_sockets(
                 item,
                 cur_sockets,
-                max_sockets,
+                target_sockets,
                 existing_pct,
                 rune_tier,
             );
-            let needed_runes = max_sockets.saturating_sub(satisfied);
+            let needed_runes = target_sockets.saturating_sub(satisfied);
             if missing_artificers == 0 && needed_runes == 0 {
                 return None;
             }
