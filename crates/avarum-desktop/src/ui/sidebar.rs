@@ -13,11 +13,15 @@ use crate::ui::glyphs::{Glyph, GlyphKind, tool_glyph};
 pub const RAIL_MENU_HOVER_CLOSE_MS: u64 = 180;
 
 /// Returns `true` when the left navigation rail should display expanded labels
-/// and category headers (kept expanded while the mobile drawer is mounted,
-/// including during its slide-out exit).
+/// and category headers (always expanded on mobile viewports and while the
+/// mobile drawer is mounted, including during its slide-out exit).
 #[must_use]
-pub const fn sidebar_shows_expanded_nav(collapsed: bool, mobile_drawer_mounted: bool) -> bool {
-    !collapsed || mobile_drawer_mounted
+pub const fn sidebar_shows_expanded_nav(
+    collapsed: bool,
+    in_mobile: bool,
+    mobile_drawer_mounted: bool,
+) -> bool {
+    !collapsed || in_mobile || mobile_drawer_mounted
 }
 
 /// Returns `true` when `category` should render folded in the expanded sidebar.
@@ -212,8 +216,45 @@ pub fn focus_rail_trigger(category: ToolCategory) {
     ));
 }
 
+/// Restores keyboard focus to `category`'s rail trigger on root `Escape` only
+/// when the menu was pinned open or current focus resides inside the rail menu
+/// or a rail category trigger, avoiding focus theft from `#main-workspace` on
+/// hover-opened menus.
+pub fn focus_rail_trigger_if_pinned_or_contained(category: ToolCategory, pinned: bool) {
+    if pinned {
+        focus_rail_trigger(category);
+        return;
+    }
+    let trigger_id = rail_trigger_id(category);
+    let Ok(id_json) = serde_json::to_string(&trigger_id) else {
+        return;
+    };
+    let _ = document::eval(&format!(
+        r"(function(id) {{
+            var active = document.activeElement;
+            if (!active || !active.closest) return;
+            if (!active.closest('[data-rail-cat-menu]') && !active.closest('[data-rail-cat-trigger]')) {{
+                return;
+            }}
+            var el = document.getElementById(id);
+            if (el && el.focus) el.focus({{ preventScroll: true }});
+        }})({id_json});"
+    ));
+}
+
+/// Tears down any pending positioning `requestAnimationFrame` callback and
+/// `resize` / `scroll` listeners attached by [`position_rail_category_menu`].
+pub fn cleanup_rail_category_menu_positioning() {
+    let _ = document::eval(
+        "if (window.__poeRailMenuPosCleanup) { window.__poeRailMenuPosCleanup(); delete window.__poeRailMenuPosCleanup; }",
+    );
+}
+
 /// Positions the active floating category popover beside its rail trigger,
-/// clamped to the viewport, and optionally focuses the active or first menuitem.
+/// clamped to the viewport, retries across bounded animation frames if the
+/// VDOM flush has not laid out the menu yet, keeps placement aligned on window
+/// resize and sidebar scroll, and optionally focuses the active or first
+/// menuitem.
 pub fn position_rail_category_menu(category: ToolCategory, focus_item: bool) {
     let trigger_id = rail_trigger_id(category);
     let menu_id = rail_menu_id(category);
@@ -226,12 +267,22 @@ pub fn position_rail_category_menu(category: ToolCategory, focus_item: bool) {
     let focus_flag = if focus_item { "true" } else { "false" };
     let _ = document::eval(&format!(
         r"(function(trigId, menuId, shouldFocus) {{
-            requestAnimationFrame(function() {{
+            if (window.__poeRailMenuPosCleanup) {{
+                window.__poeRailMenuPosCleanup();
+                delete window.__poeRailMenuPosCleanup;
+            }}
+            var disposed = false;
+            var rafId = 0;
+            var attempts = 0;
+            var maxAttempts = 12;
+            var focused = false;
+            var place = function() {{
                 var trigger = document.getElementById(trigId);
                 var menu = document.getElementById(menuId);
-                if (!trigger || !menu) return;
+                if (!trigger || !menu) return false;
                 var tr = trigger.getBoundingClientRect();
                 var mr = menu.getBoundingClientRect();
+                if (tr.width < 1 || tr.height < 1 || mr.width < 1 || mr.height < 1) return false;
                 var x = Math.round(tr.right + 8);
                 var minTop = 44;
                 var maxTop = Math.max(minTop, Math.round(window.innerHeight - mr.height - 12));
@@ -239,12 +290,44 @@ pub fn position_rail_category_menu(category: ToolCategory, focus_item: bool) {
                 menu.style.setProperty('--rail-menu-x', x + 'px');
                 menu.style.setProperty('--rail-menu-y', y + 'px');
                 menu.setAttribute('data-positioned', 'true');
-                if (shouldFocus) {{
+                if (shouldFocus && !focused) {{
                     var target = menu.querySelector('[role=menuitem][aria-current=page]')
                         || menu.querySelector('[role=menuitem]');
-                    if (target && target.focus) target.focus({{ preventScroll: true }});
+                    if (target && target.focus) {{
+                        target.focus({{ preventScroll: true }});
+                        focused = true;
+                    }}
                 }}
-            }});
+                return true;
+            }};
+            var step = function() {{
+                rafId = 0;
+                if (disposed) return;
+                if (!place() && ++attempts < maxAttempts) {{
+                    rafId = requestAnimationFrame(step);
+                }}
+            }};
+            var onResize = function() {{
+                if (!disposed) place();
+            }};
+            var onScroll = function(ev) {{
+                if (disposed) return;
+                var t = ev.target;
+                if (t && t.closest && t.closest('[data-rail-cat-menu]')) return;
+                place();
+            }};
+            window.addEventListener('resize', onResize, {{ passive: true }});
+            document.addEventListener('scroll', onScroll, {{ capture: true, passive: true }});
+            window.__poeRailMenuPosCleanup = function() {{
+                disposed = true;
+                if (rafId) {{
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }}
+                window.removeEventListener('resize', onResize);
+                document.removeEventListener('scroll', onScroll, true);
+            }};
+            rafId = requestAnimationFrame(step);
         }})({trig_json}, {menu_json}, {focus_flag});"
     ));
 }
@@ -312,13 +395,10 @@ pub fn RailCategoryMenu(
             onmouseenter: move |_| on_pointer_enter.call(()),
             onmouseleave: move |_| on_pointer_leave.call(()),
             onkeydown: move |ev| match ev.key() {
-                Key::Escape | Key::ArrowLeft => {
+                Key::Escape | Key::ArrowLeft | Key::Tab => {
                     ev.prevent_default();
                     ev.stop_propagation();
                     on_close.call(true);
-                }
-                Key::Tab => {
-                    on_close.call(false);
                 }
                 Key::ArrowDown => {
                     ev.prevent_default();
@@ -351,6 +431,7 @@ pub fn RailCategoryMenu(
                             button {
                                 r#type: "button",
                                 role: "menuitem",
+                                tabindex: "-1",
                                 class: "sidebar-rail-menu-item",
                                 aria_current: if is_current { Some("page") } else { None },
                                 onclick: move |_| on_select_tool.call(tool),
@@ -380,11 +461,20 @@ mod tests {
     };
 
     #[test]
-    fn sidebar_expanded_nav_stays_expanded_while_mobile_drawer_is_mounted() {
-        assert!(sidebar_shows_expanded_nav(false, false));
-        assert!(!sidebar_shows_expanded_nav(true, false));
-        assert!(sidebar_shows_expanded_nav(true, true));
-        assert!(sidebar_shows_expanded_nav(false, true));
+    fn sidebar_expanded_nav_stays_expanded_on_mobile_and_while_mobile_drawer_is_mounted() {
+        // Desktop viewport: follows persisted `sidebar_collapsed` state.
+        assert!(sidebar_shows_expanded_nav(false, false, false));
+        assert!(!sidebar_shows_expanded_nav(true, false, false));
+
+        // Mobile viewport: never enters desktop collapsed-rail mode even when
+        // `sidebar_collapsed` is true and the slide-over drawer is closed.
+        assert!(sidebar_shows_expanded_nav(true, true, false));
+        assert!(sidebar_shows_expanded_nav(false, true, false));
+        assert!(sidebar_shows_expanded_nav(true, true, true));
+        assert!(sidebar_shows_expanded_nav(false, true, true));
+
+        // Defensive check: mounted mobile drawer always forces expanded nav.
+        assert!(sidebar_shows_expanded_nav(true, false, true));
     }
 
     #[test]

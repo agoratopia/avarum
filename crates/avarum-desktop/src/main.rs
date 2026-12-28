@@ -100,7 +100,8 @@ use crate::ui::primitives::{
 use crate::ui::quick_switcher::{QuickSwitcher, QuickSwitcherAction};
 use crate::ui::sidebar::{
     RAIL_MENU_HOVER_CLOSE_MS, RailCategoryMenu, RailFlyoutState, category_glyph,
-    ensure_tool_category_expanded, focus_rail_trigger, format_rail_flyout_label,
+    cleanup_rail_category_menu_positioning, ensure_tool_category_expanded, focus_rail_trigger,
+    focus_rail_trigger_if_pinned_or_contained, format_rail_flyout_label,
     position_rail_category_menu, rail_category_has_active, rail_menu_id, rail_trigger_id,
     sidebar_group_is_folded, sidebar_shows_expanded_nav,
 };
@@ -795,6 +796,7 @@ fn App() -> Element {
         }
     });
     use_drop(move || {
+        cleanup_rail_category_menu_positioning();
         let _ = dioxus::document::eval(
             "if (window.__poeRailMenuOutsideCleanup) { window.__poeRailMenuOutsideCleanup(); delete window.__poeRailMenuOutsideCleanup; }",
         );
@@ -1002,7 +1004,7 @@ fn App() -> Element {
               document.addEventListener('keydown', function(ev) {
                 if (ev.key === 'Escape' && activeItem) {
                   hideFlyout();
-                  if (!document.getElementById('quick-switcher-dialog') && !document.getElementById('notif-history-drawer')) {
+                  if (!document.getElementById('quick-switcher-dialog') && !document.getElementById('notif-history-drawer') && !document.querySelector('[data-rail-cat-menu]')) {
                     ev.preventDefault();
                     ev.stopPropagation();
                   }
@@ -1829,6 +1831,9 @@ fn App() -> Element {
                 ));
             }
             tool_sig.set(tool);
+            let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+            rail_flyout_hover_gen.set(next_gen);
+            rail_flyout.write().close();
             if *mob_sig.peek() && *is_mobile_nav.peek() {
                 skip_mob_restore.set(true);
             }
@@ -2024,7 +2029,7 @@ fn App() -> Element {
     let mobile_drawer_phase = use_presence(mobile_drawer_open, DEFAULT_EXIT_MS);
     let mobile_drawer_mounted = mobile_drawer_phase.is_mounted() && in_mobile;
     let mobile_drawer_exiting = mobile_drawer_phase.is_exiting() && in_mobile;
-    let show_expanded_nav = sidebar_shows_expanded_nav(collapsed, mobile_drawer_mounted);
+    let show_expanded_nav = sidebar_shows_expanded_nav(collapsed, in_mobile, mobile_drawer_mounted);
     let is_rail = !show_expanded_nav;
     let schedule_rail_hover_close = use_callback(move |()| {
         let hover_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
@@ -2041,7 +2046,16 @@ fn App() -> Element {
             let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
             rail_flyout_hover_gen.set(next_gen);
             rail_flyout.write().close();
+            cleanup_rail_category_menu_positioning();
             let _ = document::eval("if (window.__poeHideRailFlyout) window.__poeHideRailFlyout();");
+        }
+    }));
+    use_effect(use_reactive(&active_tool(), move |_next_tool| {
+        if rail_flyout.peek().open_category().is_some() {
+            let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
+            rail_flyout_hover_gen.set(next_gen);
+            rail_flyout.write().close();
+            cleanup_rail_category_menu_positioning();
         }
     }));
     use_effect(use_reactive(
@@ -2053,9 +2067,11 @@ fn App() -> Element {
         ),
         move |(collapsed_rail, open_cat, _g, focus_seq)| {
             if !collapsed_rail {
+                cleanup_rail_category_menu_positioning();
                 return;
             }
             let Some(cat) = open_cat else {
+                cleanup_rail_category_menu_positioning();
                 return;
             };
             let _ = document::eval("if (window.__poeHideRailFlyout) window.__poeHideRailFlyout();");
@@ -2396,12 +2412,12 @@ fn App() -> Element {
                         sidebar_open_mobile.set(false);
                         return;
                     }
-                    let open_cat = rail_flyout.peek().open_category();
-                    if let Some(open_cat) = open_cat {
+                    let flyout_state = *rail_flyout.peek();
+                    if let Some(open_cat) = flyout_state.open_category() {
                         let next_gen = rail_flyout_hover_gen.peek().wrapping_add(1);
                         rail_flyout_hover_gen.set(next_gen);
                         rail_flyout.write().close();
-                        focus_rail_trigger(open_cat);
+                        focus_rail_trigger_if_pinned_or_contained(open_cat, flyout_state.is_pinned());
                         return;
                     }
                     if *detail_pane_open_count.peek() > 0 {
