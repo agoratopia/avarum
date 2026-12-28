@@ -129,7 +129,7 @@ pub fn Poe2CraftInspectorStrip(
                     div { class: "flex flex-wrap items-center justify-between gap-2 px-3 py-2",
                         button {
                             r#type: "button",
-                            class: "flex min-w-0 items-center gap-2 text-left hover:text-value focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-bronze",
+                            class: "flex min-w-0 items-center gap-2 text-left hover:text-value focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus",
                             aria_expanded: "{is_open}",
                             onclick: move |_| expanded.set(!is_open),
                             Glyph {

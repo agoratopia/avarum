@@ -1416,7 +1416,7 @@ pub fn WatchlistView(
                                             button {
                                                 id: "wl-row-{row_idx}",
                                                 r#type: "button",
-                                                class: "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                class: "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                 aria_pressed: is_open.to_string(),
                                                 onclick: {
                                                     let id = rule.id;

@@ -1,9 +1,10 @@
 //! In-app **Settings -> About & Licenses** panel and embedded legal notices.
 //!
 //! Embeds the GNU General Public License v3.0, verbatim SIL OFL 1.1 font
-//! licenses (`Alegreya-LICENSE.txt`, `IBMPlex-LICENSE.txt`), the Path of
-//! Building Community MIT notice, and MPL-2.0 §3.2/§3.3 source links directly
-//! inside `avarum.exe` so standalone binaries always carry readable attribution.
+//! licenses (`Marcellus-LICENSE.txt`, `InstrumentSans-LICENSE.txt`,
+//! `IBMPlex-LICENSE.txt`), the Path of Building Community MIT notice, and
+//! MPL-2.0 §3.2/§3.3 source links directly inside `avarum.exe` so standalone
+//! binaries always carry readable attribution.
 
 use dioxus::prelude::*;
 
@@ -19,10 +20,14 @@ pub const GPL_V3_SUMMARY: &str = "Copyright (c) 2026 agoratopia. Provided with n
 /// Verbatim GNU General Public License v3.0 text embedded in the binary.
 pub const APP_LICENSE_TEXT: &str = include_str!("../../../../LICENSE");
 
-/// Verbatim SIL OFL 1.1 license text for Alegreya & Alegreya SC.
-pub const ALEGREYA_LICENSE_TEXT: &str = include_str!("../../assets/fonts/Alegreya-LICENSE.txt");
+/// Verbatim SIL OFL 1.1 license text for Marcellus SC.
+pub const MARCELLUS_LICENSE_TEXT: &str = include_str!("../../assets/fonts/Marcellus-LICENSE.txt");
 
-/// Verbatim SIL OFL 1.1 license text for IBM Plex Sans & IBM Plex Mono.
+/// Verbatim SIL OFL 1.1 license text for Instrument Sans.
+pub const INSTRUMENT_SANS_LICENSE_TEXT: &str =
+    include_str!("../../assets/fonts/InstrumentSans-LICENSE.txt");
+
+/// Verbatim SIL OFL 1.1 license text for IBM Plex Mono.
 pub const IBM_PLEX_LICENSE_TEXT: &str = include_str!("../../assets/fonts/IBMPlex-LICENSE.txt");
 
 /// Verbatim Path of Building Community MIT license notice (`PathOfBuilding` and
@@ -52,15 +57,16 @@ SOFTWARE.";
 /// strips source CSS comments.
 pub const EMBEDDED_FONT_LICENSE_HEADER: &str = "\
 /*! Bundled fonts (SIL Open Font License 1.1):
- * Alegreya & Alegreya SC: Copyright 2011 The Alegreya Project Authors (https://github.com/huertatipografica/Alegreya)
- * IBM Plex Sans & IBM Plex Mono: Copyright (c) 2017 IBM Corp. with Reserved Font Name \"Plex\"
+ * Marcellus SC: Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Names \"Marcellus\"
+ * Instrument Sans: Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+ * IBM Plex Mono: Copyright (c) 2017 IBM Corp. with Reserved Font Name \"Plex\"
  * Full verbatim SIL OFL 1.1 texts are embedded in avarum.exe under Settings -> About & Licenses.
  */\n";
 
-/// SIL OFL 1.1 header prepended to the auxiliary overlay stylesheet (IBM Plex Sans only).
+/// SIL OFL 1.1 header prepended to the auxiliary overlay stylesheet (Instrument Sans only).
 pub const EMBEDDED_AUXILIARY_FONT_LICENSE_HEADER: &str = "\
 /*! Bundled font (SIL Open Font License 1.1):
- * IBM Plex Sans: Copyright (c) 2017 IBM Corp. with Reserved Font Name \"Plex\"
+ * Instrument Sans: Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
  * Full verbatim SIL OFL 1.1 text is embedded in avarum.exe under Settings -> About & Licenses.
  */\n";
 
@@ -128,7 +134,8 @@ pub const MPL_CRATES: &[MplCrateNotice] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LicenseDisclosure {
     GplV3,
-    Alegreya,
+    Marcellus,
+    InstrumentSans,
     IbmPlex,
     PobMit,
 }
@@ -162,7 +169,8 @@ pub fn AboutLicensesPanel() -> Element {
 
     let version = env!("CARGO_PKG_VERSION");
     let gpl_open = open_license() == Some(LicenseDisclosure::GplV3);
-    let alegreya_open = open_license() == Some(LicenseDisclosure::Alegreya);
+    let marcellus_open = open_license() == Some(LicenseDisclosure::Marcellus);
+    let instrument_open = open_license() == Some(LicenseDisclosure::InstrumentSans);
     let ibm_plex_open = open_license() == Some(LicenseDisclosure::IbmPlex);
     let pob_open = open_license() == Some(LicenseDisclosure::PobMit);
 
@@ -233,38 +241,69 @@ pub fn AboutLicensesPanel() -> Element {
                 div {
                     div { class: "settings-row",
                         div { class: "min-w-0 max-w-[70ch] space-y-0.5",
-                            div { class: "text-sm font-medium text-value", "Alegreya & Alegreya SC" }
+                            div { class: "text-sm font-medium text-value", "Marcellus SC" }
                             div { class: "text-xs text-muted",
-                                "Copyright 2011 The Alegreya Project Authors · AlegreyaSC-Regular, Alegreya-Roman, Alegreya-Italic"
+                                "Copyright (c) 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI) · Reserved Font Name \"Marcellus\" (unmodified upstream .ttf)"
                             }
                         }
                         button {
                             r#type: "button",
                             class: "btn-ghost btn-sm shrink-0",
-                            aria_expanded: alegreya_open.to_string(),
-                            aria_controls: "license-text-alegreya",
-                            onclick: move |_| toggle_license(LicenseDisclosure::Alegreya),
-                            span { if alegreya_open { "Hide OFL 1.1" } else { "View OFL 1.1" } }
+                            aria_expanded: marcellus_open.to_string(),
+                            aria_controls: "license-text-marcellus",
+                            onclick: move |_| toggle_license(LicenseDisclosure::Marcellus),
+                            span { if marcellus_open { "Hide OFL 1.1" } else { "View OFL 1.1" } }
                             Glyph {
                                 kind: GlyphKind::ChevronDown,
                                 size: 12,
-                                class: disclosure_chevron_class(alegreya_open).to_owned(),
+                                class: disclosure_chevron_class(marcellus_open).to_owned(),
                             }
                         }
                     }
-                    if alegreya_open {
+                    if marcellus_open {
                         div {
-                            id: "license-text-alegreya",
+                            id: "license-text-marcellus",
                             class: "border-b border-line px-4 py-3",
                             pre { class: "well max-h-72 overflow-y-auto whitespace-pre-wrap p-3.5 font-mono text-xs leading-relaxed text-body select-text",
-                                "{ALEGREYA_LICENSE_TEXT}"
+                                "{MARCELLUS_LICENSE_TEXT}"
                             }
                         }
                     }
 
                     div { class: "settings-row",
                         div { class: "min-w-0 max-w-[70ch] space-y-0.5",
-                            div { class: "text-sm font-medium text-value", "IBM Plex Sans & IBM Plex Mono" }
+                            div { class: "text-sm font-medium text-value", "Instrument Sans" }
+                            div { class: "text-xs text-muted",
+                                "Copyright 2022 The Instrument Sans Project Authors · variable 400-700 (latin, latin-ext)"
+                            }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "btn-ghost btn-sm shrink-0",
+                            aria_expanded: instrument_open.to_string(),
+                            aria_controls: "license-text-instrument-sans",
+                            onclick: move |_| toggle_license(LicenseDisclosure::InstrumentSans),
+                            span { if instrument_open { "Hide OFL 1.1" } else { "View OFL 1.1" } }
+                            Glyph {
+                                kind: GlyphKind::ChevronDown,
+                                size: 12,
+                                class: disclosure_chevron_class(instrument_open).to_owned(),
+                            }
+                        }
+                    }
+                    if instrument_open {
+                        div {
+                            id: "license-text-instrument-sans",
+                            class: "border-b border-line px-4 py-3",
+                            pre { class: "well max-h-72 overflow-y-auto whitespace-pre-wrap p-3.5 font-mono text-xs leading-relaxed text-body select-text",
+                                "{INSTRUMENT_SANS_LICENSE_TEXT}"
+                            }
+                        }
+                    }
+
+                    div { class: "settings-row",
+                        div { class: "min-w-0 max-w-[70ch] space-y-0.5",
+                            div { class: "text-sm font-medium text-value", "IBM Plex Mono" }
                             div { class: "text-xs text-muted",
                                 "Copyright © 2017 IBM Corp. · Reserved Font Name \"Plex\" (unmodified upstream .woff2)"
                             }
@@ -426,9 +465,17 @@ mod tests {
 
     #[test]
     fn embedded_font_licenses_contain_verbatim_ofl_and_copyrights() {
-        assert!(ALEGREYA_LICENSE_TEXT.contains("Copyright 2011 The Alegreya Project Authors"));
-        assert!(ALEGREYA_LICENSE_TEXT.contains("SIL OPEN FONT LICENSE Version 1.1"));
-        assert!(ALEGREYA_LICENSE_TEXT.contains("PERMISSION & CONDITIONS"));
+        assert!(MARCELLUS_LICENSE_TEXT.contains("Brian J. Bonislawsky DBA Astigmatic"));
+        assert!(MARCELLUS_LICENSE_TEXT.contains("Reserved Font Names \"Marcellus\""));
+        assert!(MARCELLUS_LICENSE_TEXT.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        assert!(MARCELLUS_LICENSE_TEXT.contains("PERMISSION & CONDITIONS"));
+
+        assert!(
+            INSTRUMENT_SANS_LICENSE_TEXT
+                .contains("Copyright 2022 The Instrument Sans Project Authors")
+        );
+        assert!(INSTRUMENT_SANS_LICENSE_TEXT.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        assert!(INSTRUMENT_SANS_LICENSE_TEXT.contains("PERMISSION & CONDITIONS"));
 
         assert!(
             IBM_PLEX_LICENSE_TEXT
@@ -484,10 +531,12 @@ mod tests {
         const THIRD_PARTY_NOTICES_TEXT: &str = include_str!("../../../../THIRD_PARTY_NOTICES.md");
         let normalize = |s: &str| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
         let notices = normalize(THIRD_PARTY_NOTICES_TEXT);
-        let alegreya = normalize(ALEGREYA_LICENSE_TEXT);
+        let marcellus = normalize(MARCELLUS_LICENSE_TEXT);
+        let instrument = normalize(INSTRUMENT_SANS_LICENSE_TEXT);
         let ibm_plex = normalize(IBM_PLEX_LICENSE_TEXT);
         let pob_mit = normalize(POB_MIT_LICENSE_TEXT);
-        assert!(notices.contains(alegreya.trim()));
+        assert!(notices.contains(marcellus.trim()));
+        assert!(notices.contains(instrument.trim()));
         assert!(notices.contains(ibm_plex.trim()));
         assert!(notices.contains(pob_mit.trim()));
         assert!(notices.contains("Reserved Font Name"));

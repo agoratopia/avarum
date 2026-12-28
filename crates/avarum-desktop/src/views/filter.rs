@@ -1045,7 +1045,7 @@ fn FilterHeaderBar(
                 if let Some(nudge) = area_nudge {
                     button {
                         r#type: "button",
-                        class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-bronze-hi",
+                        class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
                         title: "{nudge.tooltip}",
                         onclick: move |_| {
                             let _ = dioxus::document::eval(
@@ -1547,9 +1547,9 @@ fn ThresholdField(
             label { r#for: "{id}", class: "label-sc", "{label}" }
             div {
                 class: if has_error {
-                    "field field-error flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-bronze-hi"
+                    "field field-error flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-focus"
                 } else {
-                    "field flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-bronze-hi"
+                    "field flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-focus"
                 },
                 input {
                     id: "{id}",

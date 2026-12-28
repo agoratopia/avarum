@@ -2039,7 +2039,7 @@ pub fn ProfileBarChart(
     rsx! {
         div { class: "chart-interactive space-y-2",
             div {
-                class: "well p-2.5 space-y-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                class: "well p-2.5 space-y-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                 tabindex: "0",
                 role: "group",
                 aria_label: if is_weekly {

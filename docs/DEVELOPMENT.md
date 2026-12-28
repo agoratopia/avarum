@@ -89,10 +89,14 @@ cargo test --workspace
 
 ## Bundled Fonts & Third-Party Crates
 
-- Alegreya and Alegreya SC (`crates/avarum-desktop/assets/fonts/Alegreya*.woff2`)
-  are bundled under [SIL OFL 1.1](../crates/avarum-desktop/assets/fonts/Alegreya-LICENSE.txt).
-- IBM Plex Sans and IBM Plex Mono (`crates/avarum-desktop/assets/fonts/IBMPlex*.woff2`)
-  are bundled unmodified under [SIL OFL 1.1](../crates/avarum-desktop/assets/fonts/IBMPlex-LICENSE.txt)
+- Marcellus SC (`crates/avarum-desktop/assets/fonts/MarcellusSC-Regular.ttf`)
+  is bundled unmodified under [SIL OFL 1.1](../crates/avarum-desktop/assets/fonts/Marcellus-LICENSE.txt)
+  with Reserved Font Name `"Marcellus"`. Do not subset, convert, or modify
+  `MarcellusSC-Regular.ttf` without renaming.
+- Instrument Sans (`crates/avarum-desktop/assets/fonts/instrument-sans-*.woff2`)
+  is bundled under [SIL OFL 1.1](../crates/avarum-desktop/assets/fonts/InstrumentSans-LICENSE.txt).
+- IBM Plex Mono (`crates/avarum-desktop/assets/fonts/IBMPlexMono-Regular.woff2`)
+  is bundled unmodified under [SIL OFL 1.1](../crates/avarum-desktop/assets/fonts/IBMPlex-LICENSE.txt)
   with Reserved Font Name `"Plex"`. Do not subset or modify `IBMPlex*.woff2`
   without renaming.
 - Transitive MPL-2.0 crates (`option-ext`, `cssparser`, `cssparser-macros`,

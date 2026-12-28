@@ -708,9 +708,9 @@ pub fn RarityHeader(
         ""
     };
     let title_cls = if compact {
-        "font-display text-base leading-5 tracking-wider truncate"
+        "font-nums text-[15px] font-semibold leading-5 tracking-[0.005em] truncate"
     } else {
-        "font-display text-lg leading-6 tracking-wider truncate"
+        "font-nums text-base font-semibold leading-6 tracking-[0.005em] truncate"
     };
     let (icon_box_cls, icon_px) = if narrow {
         (
@@ -1411,7 +1411,7 @@ pub fn PriceHistogramSvg(
 
     rsx! {
         div {
-            class: "well comp-swap-fade pt-1.5 pb-1.5 space-y-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+            class: "well comp-swap-fade pt-1.5 pb-1.5 space-y-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
             tabindex: "0",
             role: "group",
             aria_label: "Live listing price distribution. Use Left and Right arrows to inspect price buckets.",
@@ -1843,7 +1843,7 @@ pub fn UnidIdWorthStrip(
 
             let btn_cls = if can_expand {
                 format!(
-                    "flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-fast hover:bg-control/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi {pad_cls}"
+                    "flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-fast hover:bg-control/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus {pad_cls}"
                 )
             } else {
                 format!("flex w-full items-center justify-between gap-2 text-left {pad_cls}")
@@ -2753,7 +2753,7 @@ pub fn ModFilterDeck(
                                     aria_label: "{m.label}",
                                     disabled: !can_toggle,
                                     class: if can_toggle {
-                                        "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi"
+                                        "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
                                     } else {
                                         "flex min-w-0 flex-1 self-stretch cursor-default items-start gap-2 py-2 {pad_l} pr-2 text-left"
                                     },
@@ -3510,7 +3510,7 @@ pub fn ModFilterDeck(
                                                 role: "checkbox",
                                                 aria_checked: active.to_string(),
                                                 aria_label: "{row_label}",
-                                                class: "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                class: "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                 onclick: move |_| {
                                                     let mut next = filters_sig.peek().clone();
                                                     let (lo, hi) = next.equipment_bounds(kind);
@@ -3655,7 +3655,7 @@ pub fn ModFilterDeck(
                                                 aria_label: "{pm.label}",
                                                 disabled: !can_toggle,
                                                 class: if can_toggle {
-                                                    "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi"
+                                                    "flex min-w-0 flex-1 self-stretch cursor-pointer items-start gap-2 py-2 {pad_l} pr-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
                                                 } else {
                                                     "flex min-w-0 flex-1 self-stretch cursor-default items-start gap-2 py-2 {pad_l} pr-2 text-left"
                                                 },
@@ -5316,7 +5316,7 @@ pub fn ListingsTape(
                                                     button {
                                                         r#type: "button",
                                                         "data-listing-trigger": "true",
-                                                        class: "w-full cursor-pointer rounded-xs text-right focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                        class: "w-full cursor-pointer rounded-xs text-right focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                         aria_label: "Inspect listing at {price_txt}",
                                                         aria_pressed: is_comp_locked.to_string(),
                                                         onfocus: move |_| {

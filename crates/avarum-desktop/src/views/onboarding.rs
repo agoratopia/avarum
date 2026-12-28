@@ -647,9 +647,9 @@ pub fn OnboardingView(
                 }
             }
 
-            footer { class: "font-body shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-6 py-2 text-xs text-muted",
+            footer { class: "app-footer font-body shrink-0 flex flex-wrap items-center justify-between gap-2 px-6 py-2 text-xs text-muted",
                 span { "{GGG_NON_AFFILIATION_NOTICE}" }
-                span { "Alegreya by Huerta Tipográfica · IBM Plex" }
+                span { "Marcellus SC · Instrument Sans · IBM Plex Mono" }
             }
         }
     }

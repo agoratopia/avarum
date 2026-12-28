@@ -32,7 +32,7 @@ Tests must remain offline and deterministic using local fixtures under `fixtures
 ## Licensing and fonts
 
 - Avarum is licensed under GPL-3.0-only (see [LICENSE](LICENSE)).
-- Do not add proprietary Path of Exile font files (such as Fontin); Avarum bundles SIL OFL 1.1 Alegreya and IBM Plex fonts (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- Do not add proprietary Path of Exile font files (such as Fontin); Avarum bundles SIL OFL 1.1 Marcellus SC, Instrument Sans, and IBM Plex Mono fonts (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Security and conduct
 
