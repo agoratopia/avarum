@@ -249,10 +249,9 @@
   --face-num: "Instrument Sans", system-ui, sans-serif;
   --face-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  /* 4-token subtle Z-depth ladder (recessed wells, titlebar, docked pane, popovers). */
+  /* 3-token subtle Z-depth ladder (recessed wells, docked pane, popovers). */
   --scrim: rgb(0 0 0 / 0.55);
   --shadow-recess: inset 0 2px 10px rgb(0 0 0 / 0.68), inset 0 1px 0 rgb(0 0 0 / 0.7);
-  --shadow-titlebar: 0 3px 14px rgb(0 0 0 / 0.50);
   --shadow-pane: -14px 0 36px rgb(0 0 0 / 0.64), -1px 0 0 rgb(0 0 0 / 0.7);
   --shadow-popover: 0 16px 40px rgb(0 0 0 / 0.65),
     0 0 0 1px var(--hairline-control);

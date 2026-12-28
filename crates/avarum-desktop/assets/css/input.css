@@ -2263,8 +2263,7 @@
     border-bottom: 1px solid var(--titlebar-seam);
     box-shadow:
       inset 0 1px 0 var(--titlebar-specular),
-      inset 0 -1px 0 var(--engraved-highlight),
-      var(--shadow-titlebar);
+      inset 0 -1px 0 var(--engraved-highlight);
   }
 
   .titlebar-action,
@@ -3611,6 +3610,63 @@
   .sidebar-shell .nav-item {
     padding: 0 10px 0 11px;
     overflow: hidden;
+  }
+
+  .sidebar-nav-list {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .sidebar-nav-list::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    width: var(--ind-w, 0px);
+    height: var(--ind-h, 30px);
+    border-radius: 3px;
+    border: 1px solid var(--line-strong);
+    background-color: var(--bg-nav-active);
+    box-shadow: var(--nav-active-shadow);
+    pointer-events: none;
+    z-index: -1;
+    opacity: 0;
+    transform: translate3d(var(--ind-x, 0px), var(--ind-y, 0px), 0);
+  }
+
+  .sidebar-nav-list[data-ind-ready="true"]::before {
+    opacity: 1;
+  }
+
+  .sidebar-nav-list[data-ind-ready="true"][data-ind-anim="true"]::before {
+    transition:
+      transform var(--dur-base) var(--ease-out),
+      width var(--dur-base) var(--ease-out),
+      height var(--dur-base) var(--ease-out);
+  }
+
+  .sidebar-nav-list .nav-item {
+    position: relative;
+    z-index: 1;
+  }
+
+  .sidebar-nav-list[data-ind-ready="true"] .nav-item[aria-current="page"],
+  .sidebar-nav-list[data-ind-ready="true"] .nav-item[aria-current="page"]:hover:not(:disabled) {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--text-title);
+  }
+
+  .sidebar-nav-list[data-ind-ready="true"] .nav-item[aria-current="page"]:active:not(:disabled) {
+    background-color: var(--bg-sunken);
+    border-color: var(--line-strong);
+    box-shadow: none;
+  }
+
+  .sidebar-group-body[data-folded="true"] .nav-item[aria-current="page"] {
+    transition: none;
   }
 
   .sidebar-label {
@@ -5402,7 +5458,8 @@
 
   .seg[data-ind-ready="true"][data-ind-anim="true"]::before,
   .settings-tablist[data-ind-ready="true"][data-ind-anim="true"]::after,
-  .quick-switcher-list[data-ind-ready="true"][data-ind-anim="true"]::before {
+  .quick-switcher-list[data-ind-ready="true"][data-ind-anim="true"]::before,
+  .sidebar-nav-list[data-ind-ready="true"][data-ind-anim="true"]::before {
     transition: none;
   }
 
