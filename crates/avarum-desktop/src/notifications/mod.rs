@@ -1672,6 +1672,20 @@ impl NotificationChannel {
     pub fn sender(&self) -> NotificationSender {
         self.sender.clone()
     }
+
+    /// Drains all emitted [`NotificationRequest`] items queued on this channel for tests.
+    #[cfg(test)]
+    pub fn drain_emitted(&self) -> Vec<NotificationRequest> {
+        let mut out = Vec::new();
+        if let Some(rx) = self.rx.borrow_mut().as_mut() {
+            while let Ok(cmd) = rx.try_recv() {
+                if let NotificationCommand::Emit(req) = cmd {
+                    out.push(*req);
+                }
+            }
+        }
+        out
+    }
 }
 
 impl Default for NotificationChannel {

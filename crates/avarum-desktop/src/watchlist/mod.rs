@@ -567,21 +567,24 @@ fn load_scoped_watchlist(
     .map_err(|e| e.user_message(Some(StoreKind::Watchlist)))
 }
 
-fn load_initial_watchlist(
+/// Loads the initial scoped watchlist store, emitting a startup toast only for store-specific errors.
+pub(crate) fn load_initial_watchlist(
     db_ctx: &DesktopDbContext,
     game: Game,
     league: Option<&str>,
     notif_sender: &NotificationSender,
 ) -> (WatchlistStore, Option<String>) {
     if let Some(msg) = db_ctx.startup_error_for(StoreKind::Watchlist) {
-        notif_sender.emit(
-            NotificationRequest::click_through(
-                NotificationCategory::System,
-                NotificationSeverity::Warning,
-                "Could not load watchlist",
-            )
-            .with_summary(msg.clone()),
-        );
+        if db_ctx.init_error.is_none() {
+            notif_sender.emit(
+                NotificationRequest::click_through(
+                    NotificationCategory::System,
+                    NotificationSeverity::Warning,
+                    "Could not load watchlist",
+                )
+                .with_summary(msg.clone()),
+            );
+        }
         return (WatchlistStore::default(), Some(msg));
     }
     match &db_ctx.db {

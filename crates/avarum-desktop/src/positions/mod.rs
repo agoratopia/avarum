@@ -638,21 +638,24 @@ fn load_scoped_positions(
     .map_err(|e| e.user_message(Some(StoreKind::Positions)))
 }
 
-fn load_initial_positions(
+/// Loads the initial scoped positions store, emitting a startup toast only for store-specific errors.
+pub(crate) fn load_initial_positions(
     db_ctx: &DesktopDbContext,
     game: Game,
     league: Option<&str>,
     notif_sender: &NotificationSender,
 ) -> (PositionsStore, Option<String>) {
     if let Some(msg) = db_ctx.startup_error_for(StoreKind::Positions) {
-        notif_sender.emit(
-            NotificationRequest::click_through(
-                NotificationCategory::System,
-                NotificationSeverity::Warning,
-                "Could not load positions",
-            )
-            .with_summary(msg.clone()),
-        );
+        if db_ctx.init_error.is_none() {
+            notif_sender.emit(
+                NotificationRequest::click_through(
+                    NotificationCategory::System,
+                    NotificationSeverity::Warning,
+                    "Could not load positions",
+                )
+                .with_summary(msg.clone()),
+            );
+        }
         return (PositionsStore::default(), Some(msg));
     }
     match &db_ctx.db {
