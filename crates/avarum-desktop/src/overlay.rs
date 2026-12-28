@@ -4969,8 +4969,9 @@ fn OverlayBody(
     let mut cooldown_secs = use_signal(|| initial_cooldown);
     let mut fetch_cooldown_secs = use_signal(|| initial_fetch_cd);
     let mut cooldown_task = use_signal(|| Option::<Task>::None);
-    let mut live_announcement = use_signal(String::new);
-    let mut was_cooling = use_signal(|| initial_cooldown > 0 || initial_fetch_cd > 0);
+    let mut search_announcement = use_signal(String::new);
+    let mut cooldown_announcement = use_signal(String::new);
+    let mut was_cooling = use_signal(|| initial_cooldown.max(initial_fetch_cd) > 0);
     let save_cache = {
         let caches_save = caches.clone();
         move |seq: u64, cache: OverlayItemCache| {
@@ -5087,10 +5088,10 @@ fn OverlayBody(
 
     use_effect(move || {
         let q = queued_secs();
-        let cd = cooldown_secs();
+        let cd = cooldown_secs().max(fetch_cooldown_secs());
         let prev = *was_cooling.peek();
         if let Some(msg) = format_overlay_cooldown_announcement(q, cd, prev) {
-            live_announcement.set(msg);
+            cooldown_announcement.set(msg);
         }
         let now_cooling = q.is_some() || cd > 0;
         if now_cooling != prev {
@@ -5145,9 +5146,12 @@ fn OverlayBody(
         searching.set(false);
         loading_more.set(false);
         loading_more_queued_secs.set(None);
+        search_announcement.set(String::new());
+        cooldown_announcement.set(String::new());
     }
 
     if *loaded_seq.peek() != req.seq {
+        search_announcement.set(String::new());
         hide_comp_drawer.call(false);
         if let Some(prev) = search_task.write().take() {
             prev.cancel();
@@ -5383,6 +5387,7 @@ fn OverlayBody(
         search_error.set(None);
         if debounce_ms == 0 {
             pending_search_filters.set(None);
+            search_announcement.set(String::new());
             searching.set(true);
         } else {
             searching.set(false);
@@ -5431,6 +5436,7 @@ fn OverlayBody(
                     sync_cooldowns.call(());
                     return;
                 }
+                search_announcement.set(String::new());
                 searching.set(true);
             }
             let res = tc
@@ -5451,6 +5457,7 @@ fn OverlayBody(
                             }
                             TradeRequestStatus::Running => {
                                 queued_secs.set(None);
+                                search_announcement.set(String::new());
                                 searching.set(true);
                             }
                         }
@@ -5495,6 +5502,7 @@ fn OverlayBody(
                                                 }
                                                 TradeRequestStatus::Running => {
                                                     queued_secs.set(None);
+                                                    search_announcement.set(String::new());
                                                     searching.set(true);
                                                 }
                                             }
@@ -5543,7 +5551,7 @@ fn OverlayBody(
                         |i| i.response().base_unit.clone(),
                     );
                     let live_div = idx.as_deref().and_then(|i| i.response().divine_rate);
-                    live_announcement.set(format_overlay_search_announcement(
+                    search_announcement.set(format_overlay_search_announcement(
                         final_res.total,
                         final_res.summary.median_base,
                         final_res
@@ -6609,7 +6617,14 @@ fn OverlayBody(
             role: "status",
             aria_live: "polite",
             aria_atomic: "true",
-            "{live_announcement}"
+            "{search_announcement}"
+        }
+        span {
+            class: "sr-only",
+            role: "status",
+            aria_live: "polite",
+            aria_atomic: "true",
+            "{cooldown_announcement}"
         }
         // Glance valuation band
         div {

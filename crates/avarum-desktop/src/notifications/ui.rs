@@ -298,13 +298,13 @@ fn HistoryRow(
                             r#type: "button",
                             disabled: exiting,
                             class: "block w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
-                            aria_label: "Mark {req.title} as read",
                             onclick: move |_| {
                                 if !exiting {
                                     onread.call(id);
                                 }
                             },
-                            div { class: "flex items-baseline justify-between gap-2",
+                            span { class: "sr-only", "Mark as read: " }
+                            span { class: "flex items-baseline justify-between gap-2",
                                 span { class: "font-nums truncate text-[13px] font-medium leading-[18px] text-value",
                                     "{req.title}"
                                 }
@@ -315,7 +315,7 @@ fn HistoryRow(
                                 }
                             }
                             if let Some(ref summary) = req.summary {
-                                div { class: "font-nums mt-0.5 truncate text-xs leading-4 text-muted",
+                                span { class: "block font-nums mt-0.5 truncate text-xs leading-4 text-muted",
                                     "{summary}"
                                 }
                             }

@@ -1061,7 +1061,16 @@ fn CardDetailPane(
                     }
                 } else {
                     div { class: "flex items-center justify-between gap-3 py-1",
-                        span { class: "label-sc", "{profit_label}" }
+                        span { class: "label-sc",
+                            if let Some(tip) = market_jargon_tip(profit_label) {
+                                Tip {
+                                    label: profit_label.to_owned(),
+                                    detail: tip.to_owned(),
+                                }
+                            } else {
+                                "{profit_label}"
+                            }
+                        }
                         span { class: "tag tag-warn",
                             Glyph { kind: GlyphKind::Warn, size: 11 }
                             if applied_budget.is_some_and(|b| row.entry > b) {

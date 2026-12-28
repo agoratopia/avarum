@@ -1264,7 +1264,6 @@ pub fn histogram_median_bucket_index(
 ///
 /// Prefers the populated bucket containing `median`, falling back to the peak-count
 /// bucket and finally index `0`.
-#[cfg(test)]
 pub fn default_histogram_inspect_index(
     buckets: &[HistogramBucket],
     median: Option<f64>,
@@ -1387,6 +1386,7 @@ pub fn PriceHistogramSvg(
     let max_count = buckets.iter().map(|b| b.count).max().unwrap_or(1).max(1);
     let median = summary.median_base;
     let median_idx = histogram_median_bucket_index(&buckets, median);
+    let default_idx = default_histogram_inspect_index(&buckets, median);
     let scope_key = (
         bucket_count,
         max_count,
@@ -1417,6 +1417,7 @@ pub fn PriceHistogramSvg(
     let pad_cls = if compact { "px-2" } else { "px-3" };
 
     let inspected = active_idx().filter(|&i| i < bucket_count);
+    let roving_idx = inspected.or(default_idx).unwrap_or(0);
     let inspected_tip = inspected.map(|i| {
         let b = &buckets[i];
         let tip = format_histogram_range_tooltip(
@@ -1429,21 +1430,12 @@ pub fn PriceHistogramSvg(
         let is_med = median_idx == Some(i);
         (i, tip, is_med)
     });
-    let live_readout = if kbd_focused() {
-        inspected_tip
-            .as_ref()
-            .map_or_else(String::new, |(i, tip, is_med)| {
-                format_histogram_bar_aria_label(*i, bucket_count, tip, *is_med)
-            })
-    } else {
-        String::new()
-    };
 
     rsx! {
         div {
             class: "well comp-swap-fade pt-1.5 pb-1.5 space-y-1",
             role: "group",
-            aria_label: "Live listing price distribution, peak {max_count} listings",
+            aria_label: "Live listing price distribution, peak {max_count} listings. Use Left and Right arrows to move across buckets.",
             onmouseleave: move |_| {
                 if !*kbd_focused.peek() {
                     active_idx.set(None);
@@ -1457,13 +1449,6 @@ pub fn PriceHistogramSvg(
                     span { class: "truncate", "" }
                 }
                 span { class: "shrink-0", "Peak {max_count}" }
-            }
-            span {
-                class: "sr-only",
-                role: "status",
-                aria_live: "polite",
-                aria_atomic: "true",
-                "{live_readout}"
             }
             div {
                 class: "flex w-full items-end gap-[2px] {pad_cls}",
@@ -1489,7 +1474,7 @@ pub fn PriceHistogramSvg(
                                 key: "hb-{idx}",
                                 id: "{bar_id}",
                                 class: "histo-bar-hit",
-                                tabindex: "0",
+                                tabindex: if idx == roving_idx { "0" } else { "-1" },
                                 role: "button",
                                 aria_label: "{bar_aria}",
                                 aria_pressed: is_active.to_string(),
@@ -4880,8 +4865,7 @@ fn focus_listing_row(listing_id: &str) {
             const esc = (window.CSS && CSS.escape) ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
             const row = document.querySelector('tr[data-listing-id="' + esc + '"]');
             if (row) {{
-                const trig = row.querySelector('[data-listing-trigger="true"]');
-                (trig || row).focus();
+                row.focus();
             }}
         }})({id_json});"#
     );
@@ -5302,11 +5286,8 @@ pub fn ListingsTape(
                                             key: "{listing.id}",
                                             class: "{row_cls}",
                                             tabindex: interactive_row.then_some("0"),
-                                            aria_label: interactive_row
-                                                .then(|| format!("Inspect listing at {price_txt}")),
-                                            aria_selected: on_lock_listing
-                                                .is_some()
-                                                .then(|| is_comp_locked.to_string()),
+                                            aria_current: (on_lock_listing.is_some() && is_comp_locked)
+                                                .then_some("true"),
                                             "data-listing-id": "{listing.id}",
                                             "data-comp-lit": "false",
                                             "data-comp-locked": is_comp_locked.to_string(),
@@ -5372,7 +5353,11 @@ pub fn ListingsTape(
                                                 }
                                             },
                                             onkeydown: move |ev| {
-                                                if !interactive_row {
+                                                if !interactive_row
+                                                    || ev.modifiers().alt()
+                                                    || ev.modifiers().ctrl()
+                                                    || ev.modifiers().meta()
+                                                {
                                                     return;
                                                 }
                                                 let key = ev.key();
