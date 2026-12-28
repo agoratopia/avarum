@@ -854,9 +854,40 @@ impl FlipsStore {
         entry.map_secs = entry.map_secs.saturating_add(map_delta);
     }
 
-    /// Resets accumulated hideout/map time counters for `(game, realm, league)`.
-    pub fn reset_scope_time(&mut self, game: Game, realm: Realm, league: &str) {
-        self.time_by_scope.remove(&scope_key(game, realm, league));
+    /// Resets accumulated hideout/map time counters for `(game, realm, league)`,
+    /// returning the prior counters for undo support.
+    pub fn reset_scope_time(&mut self, game: Game, realm: Realm, league: &str) -> ScopeTimeLedger {
+        self.time_by_scope
+            .remove(&scope_key(game, realm, league))
+            .unwrap_or_default()
+    }
+
+    /// Restores previously captured hideout/map time counters for `(game, realm, league)`,
+    /// preserving any active seconds accumulated since the reset.
+    pub fn restore_scope_time(
+        &mut self,
+        game: Game,
+        realm: Realm,
+        league: &str,
+        prior: ScopeTimeLedger,
+    ) {
+        self.add_scope_seconds(game, realm, league, prior.hideout_secs, prior.map_secs);
+    }
+
+    /// Sets the accumulated hideout/map time counters for `(game, realm, league)` directly.
+    pub fn set_scope_time(
+        &mut self,
+        game: Game,
+        realm: Realm,
+        league: &str,
+        time: ScopeTimeLedger,
+    ) {
+        let key = scope_key(game, realm, league);
+        if time.hideout_secs == 0 && time.map_secs == 0 {
+            self.time_by_scope.remove(&key);
+        } else {
+            self.time_by_scope.insert(key, time);
+        }
     }
 
     /// Lists entries matching `(game, realm, league)`.
@@ -1254,5 +1285,40 @@ mod tests {
         store.restore_flip(removed);
         assert_eq!(store.entries.len(), 1);
         assert_eq!(store.entries[0].id, id);
+    }
+
+    #[test]
+    fn reset_and_restore_scope_time_preserve_prior_and_new_ticks() {
+        let mut store = FlipsStore::default();
+        store.add_scope_seconds(Game::Poe1, Realm::Pc, "Covens", 420, 960);
+
+        let prior = store.reset_scope_time(Game::Poe1, Realm::Pc, "Covens");
+        assert_eq!(
+            prior,
+            ScopeTimeLedger {
+                hideout_secs: 420,
+                map_secs: 960,
+            }
+        );
+        assert_eq!(
+            store
+                .time_by_scope
+                .get(&scope_key(Game::Poe1, Realm::Pc, "Covens")),
+            None
+        );
+
+        // Simulate 5 active hideout seconds ticking before the user clicks Undo.
+        store.add_scope_seconds(Game::Poe1, Realm::Pc, "Covens", 5, 0);
+        store.restore_scope_time(Game::Poe1, Realm::Pc, "Covens", prior);
+        assert_eq!(
+            store
+                .time_by_scope
+                .get(&scope_key(Game::Poe1, Realm::Pc, "Covens"))
+                .copied(),
+            Some(ScopeTimeLedger {
+                hideout_secs: 425,
+                map_secs: 960,
+            })
+        );
     }
 }

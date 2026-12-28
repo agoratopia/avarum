@@ -512,7 +512,7 @@ fn RadarTrajectorySvg(points: Vec<RadarSparkPoint>) -> Element {
     }
 
     rsx! {
-        div { class: "rounded-[5px] border border-line bg-sunken px-2 py-2",
+        div { class: "rounded-well border border-line bg-sunken px-2 py-2",
             svg {
                 view_box: "0 0 280 92",
                 class: "h-[92px] w-full",

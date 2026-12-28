@@ -29,11 +29,11 @@ use crate::routes::{MarketNavTarget, SettingsTab, ToolId, ViewMemoryHandle};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::LiveEventTracker;
 use crate::ui::primitives::{
-    BoardRefreshErrorBanner, BoardSearchInput, BoardSpacerRow, Checkbox, CloseButton,
+    BoardRefreshErrorBanner, BoardSearchInput, BoardSpacerRow, Checkbox, CorruptStoreBanner,
     DEFAULT_EXIT_MS, DebouncedQuery, DetailPane, EmptyState, FieldErrorBanner, ItemLabel,
     LeagueSwitchHandle, LeagueUnavailableState, PresencePhase, SEARCH_DEBOUNCE_MS, SortDir,
-    SortableColHead, SwitchToggle, WindowStat, cmp_str_ci, focus_dom_field, next_sort_state,
-    use_debounced_query, use_presence_value, use_virtual_board,
+    SortableColHead, SwitchToggle, UndoBanner, WindowStat, cmp_str_ci, focus_dom_field,
+    next_sort_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
 use crate::views::price_check::resolve_workbench_league;
 use crate::watchlist::evaluator::{
@@ -1000,7 +1000,7 @@ pub fn WatchlistView(
     } else {
         ""
     };
-    let present_undo = use_presence_value(undo_rule(), DEFAULT_EXIT_MS);
+    let undo_msg = undo_rule().map(|deleted| format!("Removed alert: {}", deleted.label));
     let has_client = api_client.is_some();
 
     let open_create_pane = use_callback(move |()| {
@@ -1044,18 +1044,8 @@ pub fn WatchlistView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-baseline gap-3",
-                        h1 { class: "title-page",
-                            "Watchlist"
-                        }
-                        if show_offline_notice && let Some(ref lg) = effective_league {
-                            span {
-                                class: "tag tag-warn inline-flex items-center gap-1",
-                                title: "Server offline — viewing saved local watchlist rules for last remembered league",
-                                Glyph { kind: GlyphKind::Warn, size: 11 }
-                                span { "Offline · {lg}" }
-                            }
-                        }
+                    h1 { class: "title-page",
+                        "Watchlist"
                     }
                     div { class: "flex flex-wrap items-center gap-2",
                         if effective_league.is_some() {
@@ -1086,37 +1076,31 @@ pub fn WatchlistView(
                     }
                 }
 
-                // Startup load error banner protecting existing watchlist.json from overwrite
-                if let Some(err_msg) = load_err {
-                    div {
-                        class: "flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-sm border border-danger-edge bg-raised px-3.5 py-2 text-xs text-value",
-                        role: "alert",
-                        div { class: "flex items-center gap-2",
-                            Glyph { kind: GlyphKind::Warn, size: 14, class: "text-danger-text".to_owned() }
-                            span { "{err_msg}" }
-                        }
-                        div { class: "flex items-center gap-1.5",
-                            button {
-                                r#type: "button",
-                                class: "btn-steel btn-sm",
-                                onclick: move |_| {
-                                    let _ = wl_for_retry.retry_load();
-                                },
-                                "Retry"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                onclick: move |_| wl_for_reset.reset_corrupt_store(),
-                                "Reset watchlist"
-                            }
+                // Offline league status notice
+                if show_offline_notice && let Some(ref lg) = effective_league {
+                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                        span {
+                            class: "tag tag-warn inline-flex items-center gap-1",
+                            title: "Server offline — viewing saved local watchlist rules for last remembered league",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            span { "Offline · {lg}" }
                         }
                     }
                 }
 
+                // Startup load error banner protecting existing watchlist.json from overwrite
+                CorruptStoreBanner {
+                    error: load_err,
+                    reset_label: "Reset Watchlist".to_owned(),
+                    on_retry: move |()| {
+                        let _ = wl_for_retry.retry_load();
+                    },
+                    on_reset: move |()| wl_for_reset.reset_corrupt_store(),
+                }
+
                 // Quiet muted-category reminder
                 if notif_muted {
-                    div { class: "flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-sm border border-warn-edge bg-raised px-3.5 py-2 text-xs text-value",
+                    div { class: "flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-well border border-warn-edge bg-raised px-3.5 py-2 text-xs text-value",
                         div { class: "flex items-center gap-2",
                             Glyph { kind: GlyphKind::BellOff, size: 14, class: "text-warn".to_owned() }
                             span { "Watchlist notifications are muted in Settings." }
@@ -1131,53 +1115,15 @@ pub fn WatchlistView(
                 }
 
                 // Undo banner after deleting an alert
-                if let Some((deleted, undo_phase)) = present_undo {
-                    {
-                        let undo_exiting = undo_phase.is_exiting();
-                        rsx! {
-                            div {
-                                class: "banner-slot shrink-0",
-                                style: "--banner-gap: 1rem;",
-                                "data-state": undo_phase.data_state(),
-                                aria_hidden: if undo_exiting { Some("true") } else { None },
-                                div { class: "banner-slot-inner",
-                                    div {
-                                        class: "banner-reveal flex items-center justify-between gap-2 rounded-sm border border-bronze-edge bg-open px-3.5 py-2 text-xs text-value",
-                                        role: if undo_exiting { None } else { Some("status") },
-                                        aria_live: if undo_exiting { None } else { Some("polite") },
-                                        span { "Removed alert: {deleted.label}" }
-                                        div { class: "flex items-center gap-1.5",
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-bronze btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(saved) = undo_rule.write().take() {
-                                                        wl_for_undo.restore_rule(saved);
-                                                    }
-                                                    clear_undo();
-                                                },
-                                                "Undo"
-                                            }
-                                            CloseButton {
-                                                disabled: undo_exiting,
-                                                aria_label: "Dismiss undo banner".to_owned(),
-                                                title: Some("Dismiss".to_owned()),
-                                                onclick: move |_| {
-                                                    if !undo_exiting {
-                                                        clear_undo();
-                                                    }
-                                                },
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                UndoBanner {
+                    message: undo_msg,
+                    on_undo: move |()| {
+                        if let Some(saved) = undo_rule.write().take() {
+                            wl_for_undo.restore_rule(saved);
                         }
-                    }
+                        clear_undo();
+                    },
+                    on_dismiss: move |()| clear_undo(),
                 }
 
                 // Non-blocking offline banner when viewing saved local rules via remembered league

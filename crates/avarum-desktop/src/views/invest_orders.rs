@@ -31,10 +31,9 @@ use crate::ui::faustus_ratio::parse_have_amount;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::copy_to_clipboard;
 use crate::ui::primitives::{
-    BoardRowAction, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FieldErrorBanner,
+    BoardRowAction, BoardSpacerRow, CorruptStoreBanner, DetailPane, EmptyState, FieldErrorBanner,
     ItemLabel, MarketCrossLinks, PresencePhase, SortDir, SortableColHead, SwitchToggle, Tip,
-    VirtualBoard, WindowStat, cmp_f64, cmp_str_ci, focus_dom_field, next_sort_state,
-    use_presence_value,
+    UndoBanner, VirtualBoard, WindowStat, cmp_f64, cmp_str_ci, focus_dom_field, next_sort_state,
 };
 use crate::views::ledger_pane::LogFlipAction;
 
@@ -557,7 +556,7 @@ pub fn PinOrderAction(
             }
 
             if expanded() {
-                div { class: "space-y-2.5 rounded-[5px] border border-line bg-sunken p-3",
+                div { class: "space-y-2.5 rounded-well border border-line bg-sunken p-3",
                     if next_free_slot.is_none() {
                         div { class: "flex flex-wrap items-center justify-between gap-2 text-xs text-warn",
                             span { class: "inline-flex items-center gap-1.5",
@@ -770,7 +769,7 @@ pub fn OrdersSummaryStrip(
     };
 
     rsx! {
-        div { class: "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-[5px] border {border_cls} bg-sunken px-4 py-2.5",
+        div { class: "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-well border {border_cls} bg-sunken px-4 py-2.5",
             div { class: "flex flex-wrap items-center gap-6",
                 div { class: "flex flex-col",
                     span { class: "label-sc", "Slots" }
@@ -871,27 +870,11 @@ pub fn OrdersLoadErrorBanner(
     on_start_fresh: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div {
-            role: "alert",
-            class: "flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[5px] border border-danger-edge bg-sunken px-4 py-2.5",
-            div { class: "flex items-center gap-2 text-xs text-danger-text",
-                Glyph { kind: GlyphKind::Warn, size: 13 }
-                span { "{error}" }
-            }
-            div { class: "flex items-center gap-2",
-                button {
-                    r#type: "button",
-                    class: "btn-steel btn-sm",
-                    onclick: move |_| on_retry.call(()),
-                    "Retry"
-                }
-                button {
-                    r#type: "button",
-                    class: "btn-ghost btn-sm",
-                    onclick: move |_| on_start_fresh.call(()),
-                    "Reset orders"
-                }
-            }
+        CorruptStoreBanner {
+            error: Some(error),
+            reset_label: "Reset Orders".to_owned(),
+            on_retry,
+            on_reset: on_start_fresh,
         }
     }
 }
@@ -903,55 +886,25 @@ pub fn DeletedOrderUndoBar(
     on_undo: EventHandler<RemovedOrderUndo>,
     on_dismiss: EventHandler<()>,
 ) -> Element {
-    let present = use_presence_value(removed, DEFAULT_EXIT_MS);
-    let Some((item, phase)) = present else {
-        return rsx! {};
-    };
-    let exiting = phase.is_exiting();
-    let verb = if item.filled { "Filled" } else { "Freed" };
-    let slot = item.order.slot;
-    let side_lbl = item.order.side.label();
-    let item_name = item.order.item.clone();
-    let undo_payload = item;
+    let message = removed.as_ref().map(|item| {
+        let verb = if item.filled { "Filled" } else { "Freed" };
+        format!(
+            "{verb} Slot #{} · {} {}",
+            item.order.slot,
+            item.order.side.label(),
+            item.order.item
+        )
+    });
+    let payload_for_undo = removed;
     rsx! {
-        div {
-            class: "banner-slot shrink-0",
-            style: "--banner-gap: 1rem;",
-            "data-state": phase.data_state(),
-            aria_hidden: if exiting { Some("true") } else { None },
-            div { class: "banner-slot-inner",
-                div {
-                    role: if exiting { None } else { Some("status") },
-                    class: "banner-reveal flex flex-wrap items-center justify-between gap-3 rounded-[5px] border border-bronze/50 bg-sunken px-4 py-2",
-                    span { class: "text-xs text-body",
-                        "{verb} Slot #{slot} · {side_lbl} {item_name}"
-                    }
-                    div { class: "flex items-center gap-2",
-                        button {
-                            r#type: "button",
-                            disabled: exiting,
-                            class: "btn-bronze btn-sm",
-                            onclick: move |_| {
-                                if !exiting {
-                                    on_undo.call(undo_payload.clone());
-                                }
-                            },
-                            "Undo"
-                        }
-                        button {
-                            r#type: "button",
-                            disabled: exiting,
-                            class: "btn-ghost btn-sm",
-                            onclick: move |_| {
-                                if !exiting {
-                                    on_dismiss.call(());
-                                }
-                            },
-                            "Dismiss"
-                        }
-                    }
+        UndoBanner {
+            message,
+            on_undo: move |()| {
+                if let Some(payload) = payload_for_undo.clone() {
+                    on_undo.call(payload);
                 }
-            }
+            },
+            on_dismiss,
         }
     }
 }
@@ -1726,7 +1679,7 @@ pub fn OrderDetailPane(
             onclose: on_close_pane,
 
             // Live band comparison well
-            div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+            div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                 div { class: "flex items-center justify-between text-xs",
                     span { class: "label-sc", "Resting ratio" }
                     div { class: "flex items-center gap-2",
@@ -1962,7 +1915,7 @@ pub fn OrderDetailPane(
 
                 if edit_open() {
                     form {
-                        class: "space-y-2.5 rounded-[5px] border border-line bg-sunken p-3",
+                        class: "space-y-2.5 rounded-well border border-line bg-sunken p-3",
                         novalidate: true,
                         onsubmit: move |ev| {
                             ev.prevent_default();
@@ -2391,7 +2344,7 @@ pub fn OrderHistoryDetailPane(
             stats,
             onclose: on_close_pane,
 
-            div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+            div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                 div { class: "flex items-center justify-between text-xs",
                     span { class: "label-sc", "Recorded ratio" }
                     div { class: "flex items-center gap-2",

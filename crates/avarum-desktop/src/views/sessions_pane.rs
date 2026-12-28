@@ -420,7 +420,7 @@ fn LoadoutBuilder(
                         if !cur_matches.is_empty() {
                             div {
                                 id: "loadout-picker-listbox",
-                                class: "mt-1 max-h-48 overflow-y-auto rounded-[5px] border border-line-strong bg-overlay shadow-[var(--shadow-popover)]",
+                                class: "mt-1 max-h-48 overflow-y-auto rounded-md border border-line-strong bg-overlay shadow-[var(--shadow-popover)]",
                                 role: "listbox",
                                 aria_label: "Loadout item suggestions",
                                 for (opt_idx, entry) in cur_matches.iter().enumerate() {
@@ -458,7 +458,7 @@ fn LoadoutBuilder(
                             }
                         } else {
                             div {
-                                class: "mt-1 flex items-center justify-between gap-2 rounded-[5px] border border-line bg-overlay px-2.5 py-2 text-xs text-muted",
+                                class: "mt-1 flex items-center justify-between gap-2 rounded-well border border-line bg-overlay px-2.5 py-2 text-xs text-muted",
                                 role: "status",
                                 span { "No matching consumables" }
                                 button {
@@ -565,7 +565,7 @@ fn LoadoutBuilder(
 
             // Active loadout items list
             if !cur_items.is_empty() {
-                div { class: "rounded-[5px] border border-line bg-sunken divide-y divide-hairline-row",
+                div { class: "rounded-well border border-line bg-sunken divide-y divide-hairline-row",
                     for (idx, item) in cur_items.iter().enumerate() {
                         {
                             let row_cost = item.cost_per_map_base();
@@ -664,7 +664,7 @@ fn LoadoutBuilder(
             }
 
             // Extra flat per-map cost (Map Device craft / rolling orbs) + total readout
-            div { class: "flex items-end justify-between gap-3 rounded-[5px] border border-line bg-sunken px-3 py-2",
+            div { class: "flex items-end justify-between gap-3 rounded-well border border-line bg-sunken px-3 py-2",
                 div { class: "w-36",
                     label { r#for: "loadout-extra-cost", class: "label-sc mb-1 block",
                         "Extra / map ({base_unit})"
@@ -885,7 +885,7 @@ pub fn SessionDetailPane(
 
             div { class: "space-y-4",
                 // Session lifecycle bar + live timer readout
-                div { class: "space-y-2.5 rounded-[5px] border border-line bg-sunken p-3",
+                div { class: "space-y-2.5 rounded-well border border-line bg-sunken p-3",
                     div { class: "flex flex-wrap items-center justify-between gap-2",
                         div { class: "flex items-center gap-2",
                             span { class: "inline-flex items-center gap-1 rounded-[3px] border px-2 py-0.5 text-xs font-medium {status_cls}",
@@ -1360,7 +1360,7 @@ pub fn SessionDetailPane(
                                     if !loot_matches.is_empty() {
                                         div {
                                             id: "loot-picker-listbox",
-                                            class: "max-h-48 overflow-y-auto rounded-[5px] border border-line-strong bg-overlay shadow-[var(--shadow-popover)]",
+                                            class: "max-h-48 overflow-y-auto rounded-md border border-line-strong bg-overlay shadow-[var(--shadow-popover)]",
                                             role: "listbox",
                                             aria_label: "Loot item suggestions",
                                             for (opt_idx, entry) in loot_matches.iter().enumerate() {
@@ -1409,7 +1409,7 @@ pub fn SessionDetailPane(
                                         }
                                     } else {
                                         div {
-                                            class: "flex items-center justify-between gap-2 rounded-[5px] border border-line bg-overlay px-2.5 py-2 text-xs text-muted",
+                                            class: "flex items-center justify-between gap-2 rounded-well border border-line bg-overlay px-2.5 py-2 text-xs text-muted",
                                             role: "status",
                                             span { "No matching items" }
                                             button {
@@ -1515,7 +1515,7 @@ pub fn SessionDetailPane(
 
                             // Loot ledger rows
                             if session.loot.is_empty() {
-                                div { class: "rounded-[5px] border border-line bg-sunken px-3 py-5 text-center text-xs text-faint",
+                                div { class: "rounded-well border border-line bg-sunken px-3 py-5 text-center text-xs text-faint",
                                     "No loot recorded yet"
                                 }
                             } else {
@@ -1525,7 +1525,7 @@ pub fn SessionDetailPane(
                                     let hidden_loot = total_loot.saturating_sub(shown_loot.len());
                                     rsx! {
                                         div { class: "space-y-2",
-                                            div { class: "rounded-[5px] border border-line bg-sunken divide-y divide-hairline-row",
+                                            div { class: "rounded-well border border-line bg-sunken divide-y divide-hairline-row",
                                                 for line in shown_loot {
                                         {
                                             let lid = line.id;
@@ -1687,7 +1687,7 @@ pub fn SessionDetailPane(
                                 }
                             }
                             if session.runs.is_empty() {
-                                div { class: "rounded-[5px] border border-line bg-sunken px-3 py-5 text-center text-xs text-faint",
+                                div { class: "rounded-well border border-line bg-sunken px-3 py-5 text-center text-xs text-faint",
                                     "No map runs logged yet"
                                 }
                             } else {
@@ -1697,7 +1697,7 @@ pub fn SessionDetailPane(
                                     let hidden_runs = total_runs.saturating_sub(shown_runs.len());
                                     rsx! {
                                         div { class: "space-y-2",
-                                            div { class: "rounded-[5px] border border-line bg-sunken divide-y divide-hairline-row",
+                                            div { class: "rounded-well border border-line bg-sunken divide-y divide-hairline-row",
                                                 for (run, arrive_cls) in shown_runs.iter() {
                                         div {
                                             key: "run-{run.id}",
@@ -2054,7 +2054,7 @@ pub fn StartSessionPane(
                             {
                                 let pid = pending.id;
                                 rsx! {
-                                    div { class: "flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-warn-edge bg-warn-tint px-3 py-2 text-xs text-value",
+                                    div { class: "flex flex-wrap items-center justify-between gap-2 rounded-well border border-warn-edge bg-warn-tint px-3 py-2 text-xs text-value",
                                         div { class: "flex items-center gap-1.5",
                                             Glyph { kind: GlyphKind::Warn, size: 13, class: "shrink-0 text-warn".to_owned() }
                                             span { "Replace current edits with \"{pending.name}\"?" }

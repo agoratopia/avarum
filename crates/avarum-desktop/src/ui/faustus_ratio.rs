@@ -2153,11 +2153,11 @@ pub fn FaustusRatioSection(
                 {
                     let is_pos = profit_val >= 0.0;
                     let bar_cls = if muted {
-                        "rounded-[5px] border border-line bg-sunken px-3 py-2 flex items-baseline justify-between gap-2"
+                        "rounded-well border border-line bg-sunken px-3 py-2 flex items-baseline justify-between gap-2"
                     } else if is_pos {
-                        "rounded-[5px] border border-profit-edge bg-profit-tint px-3 py-2 flex items-baseline justify-between gap-2"
+                        "rounded-well border border-profit-edge bg-profit-tint px-3 py-2 flex items-baseline justify-between gap-2"
                     } else {
-                        "rounded-[5px] border border-danger-edge bg-loss-tint px-3 py-2 flex items-baseline justify-between gap-2"
+                        "rounded-well border border-danger-edge bg-loss-tint px-3 py-2 flex items-baseline justify-between gap-2"
                     };
                     rsx! {
                         div { class: "{bar_cls}",

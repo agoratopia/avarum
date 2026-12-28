@@ -493,21 +493,8 @@ pub fn CorruptedLinksView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-center gap-3",
-                        h1 { class: "title-page",
-                            "{ToolId::CorruptedLinks.label()}"
-                        }
-                        if from_live_board() {
-                            span { class: "tag tag-profit",
-                                Glyph { kind: GlyphKind::Check, size: 11 }
-                                "League prices"
-                            }
-                        } else {
-                            span { class: "tag tag-warn",
-                                Glyph { kind: GlyphKind::Warn, size: 11 }
-                                "Default prices"
-                            }
-                        }
+                    h1 { class: "title-page",
+                        "{ToolId::CorruptedLinks.label()}"
                     }
                     div { class: "flex flex-wrap items-center gap-2",
                         if game == Game::Poe1 {
@@ -635,6 +622,21 @@ pub fn CorruptedLinksView(
                                 from_live_board.set(false);
                             },
                             "Reset defaults"
+                        }
+                    }
+                }
+
+                // Price source status slot below the page heading
+                div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                    if from_live_board() {
+                        span { class: "tag tag-profit",
+                            Glyph { kind: GlyphKind::Check, size: 11 }
+                            "League prices"
+                        }
+                    } else {
+                        span { class: "tag tag-warn",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            "Default prices"
                         }
                     }
                 }

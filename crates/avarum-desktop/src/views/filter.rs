@@ -23,7 +23,7 @@ use avarum_core::filter_profile::{
 use chrono::Utc;
 use dioxus::prelude::*;
 
-use crate::client_log::{FilterAreaNudge, FilterNudgeTarget, evaluate_filter_area_nudge};
+use crate::client_log::{FilterNudgeTarget, evaluate_filter_area_nudge};
 use crate::filter_sync::{
     FilterSyncStatus, active_pinned_league, is_pinned_league_mismatch, resolve_filter_path,
     resolve_pinned_filter_league,
@@ -873,20 +873,11 @@ pub fn FilterView(
                     leagues_loading,
                     leagues_failed: league_ctx.is_some_and(|h| (h.error)().is_some()),
                     freshness,
-                    is_fail_open,
-                    area_nudge,
                     syncing,
                     connected,
                     has_pending_edits,
                     has_draft_errors,
                     on_profile_change,
-                    on_nudge_click: move |target: FilterNudgeTarget| {
-                        let (tab, elem_id) = nudge_route_for(target);
-                        if let Some(next_tab) = tab {
-                            active_tab.set(next_tab);
-                        }
-                        scroll_and_highlight_control(elem_id);
-                    },
                     on_manual_sync: move |()| {
                         match drafts.write().validate_and_flush_for_sync(&profile_for_sync) {
                             Ok(flushed) => {
@@ -902,6 +893,41 @@ pub fn FilterView(
                         }
                     },
                     on_open_settings,
+                }
+
+                // Economy fail-open status and area-level nudge slot below the page heading
+                if is_fail_open || area_nudge.is_some() {
+                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                        if is_fail_open {
+                            span {
+                                class: "inline-flex items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-0.5 text-xs font-medium text-warn",
+                                title: "Market snapshot is stale or empty; economy Hide rules are disabled.",
+                                Glyph { kind: GlyphKind::Warn, size: 12 }
+                                span { "Hide rules paused" }
+                            }
+                        }
+                        if let Some(nudge) = area_nudge {
+                            {
+                                let target = nudge.target;
+                                rsx! {
+                                    button {
+                                        r#type: "button",
+                                        class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
+                                        title: "{nudge.tooltip}",
+                                        onclick: move |_| {
+                                            let (tab, elem_id) = nudge_route_for(target);
+                                            if let Some(next_tab) = tab {
+                                                active_tab.set(next_tab);
+                                            }
+                                            scroll_and_highlight_control(elem_id);
+                                        },
+                                        Glyph { kind: GlyphKind::Warn, size: 12 }
+                                        span { "{nudge.label}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Focused validation notice banner (shown when Sync & Apply is blocked by invalid drafts)
@@ -1169,14 +1195,11 @@ fn FilterHeaderBar(
     leagues_loading: bool,
     leagues_failed: bool,
     freshness: Option<crate::format::Freshness>,
-    is_fail_open: bool,
-    area_nudge: Option<FilterAreaNudge>,
     syncing: bool,
     connected: bool,
     has_pending_edits: bool,
     has_draft_errors: bool,
     on_profile_change: EventHandler<FilterProfile>,
-    on_nudge_click: EventHandler<FilterNudgeTarget>,
     on_manual_sync: EventHandler<()>,
     on_open_settings: EventHandler<()>,
 ) -> Element {
@@ -1204,29 +1227,6 @@ fn FilterHeaderBar(
                 }
                 if let Some(fresh) = freshness {
                     FreshnessNote { freshness: fresh, source: "Economy".to_owned() }
-                }
-                if is_fail_open {
-                    span {
-                        class: "inline-flex items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-0.5 text-xs font-medium text-warn",
-                        title: "Market snapshot is stale or empty; economy Hide rules are disabled.",
-                        Glyph { kind: GlyphKind::Warn, size: 12 }
-                        span { "Hide rules paused" }
-                    }
-                }
-                if let Some(nudge) = area_nudge {
-                    {
-                        let target = nudge.target;
-                        rsx! {
-                            button {
-                                r#type: "button",
-                                class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
-                                title: "{nudge.tooltip}",
-                                onclick: move |_| on_nudge_click.call(target),
-                                Glyph { kind: GlyphKind::Warn, size: 12 }
-                                span { "{nudge.label}" }
-                            }
-                        }
-                    }
                 }
             }
 

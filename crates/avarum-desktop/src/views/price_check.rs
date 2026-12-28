@@ -78,10 +78,10 @@ use crate::ui::price_check_parts::{
 };
 use crate::ui::primitives::{
     AlternateLeagueButton, BOARD_TALL_ROW_HEIGHT_PX, BUDGET_DEBOUNCE_MS, BoardErrorState,
-    BoardRefreshErrorBanner, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPaneShell, EmptyState,
-    FieldErrorBanner, FigureSize, FreshnessNote, ItemIcon, LeagueSwitchHandle, PresencePhase,
-    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, Tip, VirtualBoard,
-    use_collapsible_presence, use_debounced_query, use_presence, use_presence_value,
+    BoardRefreshErrorBanner, BoardSpacerRow, CorruptStoreBanner, DEFAULT_EXIT_MS, DetailPaneShell,
+    EmptyState, FieldErrorBanner, FigureSize, FreshnessNote, ItemIcon, LeagueSwitchHandle,
+    PresencePhase, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, Tip, UndoBanner,
+    VirtualBoard, use_collapsible_presence, use_debounced_query, use_presence, use_presence_value,
     use_virtual_board_with_row_height,
 };
 use crate::views::ledger_pane::LogFlipAction;
@@ -377,7 +377,6 @@ pub fn PriceCheckView(
 ) -> Element {
     let notif_bus = use_context::<NotificationBus>();
     let history_handle = use_context::<PriceHistoryHandle>();
-    let mut confirm_reset_history = use_signal(|| false);
     let view_mem = use_context::<ViewMemoryHandle>();
     let init_saved = use_hook(|| std::rc::Rc::new(view_mem.get_board(ToolId::PriceCheck, game)));
 
@@ -985,7 +984,7 @@ pub fn PriceCheckView(
         .map(|(cur_lg, entry)| (cur_lg.clone(), entry, cur_index.clone()));
     let present_inspector = use_presence_value(inspector_target, DEFAULT_EXIT_MS);
     let has_pane = present_inspector.is_some();
-    let present_undo = use_presence_value(undo_cleared(), DEFAULT_EXIT_MS);
+    let undo_msg = undo_cleared().as_ref().map(format_undo_banner);
     let paste_phase = use_presence(show_paste(), DEFAULT_EXIT_MS);
 
     rsx! {
@@ -1005,44 +1004,11 @@ pub fn PriceCheckView(
                         h1 { class: "title-page",
                             "Price Check"
                         }
-                        if is_offline_league && let Some(ref lg) = effective_league {
-                            span {
-                                class: "tag tag-warn inline-flex items-center gap-1",
-                                title: "Disconnected from Avarum server; using last remembered league",
-                                Glyph { kind: GlyphKind::Warn, size: 11 }
-                                span { "Offline · {lg}" }
-                            }
-                        }
                         if cur_index.is_some() {
                             FreshnessNote { freshness, source: "Index".to_owned() }
                         }
                     }
                     div { class: "flex flex-wrap items-center gap-2",
-                        if starred_count > 0 {
-                            {
-                                let (primary, _) = format_dual_price(starred_sum, &base_unit, divine_rate);
-                                let is_starred_view =
-                                    !is_triage && active_filter == LedgerFilter::Starred;
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "pill-toggle nums",
-                                        aria_pressed: is_starred_view.to_string(),
-                                        title: "Filter starred items in Ledger",
-                                        onclick: move |_| {
-                                            workbench_mode.set(WorkbenchMode::Ledger);
-                                            ledger_filter.set(if is_starred_view {
-                                                LedgerFilter::All
-                                            } else {
-                                                LedgerFilter::Starred
-                                            });
-                                        },
-                                        Glyph { kind: GlyphKind::StarFilled, size: 11, class: "text-bronze-hi".to_owned() }
-                                        span { "{starred_count} · {primary}" }
-                                    }
-                                }
-                            }
-                        }
                         button {
                             id: "price-check-paste-btn",
                             r#type: "button",
@@ -1096,109 +1062,45 @@ pub fn PriceCheckView(
                     }
                 }
 
-                // Corrupt legacy price_history.json / DB recovery banner
-                if let Some(err) = history_handle.load_error.read().clone() {
-                    div {
-                        class: "flex flex-wrap items-center justify-between gap-2 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
-                        role: "alert",
-                        div { class: "inline-flex items-center gap-1.5",
-                            Glyph { kind: GlyphKind::Warn, size: 13 }
-                            span { "{err}" }
-                        }
-                        div { class: "flex items-center gap-2",
-                            button {
-                                r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                onclick: move |_| {
-                                    confirm_reset_history.set(false);
-                                    history_handle.retry_load();
-                                },
-                                "Retry"
-                            }
-                            if confirm_reset_history() {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-steel btn-sm text-danger-text",
-                                    onclick: move |_| {
-                                        confirm_reset_history.set(false);
-                                        history_handle.reset_corrupt_store();
-                                    },
-                                    "Confirm Reset"
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm",
-                                    onclick: move |_| confirm_reset_history.set(false),
-                                    "Cancel"
-                                }
-                            } else {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm text-danger-text",
-                                    onclick: move |_| confirm_reset_history.set(true),
-                                    "Reset File"
-                                }
-                            }
+                // Offline league status notice
+                if is_offline_league && let Some(ref lg) = effective_league {
+                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                        span {
+                            class: "tag tag-warn inline-flex items-center gap-1",
+                            title: "Disconnected from Avarum server; using last remembered league",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            span { "Offline · {lg}" }
                         }
                     }
                 }
 
+                // Corrupt legacy price_history.json / DB recovery banner
+                CorruptStoreBanner {
+                    error: history_handle.load_error.read().clone(),
+                    on_retry: move |()| history_handle.retry_load(),
+                    on_reset: move |()| history_handle.reset_corrupt_store(),
+                }
+
                 // Undo clear / remove banner
-                if let Some((removed_batch, undo_phase)) = present_undo {
-                    {
-                        let exiting = undo_phase.is_exiting();
-                        let banner_text = format_undo_banner(&removed_batch);
-                        let restore_entries = removed_batch.entries;
-                        rsx! {
-                            div {
-                                class: "banner-slot",
-                                style: "--banner-gap: 1rem;",
-                                "data-state": undo_phase.data_state(),
-                                aria_hidden: if exiting { Some("true") } else { None },
-                                div { class: "banner-slot-inner",
-                                    div {
-                                        class: "banner-reveal flex items-center justify-between gap-3 rounded-sm border border-bronze-edge bg-open px-3.5 py-2 text-xs",
-                                        role: if exiting { None } else { Some("status") },
-                                        aria_live: if exiting { None } else { Some("polite") },
-                                        onmouseenter: move |_| undo_hovered.set(true),
-                                        onmouseleave: move |_| undo_hovered.set(false),
-                                        onfocusin: move |_| undo_focused.set(true),
-                                        onfocusout: move |_| undo_focused.set(false),
-                                        span { class: "nums text-body", "{banner_text}" }
-                                        div { class: "flex items-center gap-1.5",
-                                            button {
-                                                r#type: "button",
-                                                disabled: exiting,
-                                                class: "btn-bronze btn-sm h-7",
-                                                onclick: move |_| {
-                                                    if !exiting {
-                                                        let mut next = history.peek().clone();
-                                                        next.restore_entries(restore_entries.clone());
-                                                        enqueue_history_op(DbWriteOp::UpsertPriceHistoryBatch(restore_entries.clone()));
-                                                        history.set(next);
-                                                        clear_undo_batch();
-                                                    }
-                                                },
-                                                "Undo"
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                disabled: exiting,
-                                                class: "icon-btn h-7 w-7",
-                                                aria_label: "Dismiss undo",
-                                                onclick: move |_| {
-                                                    if !exiting {
-                                                        clear_undo_batch();
-                                                    }
-                                                },
-                                                Glyph { kind: GlyphKind::Close, size: 11 }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                UndoBanner {
+                    message: undo_msg,
+                    on_undo: move |()| {
+                        if let Some(removed_batch) = undo_cleared.peek().clone() {
+                            let restore_entries = removed_batch.entries;
+                            let mut next = history.peek().clone();
+                            next.restore_entries(restore_entries.clone());
+                            enqueue_history_op(DbWriteOp::UpsertPriceHistoryBatch(restore_entries));
+                            history.set(next);
                         }
-                    }
+                        clear_undo_batch();
+                    },
+                    on_dismiss: move |()| clear_undo_batch(),
+                    on_hover_change: Some(EventHandler::new(move |hovered| {
+                        undo_hovered.set(hovered);
+                    })),
+                    on_focus_change: Some(EventHandler::new(move |focused| {
+                        undo_focused.set(focused);
+                    })),
                 }
 
                 // Inline paste drawer
@@ -1347,6 +1249,31 @@ pub fn PriceCheckView(
                                         ledger_vboard.reset();
                                     },
                                     "{lbl}"
+                                }
+                            }
+                        }
+                    }
+                    if starred_count > 0 {
+                        {
+                            let (primary, _) = format_dual_price(starred_sum, &base_unit, divine_rate);
+                            let is_starred_view =
+                                !is_triage && active_filter == LedgerFilter::Starred;
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "pill-toggle nums",
+                                    aria_pressed: is_starred_view.to_string(),
+                                    title: "Filter starred items in Ledger",
+                                    onclick: move |_| {
+                                        workbench_mode.set(WorkbenchMode::Ledger);
+                                        ledger_filter.set(if is_starred_view {
+                                            LedgerFilter::All
+                                        } else {
+                                            LedgerFilter::Starred
+                                        });
+                                    },
+                                    Glyph { kind: GlyphKind::StarFilled, size: 11, class: "text-bronze-hi".to_owned() }
+                                    span { "{starred_count} · {primary}" }
                                 }
                             }
                         }
@@ -2200,7 +2127,7 @@ fn TriageSummaryStrip(
     };
 
     rsx! {
-        div { class: "shrink-0 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-[5px] border border-line bg-sunken px-4 py-2.5",
+        div { class: "shrink-0 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-well border border-line bg-sunken px-4 py-2.5",
             div { class: "flex flex-col",
                 span { class: "label-sc",
                     Tip {

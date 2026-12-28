@@ -25,10 +25,10 @@ use crate::sessions::SessionsHandle;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     BOARD_TALL_ROW_HEIGHT_PX, BoardRefreshErrorBanner, BoardSearchInput, BoardSpacerRow,
-    DEFAULT_EXIT_MS, EmptyState, FigureSize, LeagueSwitchHandle, LeagueUnavailableState,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir, SortableColHead,
-    cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
-    use_virtual_board_with_row_height,
+    CorruptStoreBanner, DEFAULT_EXIT_MS, EmptyState, FigureSize, LeagueSwitchHandle,
+    LeagueUnavailableState, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir,
+    SortableColHead, UndoBanner, cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state,
+    use_debounced_query, use_presence_value, use_virtual_board_with_row_height,
 };
 use crate::views::price_check::resolve_workbench_league;
 use crate::views::sessions_pane::{
@@ -596,10 +596,9 @@ pub fn SessionsView(
     } else {
         ""
     };
-    let present_undo = use_presence_value(
-        undo_item().filter(|removed| removed.matches_scope(game, effective_league.as_deref())),
-        DEFAULT_EXIT_MS,
-    );
+    let undo_msg = undo_item()
+        .filter(|removed| removed.matches_scope(game, effective_league.as_deref()))
+        .map(|removed| removed.label());
 
     let on_sort = use_callback(move |col: SessionSortCol| {
         let (next_col, next_dir) = next_sort_state(sort_col(), sort_dir(), col, col.default_dir());
@@ -613,18 +612,8 @@ pub fn SessionsView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-baseline gap-3",
-                        h1 { class: "title-page",
-                            "Sessions"
-                        }
-                        if show_offline_notice && let Some(ref lg) = effective_league {
-                            span {
-                                class: "tag tag-warn inline-flex items-center gap-1",
-                                title: "Server offline — viewing saved local sessions for last remembered league",
-                                Glyph { kind: GlyphKind::Warn, size: 11 }
-                                span { "Offline · {lg}" }
-                            }
-                        }
+                    h1 { class: "title-page",
+                        "Sessions"
                     }
                     div { class: "flex flex-wrap items-center gap-2",
                         button {
@@ -677,39 +666,33 @@ pub fn SessionsView(
                     }
                 }
 
-                // Startup load recovery banner (protects damaged sessions.json from overwrite)
-                if let Some(err_msg) = load_err {
-                    div {
-                        role: "alert",
-                        class: "flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[5px] border border-danger-edge bg-danger/10 px-3.5 py-2.5 text-xs text-danger-text",
-                        div { class: "flex items-center gap-2",
-                            Glyph { kind: GlyphKind::Warn, size: 14 }
-                            span { "{err_msg}" }
-                        }
-                        div { class: "flex items-center gap-2",
-                            button {
-                                r#type: "button",
-                                class: "btn-steel btn-sm",
-                                onclick: move |_| {
-                                    let _ = sh_retry.retry_load();
-                                },
-                                "Retry"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                onclick: move |_| sh_reset.reset_corrupt_store(),
-                                "Reset sessions"
-                            }
+                // Offline league status notice
+                if show_offline_notice && let Some(ref lg) = effective_league {
+                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                        span {
+                            class: "tag tag-warn inline-flex items-center gap-1",
+                            title: "Server offline — viewing saved local sessions for last remembered league",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            span { "Offline · {lg}" }
                         }
                     }
+                }
+
+                // Startup load recovery banner (protects damaged sessions.json from overwrite)
+                CorruptStoreBanner {
+                    error: load_err,
+                    reset_label: "Reset Sessions".to_owned(),
+                    on_retry: move |()| {
+                        let _ = sh_retry.retry_load();
+                    },
+                    on_reset: move |()| sh_reset.reset_corrupt_store(),
                 }
 
                 // Live PriceIndex fetch notice (non-blocking; manual pricing stays available)
                 if let Some(err_msg) = idx_err {
                     div {
                         role: "status",
-                        class: "flex shrink-0 items-center justify-between gap-3 rounded-[5px] border border-warn-edge bg-warn-tint px-3.5 py-2 text-xs text-warn",
+                        class: "flex shrink-0 items-center justify-between gap-3 rounded-well border border-warn-edge bg-warn-tint px-3.5 py-2 text-xs text-warn",
                         div { class: "flex items-center gap-2",
                             Glyph { kind: GlyphKind::Warn, size: 13 }
                             span { "Live prices unavailable: {err_msg}" }
@@ -734,76 +717,38 @@ pub fn SessionsView(
                 }
 
                 // Undo deletion bar
-                if let Some((removed, undo_phase)) = present_undo {
-                    {
-                        let undo_exiting = undo_phase.is_exiting();
-                        let undo_label = removed.label();
-                        rsx! {
-                            div {
-                                class: "banner-slot shrink-0",
-                                style: "--banner-gap: 1rem;",
-                                "data-state": undo_phase.data_state(),
-                                aria_hidden: if undo_exiting { Some("true") } else { None },
-                                div { class: "banner-slot-inner",
-                                    div {
-                                        role: if undo_exiting { None } else { Some("status") },
-                                        class: "banner-reveal flex flex-wrap items-center justify-between gap-3 rounded-[5px] border border-line-strong bg-raised px-3.5 py-2 text-xs text-body",
-                                        span { "{undo_label}" }
-                                        div { class: "flex items-center gap-2",
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-steel btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(prev) = undo_task.write().take() {
-                                                        prev.cancel();
-                                                    }
-                                                    if let Some(item) = undo_item.write().take() {
-                                                        match item {
-                                                            SessionsUndo::Session(s) => {
-                                                                let _ = sh_undo.restore_session(*s);
-                                                            }
-                                                            SessionsUndo::Preset(p) => {
-                                                                let _ = sh_undo.restore_preset(p);
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                "Undo"
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-ghost btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(prev) = undo_task.write().take() {
-                                                        prev.cancel();
-                                                    }
-                                                    undo_item.set(None);
-                                                },
-                                                "Dismiss"
-                                            }
-                                        }
-                                    }
+                UndoBanner {
+                    message: undo_msg,
+                    on_undo: move |()| {
+                        if let Some(prev) = undo_task.write().take() {
+                            prev.cancel();
+                        }
+                        if let Some(item) = undo_item.write().take() {
+                            match item {
+                                SessionsUndo::Session(s) => {
+                                    let _ = sh_undo.restore_session(*s);
+                                }
+                                SessionsUndo::Preset(p) => {
+                                    let _ = sh_undo.restore_preset(p);
                                 }
                             }
                         }
-                    }
+                    },
+                    on_dismiss: move |()| {
+                        if let Some(prev) = undo_task.write().take() {
+                            prev.cancel();
+                        }
+                        undo_item.set(None);
+                    },
                 }
 
                 if let Some(lg) = effective_league.clone() {
                     // One-Glance summary strip (Div/hr at Glance size, supporting metrics at Cell size)
                     div {
                         class: if is_live_summary {
-                            "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-[5px] border border-profit-edge bg-sunken px-4 py-3"
+                            "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-well border border-profit-edge bg-sunken px-4 py-3"
                         } else {
-                            "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-[5px] border border-line bg-sunken px-4 py-3"
+                            "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-well border border-line bg-sunken px-4 py-3"
                         },
                         div { class: "flex flex-wrap items-baseline gap-6",
                             div { class: "flex flex-col",

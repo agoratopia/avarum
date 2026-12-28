@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use avarum_core::Game;
 use avarum_core::api::LeagueInfo;
@@ -858,6 +858,248 @@ pub fn FocusNoticeBanner(
                                 on_dismiss.call(());
                             }
                         },
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Minimum delay between arming a corrupt-store reset and accepting a confirm
+/// click so rapid double-clicks or double-Enter presses cannot wipe a store.
+const CORRUPT_RESET_ARM_COOLDOWN: Duration = Duration::from_millis(400);
+
+/// Pure two-step confirmation state for [`CorruptStoreBanner`], guaranteeing a
+/// single click or rapid double-click can never wipe a damaged local store file
+/// without an explicit second confirmation click after the arming cooldown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CorruptResetConfirm {
+    /// Initial resting state showing `Retry` and the reset trigger.
+    #[default]
+    Idle,
+    /// Armed state carrying the monotonic timestamp when arming occurred.
+    Armed(Instant),
+}
+
+impl CorruptResetConfirm {
+    /// Returns `true` when the destructive confirm step is visible.
+    #[must_use]
+    pub const fn is_armed(self) -> bool {
+        matches!(self, Self::Armed(_))
+    }
+
+    /// Arms the two-step confirmation without ever resetting.
+    /// Repeated calls while already armed preserve the original arm timestamp.
+    #[must_use]
+    pub const fn arm(self, now: Instant) -> Self {
+        match self {
+            Self::Idle => Self::Armed(now),
+            Self::Armed(armed_at) => Self::Armed(armed_at),
+        }
+    }
+
+    /// Attempts to confirm the destructive reset from the explicit confirm button.
+    /// Returns `(next_state, should_reset)`, ignoring clicks inside
+    /// [`CORRUPT_RESET_ARM_COOLDOWN`].
+    #[must_use]
+    pub fn try_confirm(self, now: Instant) -> (Self, bool) {
+        match self {
+            Self::Idle => (Self::Idle, false),
+            Self::Armed(armed_at) => {
+                if now.saturating_duration_since(armed_at) >= CORRUPT_RESET_ARM_COOLDOWN {
+                    (Self::Idle, true)
+                } else {
+                    (Self::Armed(armed_at), false)
+                }
+            }
+        }
+    }
+
+    /// Clears arming whenever the underlying load error disappears or changes message.
+    #[must_use]
+    pub fn sync_error(self, prev_error: Option<&str>, next_error: Option<&str>) -> Self {
+        match next_error {
+            Some(msg) if prev_error == Some(msg) => self,
+            _ => Self::Idle,
+        }
+    }
+}
+
+/// Shared two-step recovery banner for damaged local stores (`Watchlist`,
+/// `Sessions`, `Price Check`, `Ledger`, `Merchant`, `Orders`, `Positions`).
+///
+/// Clicking the reset button reveals `Confirm Reset` and `Cancel` (with distinct
+/// keys, `Cancel` kept at the right edge where the trigger sat, and a 400ms
+/// arming cooldown) so accidental double-clicks never wipe a store file.
+#[component]
+pub fn CorruptStoreBanner(
+    error: Option<String>,
+    #[props(default = "Reset File".to_owned())] reset_label: String,
+    #[props(default = "Confirm Reset".to_owned())] confirm_label: String,
+    on_retry: EventHandler<()>,
+    on_reset: EventHandler<()>,
+) -> Element {
+    let mut confirm = use_signal(CorruptResetConfirm::default);
+    let mut last_error = use_signal(|| error.clone());
+    let cur_confirm = *confirm.peek();
+    let synced = cur_confirm.sync_error(last_error.peek().as_deref(), error.as_deref());
+    if synced != cur_confirm {
+        confirm.set(synced);
+    }
+    if *last_error.peek() != error {
+        last_error.set(error.clone());
+    }
+
+    let Some(msg) = error else {
+        return rsx! {};
+    };
+    let armed = confirm().is_armed();
+    let arm_key = "arm-reset";
+    let cancel_key = "cancel-reset";
+    let confirm_key = "confirm-reset";
+
+    rsx! {
+        div {
+            class: "flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-well border border-danger-edge bg-sunken px-3.5 py-2 text-xs text-danger-text",
+            role: "alert",
+            div { class: "flex min-w-0 flex-1 items-center gap-2",
+                Glyph { kind: GlyphKind::Warn, size: 13, class: "shrink-0".to_owned() }
+                span { class: "min-w-0", "{msg}" }
+            }
+            div { class: "flex shrink-0 items-center gap-1.5",
+                button {
+                    r#type: "button",
+                    class: "btn-ghost btn-sm",
+                    onclick: move |_| {
+                        confirm.set(CorruptResetConfirm::Idle);
+                        on_retry.call(());
+                    },
+                    "Retry"
+                }
+                if armed {
+                    button {
+                        key: "{confirm_key}",
+                        r#type: "button",
+                        class: "btn-steel btn-sm text-danger-text",
+                        onclick: move |_| {
+                            let (next, should_reset) =
+                                (*confirm.peek()).try_confirm(Instant::now());
+                            confirm.set(next);
+                            if should_reset {
+                                on_reset.call(());
+                            }
+                        },
+                        "{confirm_label}"
+                    }
+                }
+                if armed {
+                    button {
+                        key: "{cancel_key}",
+                        r#type: "button",
+                        class: "btn-ghost btn-sm",
+                        onclick: move |_| confirm.set(CorruptResetConfirm::Idle),
+                        "Cancel"
+                    }
+                }
+                if !armed {
+                    button {
+                        key: "{arm_key}",
+                        r#type: "button",
+                        class: "btn-ghost btn-sm text-danger-text",
+                        onclick: move |_| {
+                            let next = (*confirm.peek()).arm(Instant::now());
+                            confirm.set(next);
+                        },
+                        "{reset_label}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shared inline undo banner with consistent warm brass callout chrome,
+/// forged-bronze primary `Undo` action, quiet `CloseButton` dismiss, and
+/// smooth `.banner-slot` enter/exit motion across all desktop views.
+#[component]
+pub fn UndoBanner(
+    message: Option<String>,
+    on_undo: EventHandler<()>,
+    on_dismiss: EventHandler<()>,
+    #[props(default = "Undo".to_owned())] undo_label: String,
+    #[props(default = false)] disabled: bool,
+    #[props(default = false)] flush: bool,
+    #[props(default = "1rem".to_owned())] banner_gap: String,
+    #[props(default = None)] on_hover_change: Option<EventHandler<bool>>,
+    #[props(default = None)] on_focus_change: Option<EventHandler<bool>>,
+) -> Element {
+    let present = use_presence_value(message, DEFAULT_EXIT_MS);
+    let Some((msg, phase)) = present else {
+        return rsx! {};
+    };
+    let exiting = phase.is_exiting();
+    let is_disabled = disabled || exiting;
+    let effective_gap = if flush { "0px" } else { banner_gap.as_str() };
+    let surface_cls = if flush {
+        "banner-reveal flex items-center justify-between gap-2 border-b border-bronze-edge bg-open px-4 py-2 text-xs text-value"
+    } else {
+        "banner-reveal flex flex-wrap items-center justify-between gap-3 rounded-well border border-bronze-edge bg-open px-3.5 py-2 text-xs text-value"
+    };
+
+    rsx! {
+        div {
+            class: "banner-slot shrink-0",
+            style: "--banner-gap: {effective_gap};",
+            "data-state": phase.data_state(),
+            aria_hidden: if exiting { Some("true") } else { None },
+            div { class: "banner-slot-inner",
+                div {
+                    class: "{surface_cls}",
+                    role: if exiting { None } else { Some("status") },
+                    aria_live: if exiting { None } else { Some("polite") },
+                    onmouseenter: move |_| {
+                        if let Some(cb) = on_hover_change {
+                            cb.call(true);
+                        }
+                    },
+                    onmouseleave: move |_| {
+                        if let Some(cb) = on_hover_change {
+                            cb.call(false);
+                        }
+                    },
+                    onfocusin: move |_| {
+                        if let Some(cb) = on_focus_change {
+                            cb.call(true);
+                        }
+                    },
+                    onfocusout: move |_| {
+                        if let Some(cb) = on_focus_change {
+                            cb.call(false);
+                        }
+                    },
+                    span { class: "nums min-w-0 text-value", "{msg}" }
+                    div { class: "flex shrink-0 items-center gap-1.5",
+                        button {
+                            r#type: "button",
+                            disabled: is_disabled,
+                            class: "btn-bronze btn-sm",
+                            onclick: move |_| {
+                                if !is_disabled {
+                                    on_undo.call(());
+                                }
+                            },
+                            "{undo_label}"
+                        }
+                        CloseButton {
+                            disabled: is_disabled,
+                            aria_label: "Dismiss undo banner".to_owned(),
+                            title: Some("Dismiss".to_owned()),
+                            onclick: move |_| {
+                                if !is_disabled {
+                                    on_dismiss.call(());
+                                }
+                            },
+                        }
                     }
                 }
             }
@@ -5212,5 +5454,33 @@ mod tests {
         assert!(MODAL_INERT_SYNC_SCRIPT.contains("sib.inert = true"));
         assert!(MODAL_INERT_SYNC_SCRIPT.contains("setAttribute('aria-hidden', 'true')"));
         assert!(MODAL_INERT_SYNC_SCRIPT.contains("removeAttribute('aria-hidden')"));
+    }
+
+    #[test]
+    fn corrupt_reset_confirm_enforces_cooldown_and_clears_on_error_change() {
+        let t0 = Instant::now();
+        let state = CorruptResetConfirm::default();
+        assert!(!state.is_armed());
+        assert_eq!(state.try_confirm(t0), (CorruptResetConfirm::Idle, false));
+
+        // Arming transitions to Armed and repeated arming preserves the original timestamp.
+        let armed = state.arm(t0);
+        assert!(armed.is_armed());
+        assert_eq!(armed.arm(t0 + Duration::from_millis(100)), armed);
+
+        // Error-change syncing preserves identical errors and disarms on change or clear.
+        assert!(armed.sync_error(Some("err-a"), Some("err-a")).is_armed());
+        assert!(!armed.sync_error(Some("err-a"), Some("err-b")).is_armed());
+        assert!(!armed.sync_error(Some("err-a"), None).is_armed());
+
+        // Confirm clicks inside the 400ms cooldown are ignored while keeping Armed state.
+        let (still_armed, too_fast) = armed.try_confirm(t0 + Duration::from_millis(399));
+        assert_eq!(still_armed, armed);
+        assert!(!too_fast);
+
+        // Confirm click once cooldown elapses resets and disarms.
+        let (disarmed, confirmed) = armed.try_confirm(t0 + Duration::from_millis(400));
+        assert!(!disarmed.is_armed());
+        assert!(confirmed);
     }
 }
