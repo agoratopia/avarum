@@ -1978,7 +1978,8 @@ mod tests {
         assert!((p2_def.thresholds.a_value - 0.2).abs() < f64::EPSILON);
         assert_eq!(p2_def.min_gold, 150);
 
-        // Partial PoE 2 JSON entry must inherit PoE 2 defaults (NOT PoE 1's 25.0 A-cutoff).
+        // Partial PoE 2 JSON entry must inherit PoE 2 defaults (NOT PoE 1's 25.0 A-cutoff),
+        // and removed legacy theme slugs fall back to Wraeclast Classic.
         let partial: AppConfig = serde_json::from_str(
             r#"{"filter_profiles":{"poe2":{"theme":"kalandra_twilight","pinned_league":"Dawn of the Hunt"}}}"#,
         )
@@ -1987,7 +1988,7 @@ mod tests {
         assert_eq!(p2_partial.game, Game::Poe2);
         assert_eq!(
             p2_partial.theme,
-            avarum_core::filter_profile::FilterTheme::KalguurRunes
+            avarum_core::filter_profile::FilterTheme::WraeclastClassic
         );
         assert_eq!(
             p2_partial.pinned_league.as_deref(),
@@ -2384,7 +2385,7 @@ mod tests {
                 },
                 "filter_profiles": {
                     "poe2": {
-                        "theme": "kalguur_runes",
+                        "theme": "kanagawa",
                         "strictness": "strict",
                         "pinned_league": "Dawn of the Hunt"
                     }
@@ -2440,7 +2441,7 @@ mod tests {
         let poe2_profile = loaded.config.filter_profile(Game::Poe2);
         assert_eq!(
             poe2_profile.theme,
-            avarum_core::filter_profile::FilterTheme::KalguurRunes
+            avarum_core::filter_profile::FilterTheme::Kanagawa
         );
         assert_eq!(poe2_profile.strictness, FilterStrictness::Strict);
         assert_eq!(

@@ -1256,7 +1256,7 @@ fn CoreBarSection(
                 }
             }
 
-            // Row C: 7 Colour Themes + live PoE-accurate 1px plate preview strip
+            // Row C: 5 Colour Themes + live PoE-accurate 1px plate preview strip
             div { class: "flex flex-col gap-3 border-t border-line pt-3",
                 div { class: "flex flex-wrap items-center justify-between gap-2",
                     div { class: "flex flex-wrap items-center gap-1.5", role: "group", aria_label: "Colour theme",

@@ -1,6 +1,7 @@
-//! Seven loot filter colour themes (Wraeclast Classic + 6 faction palettes)
-//! built on the 3-axis visual grammar: Drop Group hue, Subtype border/tint
-//! accent, and `C (32) -> B (38) -> A (42) -> S (45)` contrast & size ramp.
+//! Five loot filter colour themes (Wraeclast Classic, Exarch & Eater,
+//! Breach & Delirium, Pastel, and Kanagawa) built on the 3-axis visual
+//! grammar: Drop Group hue, Subtype border/tint accent, and
+//! `C (32) -> B (38) -> A (42) -> S (45)` contrast & size ramp.
 //!
 //! See `docs/FILTER_THEMES.md` for full palette authoring rules.
 
@@ -1042,12 +1043,10 @@ const fn build_theme(
 pub const fn palette(theme: FilterTheme) -> ThemePalette {
     match theme {
         FilterTheme::WraeclastClassic => WRAECLAST_CLASSIC,
-        FilterTheme::VaalEmpire => VAAL_EMPIRE,
         FilterTheme::ExarchEater => EXARCH_EATER,
-        FilterTheme::KalguurRunes => KALGUUR_RUNES,
-        FilterTheme::MarakethVastiri => MARAKETH_VASTIRI,
         FilterTheme::BreachDelirium => BREACH_DELIRIUM,
-        FilterTheme::AzmeriWildwood => AZMERI_WILDWOOD,
+        FilterTheme::Pastel => PASTEL,
+        FilterTheme::Kanagawa => KANAGAWA,
     }
 }
 
@@ -1191,195 +1190,6 @@ const WRAECLAST_CLASSIC: ThemePalette = build_theme(
         },
     ),
 );
-
-// Vaal Empire (Utzaal / Atziri)
-const VAAL_EMPIRE: ThemePalette = {
-    let mut p = build_theme(
-        FilterTheme::VaalEmpire,
-        currency_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x05_66_5D,
-                s_border: 0x10_B5_A6,
-                a_bg: 0x14_C4_B4,
-                a_text: 0x04_1C_1A,
-                a_border: 0xFF_E9_A8,
-                b_bg: 0x08_40_3B,
-                b_text: 0xB8_FF_F7,
-                b_border: 0x26_E0_CE,
-                c_bg: 0x08_1F_1D,
-                c_text: 0x6A_DB_D0,
-                c_border: 0x1D_82_78,
-                beam: BeamColor::Cyan,
-            },
-        ),
-        unique_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0xA8_0F_28,
-                s_border: 0xD9_1A_38,
-                a_bg: 0xCC_19_35,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xFF_D1_66,
-                b_bg: 0x52_0B_17,
-                b_text: 0xFF_CC_D5,
-                b_border: 0xF0_3A_58,
-                c_bg: 0x24_09_0E,
-                c_text: 0xED_82_94,
-                c_border: 0x94_24_37,
-                beam: BeamColor::Red,
-            },
-        ),
-        map_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x80_57_00,
-                s_border: 0xD9_9E_16u32,
-                a_bg: 0xF0_B8_2E,
-                a_text: 0x17_10_02,
-                a_border: 0xFF_F4_C7,
-                b_bg: 0x4D_38_09,
-                b_text: 0xFF_EE_B8,
-                b_border: 0xF2_C0_3D,
-                c_bg: 0x1F_17_07,
-                c_text: 0xE3_C2_6B,
-                c_border: 0x8F_6D_1A,
-                beam: BeamColor::Yellow,
-            },
-        ),
-        fragment_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x72_17_AD,
-                s_border: 0xA3_36_EB,
-                a_bg: 0x9C_2E_E0,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xE8_BD_FF,
-                b_bg: 0x3A_0E_52,
-                b_text: 0xEC_CC_FF,
-                b_border: 0xBD_5C_F5,
-                c_bg: 0x1A_0B_24,
-                c_text: 0xCE_8E_F2,
-                c_border: 0x79_33_A3,
-                beam: BeamColor::Purple,
-            },
-        ),
-        card_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x69_54_32u32,
-                s_border: 0xB3_96_64u32,
-                a_bg: 0xE6_D5_B5,
-                a_text: 0x1A_14_0B,
-                a_border: 0xFF_FB_F0,
-                b_bg: 0x3D_34_26,
-                b_text: 0xFA_F0_DC,
-                b_border: 0xCC_B6_8F,
-                c_bg: 0x1C_18_13,
-                c_text: 0xCF_C0_A3,
-                c_border: 0x7A_6C_53,
-                beam: BeamColor::White,
-            },
-        ),
-        mat_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x3D_66_03,
-                s_border: 0x7E_C4_18,
-                a_bg: 0x8C_D9_1E,
-                a_text: 0x11_1C_03,
-                a_border: 0xE2_FF_A8,
-                b_bg: 0x2A_42_08,
-                b_text: 0xD9_FF_A3,
-                b_border: 0xA2_EB_34,
-                c_bg: 0x13_1F_06,
-                c_text: 0xAE_E3_62,
-                c_border: 0x5D_8C_18,
-                beam: BeamColor::Green,
-            },
-        ),
-        gem_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0xA3_3B_00,
-                s_border: 0xEB_65_17,
-                a_bg: 0xF2_6D_1D,
-                a_text: 0x14_08_02,
-                a_border: 0xFF_D6_B5,
-                b_bg: 0x52_21_07,
-                b_text: 0xFF_D8_BD,
-                b_border: 0xFF_85_38,
-                c_bg: 0x21_10_07,
-                c_text: 0xF0_9D_67,
-                c_border: 0x99_4C_1C,
-                beam: BeamColor::Orange,
-            },
-        ),
-        gear_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x1D_42_A8,
-                s_border: 0x3C_6B_E6,
-                a_bg: 0x30_5C_D4,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xBF_D4_FF,
-                b_bg: 0x16_25_4D,
-                b_text: 0xCF_E0_FF,
-                b_border: 0x5E_8A_FF,
-                c_bg: 0x0E_15_29,
-                c_text: 0x91_B4_FA,
-                c_border: 0x38_58_A8,
-                beam: BeamColor::Blue,
-            },
-        ),
-    );
-    p.gear_rare = PlateStyle {
-        label: "Routine Rare",
-        sample_item: "Opal Ring",
-        text: rgb(0xF2_D4_79, 255),
-        border: Some(rgb(0x8A_6D_24, 185)),
-        background: rgb(0x1A_13_0D, 222),
-        font_size: 32,
-        sound: None,
-        beam: None,
-        minimap: None,
-    };
-    p.gear_fractured = p
-        .gear_fractured
-        .with_border(rgb(0xF0_B8_2E, 255))
-        .with_accent_beam(BeamColor::Yellow, true);
-    p.gear_jewel = p
-        .gear_jewel
-        .with_text(rgb(0xB8_FF_F7, 255))
-        .with_border(rgb(0x14_C4_B4, 255))
-        .with_accent_beam(BeamColor::Cyan, true);
-    p.map_pinnacle = p.map_pinnacle.with_border(rgb(0xCC_19_35, 255));
-    p.map_special = p
-        .map_special
-        .with_text(rgb(0xB8_FF_F7, 255))
-        .with_border(rgb(0x14_C4_B4, 255));
-    p.unique_ambig = p
-        .unique_ambig
-        .with_text(rgb(0xFF_EE_B8, 255))
-        .with_border(rgb(0xF0_B8_2E, 255))
-        .with_accent_beam(BeamColor::Yellow, false);
-    p.gem_vaal = p
-        .gem_vaal
-        .with_text(rgb(0xFF_CC_D5, 255))
-        .with_border(rgb(0xF0_3A_58, 255));
-    p.catch_all = PlateStyle {
-        label: "Safety Catch-All",
-        sample_item: "Unknown League Drop",
-        text: rgb(0xFF_FD_F0, 255),
-        border: Some(rgb(0x14_C4_B4, 255)),
-        background: rgb(0x8A_0B_4A, 255),
-        font_size: 42,
-        sound: Some((10, 300)),
-        beam: Some((BeamColor::Pink, false)),
-        minimap: Some((MinimapSize::Large, BeamColor::Pink, MinimapShape::Kite)),
-    };
-    p
-};
 
 // Exarch & Eater (Eldritch Atlas)
 const EXARCH_EATER: ThemePalette = {
@@ -1563,341 +1373,6 @@ const EXARCH_EATER: ThemePalette = {
     p
 };
 
-// Kalguur & Runes (Kingsmarch / Nordic)
-const KALGUUR_RUNES: ThemePalette = {
-    let mut p = build_theme(
-        FilterTheme::KalguurRunes,
-        currency_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x24_55_7A,
-                s_border: 0x6B_A3_CC,
-                a_bg: 0xCC_E6_FA,
-                a_text: 0x0B_17_24,
-                a_border: 0xFF_FF_FF,
-                b_bg: 0x1F_36_47,
-                b_text: 0xEA_F5_FF,
-                b_border: 0x94_C5_EB,
-                c_bg: 0x10_1A_24,
-                c_text: 0xB5_D6_F0,
-                c_border: 0x52_7B_9C,
-                beam: BeamColor::White,
-            },
-        ),
-        unique_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0xAD_46_0E,
-                s_border: 0xE0_68_26,
-                a_bg: 0xEB_78_36,
-                a_text: 0x17_0A_03,
-                a_border: 0xFF_E0_C7,
-                b_bg: 0x4D_24_0E,
-                b_text: 0xFF_DC_C2,
-                b_border: 0xF2_8E_52,
-                c_bg: 0x1F_11_0A,
-                c_text: 0xE8_A5_7B,
-                c_border: 0x94_4F_27,
-                beam: BeamColor::Orange,
-            },
-        ),
-        map_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x14_4A_99,
-                s_border: 0x28_72_DB,
-                a_bg: 0x1E_63_C4,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xB8_D6_FF,
-                b_bg: 0x0F_29_52,
-                b_text: 0xCC_E0_FF,
-                b_border: 0x4C_91_F5,
-                c_bg: 0x0B_16_29,
-                c_text: 0x8C_B8_F5,
-                c_border: 0x2D_5D_A3,
-                beam: BeamColor::Blue,
-            },
-        ),
-        fragment_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x06_6E_64u32,
-                s_border: 0x18_B8_A8,
-                a_bg: 0x22_C9_B8,
-                a_text: 0x04_1C_19,
-                a_border: 0xD4_FF_F9,
-                b_bg: 0x0B_3D_39,
-                b_text: 0xC2_FF_F7,
-                b_border: 0x3A_E0_CF,
-                c_bg: 0x09_1F_1D,
-                c_text: 0x7A_DE_D3,
-                c_border: 0x24_85_7B,
-                beam: BeamColor::Cyan,
-            },
-        ),
-        card_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x8C_5C_06,
-                s_border: 0xD9_99_1E,
-                a_bg: 0xF2_B4_38,
-                a_text: 0x17_10_03,
-                a_border: 0xFF_F3_C7,
-                b_bg: 0x4A_34_0E,
-                b_text: 0xFF_EC_BF,
-                b_border: 0xF2_C0_52,
-                c_bg: 0x1C_16_0A,
-                c_text: 0xE3_C2_7B,
-                c_border: 0x8C_6C_26,
-                beam: BeamColor::Yellow,
-            },
-        ),
-        mat_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x9E_16_34,
-                s_border: 0xD9_2E_54,
-                a_bg: 0xCC_2B_4E,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xFF_C2_D0,
-                b_bg: 0x4D_11_20,
-                b_text: 0xFF_D1_DC,
-                b_border: 0xED_51_73,
-                c_bg: 0x1F_0B_10,
-                c_text: 0xE8_8C_A0,
-                c_border: 0x91_2D_43,
-                beam: BeamColor::Red,
-            },
-        ),
-        gem_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x26_73_1E,
-                s_border: 0x52_C4_45,
-                a_bg: 0x6C_E0_5E,
-                a_text: 0x09_1C_07,
-                a_border: 0xE0_FF_DB,
-                b_bg: 0x1A_40_17,
-                b_text: 0xD1_FF_CC,
-                b_border: 0x82_ED_74,
-                c_bg: 0x0E_1F_0D,
-                c_text: 0x9C_E3_94,
-                c_border: 0x40_8C_38,
-                beam: BeamColor::Green,
-            },
-        ),
-        gear_ramp(
-            0xF5_FA_FF,
-            GroupHexes {
-                s_text: 0x4B_40_B3,
-                s_border: 0x7D_72_EB,
-                a_bg: 0x94_8A_F5,
-                a_text: 0x11_0D_29,
-                a_border: 0xEB_E8_FF,
-                b_bg: 0x25_20_52,
-                b_text: 0xE0_DC_FF,
-                b_border: 0xAD_A3_FF,
-                c_bg: 0x12_10_26,
-                c_text: 0xB8_B0_FA,
-                c_border: 0x5D_54_B0,
-                beam: BeamColor::Purple,
-            },
-        ),
-    );
-    p.gear_base = p
-        .gear_base
-        .with_text(rgb(0xEA_F5_FF, 255))
-        .with_border(rgb(0xCC_E6_FA, 255));
-    p.gear_base_low = p
-        .gear_base_low
-        .with_text(rgb(0xD6_E8_F7, 255))
-        .with_border(rgb(0xA8_C4_DC, 185));
-    p.gear_fractured = p
-        .gear_fractured
-        .with_text(rgb(0xFF_EC_BF, 255))
-        .with_border(rgb(0xF2_B4_38, 255))
-        .with_accent_beam(BeamColor::Yellow, true);
-    p.map_pinnacle = p
-        .map_pinnacle
-        .with_border(rgb(0xEB_78_36, 255))
-        .with_accent_beam(BeamColor::Orange, false);
-    p.map_special = p
-        .map_special
-        .with_text(rgb(0xC2_FF_F7, 255))
-        .with_border(rgb(0x22_C9_B8, 255));
-    p.unique_ambig = p
-        .unique_ambig
-        .with_text(rgb(0xEA_F5_FF, 255))
-        .with_border(rgb(0xCC_E6_FA, 255));
-    p
-};
-
-// Maraketh & Vastiri (PoE 2 Desert)
-const MARAKETH_VASTIRI: ThemePalette = {
-    let mut p = build_theme(
-        FilterTheme::MarakethVastiri,
-        currency_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x06_6B_66,
-                s_border: 0x16_AB_A4,
-                a_bg: 0x1C_B8_B0,
-                a_text: 0x04_1C_1B,
-                a_border: 0xD4_FF_FC,
-                b_bg: 0x0A_3B_39,
-                b_text: 0xC2_FA_F6,
-                b_border: 0x36_D4_CC,
-                c_bg: 0x09_1E_1D,
-                c_text: 0x78_D6_D1,
-                c_border: 0x24_80_7B,
-                beam: BeamColor::Cyan,
-            },
-        ),
-        unique_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x99_12_20,
-                s_border: 0xCC_25_36,
-                a_bg: 0xC4_25_35,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xFF_C7_CC,
-                b_bg: 0x4A_0E_14,
-                b_text: 0xFA_D2_D6,
-                b_border: 0xE6_47_57,
-                c_bg: 0x1F_0A_0C,
-                c_text: 0xE3_88_91,
-                c_border: 0x8C_29_33,
-                beam: BeamColor::Red,
-            },
-        ),
-        map_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x6B_5B_38,
-                s_border: 0xB8_A0_70,
-                a_bg: 0xED_E0_C2,
-                a_text: 0x1C_17_0E,
-                a_border: 0xFF_FD_F5,
-                b_bg: 0x40_39_2B,
-                b_text: 0xFA_F4_E6,
-                b_border: 0xD4_C3_9E,
-                c_bg: 0x1C_19_14,
-                c_text: 0xD4_C7_AD,
-                c_border: 0x7D_70_56,
-                beam: BeamColor::White,
-            },
-        ),
-        fragment_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x85_52_00,
-                s_border: 0xDE_92_16u32,
-                a_bg: 0xF2_A7_24,
-                a_text: 0x17_0F_02,
-                a_border: 0xFF_F0_C2,
-                b_bg: 0x4F_33_08,
-                b_text: 0xFF_EA_B8,
-                b_border: 0xF5_B8_42,
-                c_bg: 0x1F_16_08,
-                c_text: 0xE6_BF_70,
-                c_border: 0x91_6A_1E,
-                beam: BeamColor::Yellow,
-            },
-        ),
-        card_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x1F_3B_A8,
-                s_border: 0x3B_5E_E0,
-                a_bg: 0x34_54_D9,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xC7_D6_FF,
-                b_bg: 0x14_1E_4D,
-                b_text: 0xD4_E0_FF,
-                b_border: 0x61_82_FA,
-                c_bg: 0x0D_12_29,
-                c_text: 0x99_B2_FA,
-                c_border: 0x3B_54_A8,
-                beam: BeamColor::Blue,
-            },
-        ),
-        mat_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x9E_39_18,
-                s_border: 0xD4_5B_33,
-                a_bg: 0xDB_63_3B,
-                a_text: 0x17_09_04,
-                a_border: 0xFF_D9_C7,
-                b_bg: 0x4A_1F_12,
-                b_text: 0xFA_D7_C8,
-                b_border: 0xED_7F_58,
-                c_bg: 0x1F_10_0B,
-                c_text: 0xE3_9A_80,
-                c_border: 0x8F_46_2E,
-                beam: BeamColor::Orange,
-            },
-        ),
-        gem_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x24_6E_2F,
-                s_border: 0x4E_B5_5E,
-                a_bg: 0x63_C2_70,
-                a_text: 0x08_1C_0B,
-                a_border: 0xDC_FF_E0,
-                b_bg: 0x1A_3D_20,
-                b_text: 0xCE_F7_D4,
-                b_border: 0x7A_D4_86,
-                c_bg: 0x0E_1F_11,
-                c_text: 0x94_D9_9E,
-                c_border: 0x3D_82_47,
-                beam: BeamColor::Green,
-            },
-        ),
-        gear_ramp(
-            0xFF_FB_F0,
-            GroupHexes {
-                s_text: 0x7D_26_66,
-                s_border: 0xB3_47_97,
-                a_bg: 0xA8_46_8E,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xF7_CC_E9,
-                b_bg: 0x3D_18_34,
-                b_text: 0xF5_D1_EB,
-                b_border: 0xCC_68_B2,
-                c_bg: 0x1C_0D_18,
-                c_text: 0xD9_96_C7,
-                c_border: 0x80_38_6D,
-                beam: BeamColor::Pink,
-            },
-        ),
-    );
-    p.gear_base = p
-        .gear_base
-        .with_text(rgb(0xFA_F4_E6, 255))
-        .with_border(rgb(0xED_E0_C2, 255));
-    p.gear_base_low = p
-        .gear_base_low
-        .with_text(rgb(0xEA_E2_CF, 255))
-        .with_border(rgb(0xC9_BC_9E, 185));
-    p.gear_fractured = p
-        .gear_fractured
-        .with_text(rgb(0xFF_EA_B8, 255))
-        .with_border(rgb(0xF2_A7_24, 255))
-        .with_accent_beam(BeamColor::Yellow, true);
-    p.map_pinnacle = p.map_pinnacle.with_border(rgb(0xC4_25_35, 255));
-    p.map_special = p
-        .map_special
-        .with_text(rgb(0xC2_FA_F6, 255))
-        .with_border(rgb(0x1C_B8_B0, 255));
-    p.frag_scarab = p
-        .frag_scarab
-        .with_text(rgb(0xFF_D9_C7, 255))
-        .with_border(rgb(0xDB_63_3B, 255));
-    p
-};
-
 // Breach & Delirium (Nightmare)
 const BREACH_DELIRIUM: ThemePalette = {
     let mut p = build_theme(
@@ -2075,184 +1550,580 @@ const BREACH_DELIRIUM: ThemePalette = {
     p
 };
 
-// Azmeri Wildwood (Ogham / Wisps)
-const AZMERI_WILDWOOD: ThemePalette = {
+// Pastel (Creamy Macaron S/A, Powdery Dusty-Pastel B, Soft Twilight-Slate C)
+const PASTEL: ThemePalette = {
     let mut p = build_theme(
-        FilterTheme::AzmeriWildwood,
+        FilterTheme::Pastel,
         currency_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x09_70_36,
-                s_border: 0x1C_B8_5F,
-                a_bg: 0x22_C4_68,
-                a_text: 0x04_1C_0E,
-                a_border: 0xD4_FF_E6,
-                b_bg: 0x0B_3D_20,
-                b_text: 0xC2_FF_DC,
-                b_border: 0x3A_E0_82,
-                c_bg: 0x09_1F_12,
-                c_text: 0x78_E0_A5,
-                c_border: 0x24_85_4E,
-                beam: BeamColor::Green,
+                s_text: 0x73_4D_1F,
+                s_border: 0xF0_CC_78,
+                a_bg: 0xFA_E6_B4,
+                a_text: 0x1F_18_26,
+                a_border: 0xFF_FA_E8,
+                b_bg: 0xDB_C6_95,
+                b_text: 0x1B_15_24,
+                b_border: 0xFF_F5_D6,
+                c_bg: 0x29_25_2E,
+                c_text: 0xFA_E6_B4,
+                c_border: 0xB8_A4_79,
+                beam: BeamColor::Yellow,
             },
         ),
         unique_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0xA6_12_29,
-                s_border: 0xDE_28_44,
-                a_bg: 0xD9_29_44,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xFF_C2_CC,
-                b_bg: 0x4F_10_1B,
-                b_text: 0xFF_D1_D9,
-                b_border: 0xF5_4C_66,
-                c_bg: 0x21_0A_0E,
-                c_text: 0xED_87_98,
-                c_border: 0x94_29_3B,
-                beam: BeamColor::Red,
+                s_text: 0x8F_3E_36,
+                s_border: 0xF2_A6_94,
+                a_bg: 0xFF_C7_B8,
+                a_text: 0x1F_18_26,
+                a_border: 0xFF_EE_E8,
+                b_bg: 0xE0_A8_9B,
+                b_text: 0x1B_15_24,
+                b_border: 0xFF_E6_DE,
+                c_bg: 0x2B_23_2B,
+                c_text: 0xFF_CC_BD,
+                c_border: 0xBD_8B_80,
+                beam: BeamColor::Orange,
             },
         ),
         map_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x5E_5A_45,
-                s_border: 0xA8_A2_85,
-                a_bg: 0xE0_DC_C8,
-                a_text: 0x17_16_10,
-                a_border: 0xFF_FF_F5,
-                b_bg: 0x34_34_2C,
-                b_text: 0xF5_F3_E8,
-                b_border: 0xC7_C2_AC,
-                c_bg: 0x17_17_13,
-                c_text: 0xCC_C8_B6,
-                c_border: 0x73_70_5E,
-                beam: BeamColor::White,
+                s_text: 0x32_4B_80,
+                s_border: 0x9E_BA_F5,
+                a_bg: 0xC4_D7_FF,
+                a_text: 0x1F_18_26,
+                a_border: 0xEE_F4_FF,
+                b_bg: 0x9F_B4_DE,
+                b_text: 0x1B_15_24,
+                b_border: 0xE3_EC_FF,
+                c_bg: 0x22_25_33,
+                c_text: 0xC7_DA_FF,
+                c_border: 0x83_97_BD,
+                beam: BeamColor::Blue,
             },
         ),
         fragment_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x73_1B_B5,
-                s_border: 0xA8_42_F2,
-                a_bg: 0xA3_42_EB,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xEA_CC_FF,
-                b_bg: 0x39_14_52,
-                b_text: 0xEE_D1_FF,
-                b_border: 0xC0_6B_F7,
-                c_bg: 0x19_0C_24,
-                c_text: 0xD2_99_F5,
-                c_border: 0x7D_3B_A8,
-                beam: BeamColor::Purple,
+                s_text: 0x8C_31_57,
+                s_border: 0xF2_9E_C2,
+                a_bg: 0xFF_C2_DC,
+                a_text: 0x1F_18_26,
+                a_border: 0xFF_EB_F4,
+                b_bg: 0xE0_A2_BE,
+                b_text: 0x1B_15_24,
+                b_border: 0xFF_E0_EE,
+                c_bg: 0x2B_22_2E,
+                c_text: 0xFF_C7_E0,
+                c_border: 0xBD_84_9F,
+                beam: BeamColor::Pink,
             },
         ),
         card_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x06_6C_78,
-                s_border: 0x16_C2_D4,
-                a_bg: 0x1E_D4_E6,
-                a_text: 0x04_1B_1E,
-                a_border: 0xD4_FC_FF,
-                b_bg: 0x08_3C_42,
-                b_text: 0xC2_FA_FF,
-                b_border: 0x3B_E4_F5,
-                c_bg: 0x08_1E_21,
-                c_text: 0x7A_E0_EB,
-                c_border: 0x24_81_8C,
+                s_text: 0x1E_5F_69,
+                s_border: 0x8C_D9_E0,
+                a_bg: 0xB8_EE_F2,
+                a_text: 0x1F_18_26,
+                a_border: 0xEB_FD_FF,
+                b_bg: 0x94_CA_D0,
+                b_text: 0x1B_15_24,
+                b_border: 0xDE_FA_FC,
+                c_bg: 0x20_29_30,
+                c_text: 0xBD_F0_F5,
+                c_border: 0x7B_AB_B0,
                 beam: BeamColor::Cyan,
             },
         ),
         mat_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x7D_5B_00,
-                s_border: 0xDB_A6_14,
-                a_bg: 0xF5_C4_2E,
-                a_text: 0x17_12_03,
-                a_border: 0xFF_F6_C7,
-                b_bg: 0x4A_3A_0A,
-                b_text: 0xFF_F0_BA,
-                b_border: 0xF5_CE_4C,
-                c_bg: 0x1C_17_08,
-                c_text: 0xE6_CA_70,
-                c_border: 0x8F_75_1E,
-                beam: BeamColor::Yellow,
+                s_text: 0x55_3A_85,
+                s_border: 0xC4_A6_F5,
+                a_bg: 0xDB_C7_FF,
+                a_text: 0x1F_18_26,
+                a_border: 0xF5_ED_FF,
+                b_bg: 0xB9_A4_DE,
+                b_text: 0x1B_15_24,
+                b_border: 0xF0_E6_FF,
+                c_bg: 0x27_22_33,
+                c_text: 0xDE_CC_FF,
+                c_border: 0x9B_88_BD,
+                beam: BeamColor::Purple,
             },
         ),
         gem_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x4A_6E_08,
-                s_border: 0x93_CC_26,
-                a_bg: 0xA8_E0_38,
-                a_text: 0x11_1A_04,
-                a_border: 0xEE_FF_BF,
-                b_bg: 0x2E_42_0D,
-                b_text: 0xE3_FF_A8,
-                b_border: 0xB9_ED_4C,
-                c_bg: 0x15_1F_08,
-                c_text: 0xC0_E6_75,
-                c_border: 0x68_8F_22,
+                s_text: 0x27_61_44,
+                s_border: 0x8E_DC_B5,
+                a_bg: 0xBE_F0_D5,
+                a_text: 0x1F_18_26,
+                a_border: 0xEB_FF_F4,
+                b_bg: 0x98_CA_B0,
+                b_text: 0x1B_15_24,
+                b_border: 0xDE_FF_ED,
+                c_bg: 0x20_2A_2B,
+                c_text: 0xC2_F2_D8,
+                c_border: 0x7E_AD_94,
                 beam: BeamColor::Green,
             },
         ),
         gear_ramp(
-            0xF7_FF_F7,
+            0xFF_F8_FB,
             GroupHexes {
-                s_text: 0x22_48_99,
-                s_border: 0x47_76_D9,
-                a_bg: 0x3B_68_C4,
-                a_text: 0xFF_FF_FF,
-                a_border: 0xC7_DB_FF,
-                b_bg: 0x16_27_4D,
-                b_text: 0xD4_E4_FF,
-                b_border: 0x63_92_F2,
-                c_bg: 0x0D_16_29,
-                c_text: 0x96_B8_FA,
-                c_border: 0x3C_5F_A8,
-                beam: BeamColor::Blue,
+                s_text: 0x5E_44_59,
+                s_border: 0xCF_B2_C8,
+                a_bg: 0xE8_D8_E3,
+                a_text: 0x1F_18_26,
+                a_border: 0xFF_F7_FC,
+                b_bg: 0xC7_B6_C4,
+                b_text: 0x1B_15_24,
+                b_border: 0x8C_6F_88,
+                c_bg: 0x28_24_2E,
+                c_text: 0xEB_DC_E8,
+                c_border: 0xA3_93_A1,
+                beam: BeamColor::White,
             },
         ),
     );
+    p.gear_rare = PlateStyle {
+        label: "Routine Rare",
+        sample_item: "Opal Ring",
+        text: rgb(0xF2_F0_A6, 255),
+        border: Some(rgb(0x9C_9B_5E, 185)),
+        background: rgb(0x25_24_2B, 222),
+        font_size: 32,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
+    p.gear_utility = PlateStyle {
+        label: "Salvage / 6S",
+        sample_item: "6-Socket Plate",
+        text: rgb(0xE0_D8_E6, 255),
+        border: Some(rgb(0x94_8C_A3, 185)),
+        background: rgb(0x24_22_2C, 222),
+        font_size: 32,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
+    p.gear_base = p
+        .gear_base
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xFF_FB_FD, 255));
+    p.gear_base_low = p
+        .gear_base_low
+        .with_text(rgb(0xF5_ED_F2, 255))
+        .with_border(rgb(0xCF_C2_CC, 185));
     p.gear_fractured = p
         .gear_fractured
-        .with_text(rgb(0xFF_F0_BA, 255))
-        .with_border(rgb(0xF5_C4_2E, 255))
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xE6_B4_4C, 255))
         .with_accent_beam(BeamColor::Yellow, true);
+    p.gear_influenced = p
+        .gear_influenced
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0x52_B8_CC, 255));
     p.gear_jewel = p
         .gear_jewel
-        .with_text(rgb(0xC2_FF_DC, 255))
-        .with_border(rgb(0x22_C4_68, 255));
-    p.map_pinnacle = p.map_pinnacle.with_border(rgb(0xD9_29_44, 255));
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0x4E_BA_88, 255));
+    p.gear_jewel_low = p
+        .gear_jewel_low
+        .with_text(rgb(0xC2_F2_D8, 255))
+        .with_border(rgb(0x7E_AD_94, 185));
+    p.unique_ambig = p
+        .unique_ambig
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xD9_9E_36, 255))
+        .with_accent_beam(BeamColor::Yellow, false);
+    p.unique_special = p
+        .unique_special
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xE6_78_AD, 255));
+    p.map_pinnacle = p
+        .map_pinnacle
+        .with_text(rgb(0x1F_18_26, 255))
+        .with_border(rgb(0xE0_67_85, 255))
+        .with_accent_beam(BeamColor::Red, false);
     p.map_special = p
         .map_special
-        .with_text(rgb(0xEE_D1_FF, 255))
-        .with_border(rgb(0xC0_6B_F7, 255))
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0x8B_66_CC, 255))
         .with_accent_beam(BeamColor::Purple, true);
     p.frag_scarab = p
         .frag_scarab
-        .with_text(rgb(0xC2_FA_FF, 255))
-        .with_border(rgb(0x1E_D4_E6, 255));
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xDB_72_4B, 255));
     p.frag_scarab_c = p
         .frag_scarab_c
-        .with_text(rgb(0x8A_E3_EB, 255))
-        .with_border(rgb(0x16_A1_B0, 185));
+        .with_text(rgb(0xFF_CC_BD, 255))
+        .with_border(rgb(0xBD_8B_80, 185));
+    p.mat_delirium = p
+        .mat_delirium
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0x42_B0_BD, 255));
+    p.mat_delirium_c = p
+        .mat_delirium_c
+        .with_text(rgb(0xBD_F0_F5, 255))
+        .with_border(rgb(0x7B_AB_B0, 185));
+    p.mat_omen = p
+        .mat_omen
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xE6_6B_94, 255))
+        .with_accent_beam(BeamColor::Pink, true);
+    p.mat_omen_c = p
+        .mat_omen_c
+        .with_text(rgb(0xFF_C7_E0, 255))
+        .with_border(rgb(0xBD_84_9F, 185));
+    p.gem_vaal = p
+        .gem_vaal
+        .with_text(rgb(0x1B_15_24, 255))
+        .with_border(rgb(0xE0_67_85, 255));
+    p.gem_prestige = p
+        .gem_prestige
+        .with_text(rgb(0x1F_18_26, 255))
+        .with_border(rgb(0xD9_A3_38, 255));
+    p.c_low = PlateStyle {
+        label: "C · Low",
+        sample_item: "Scroll of Wisdom",
+        text: rgb(0xDB_D2_E3, 255),
+        border: None,
+        background: rgb(0x23_20_2B, 215),
+        font_size: 32,
+        sound: Some((4, 160)),
+        beam: None,
+        minimap: None,
+    };
+    p.gold = PlateStyle {
+        label: "Gold",
+        sample_item: "Gold",
+        text: rgb(0xFA_E6_B4, 255),
+        border: None,
+        background: rgb(0x26_23_2E, 215),
+        font_size: 30,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
     p.quest = PlateStyle {
         label: "Quest Item",
         sample_item: "Book of Skill",
-        text: rgb(0xFF_F6_C7, 255),
-        border: Some(rgb(0xF5_C4_2E, 255)),
-        background: rgb(0x0B_3D_20, 250),
+        text: rgb(0xC7_FF_E2, 255),
+        border: Some(rgb(0x8E_DC_B5, 255)),
+        background: rgb(0x1E_3D_32u32, 248),
         font_size: 40,
         sound: Some((3, 250)),
-        beam: Some((BeamColor::Yellow, false)),
+        beam: Some((BeamColor::Green, false)),
         minimap: Some((
             MinimapSize::Medium,
-            BeamColor::Yellow,
+            BeamColor::Green,
             MinimapShape::Pentagon,
         )),
+    };
+    p.catch_all = PlateStyle {
+        label: "Safety Catch-All",
+        sample_item: "Unknown League Drop",
+        text: rgb(0xFF_F8_FB, 255),
+        border: Some(rgb(0xFA_E6_B4, 255)),
+        background: rgb(0x73_29_5A, 255),
+        font_size: 42,
+        sound: Some((10, 300)),
+        beam: Some((BeamColor::Pink, false)),
+        minimap: Some((MinimapSize::Large, BeamColor::Pink, MinimapShape::Kite)),
+    };
+    p
+};
+
+// Kanagawa (Kanagawa Wave: Deep Sumi-Ink Darks, Crisp Wave-Foam S, Lacquer & Indigo A)
+const KANAGAWA: ThemePalette = {
+    let mut p = build_theme(
+        FilterTheme::Kanagawa,
+        currency_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x6B_4A_0C,
+                s_border: 0xC0_A3_6E,
+                a_bg: 0xE6_C3_84,
+                a_text: 0x16_16_1D,
+                a_border: 0xFA_F5_DF,
+                b_bg: 0x2D_29_26,
+                b_text: 0xF0_D2_96,
+                b_border: 0xE6_C3_84,
+                c_bg: 0x18_18_20,
+                c_text: 0xE6_C3_84,
+                c_border: 0x8F_79_50,
+                beam: BeamColor::Yellow,
+            },
+        ),
+        unique_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x8F_39_0A,
+                s_border: 0xE6_7E_35,
+                a_bg: 0xF5_8E_47,
+                a_text: 0x16_16_1D,
+                a_border: 0xFF_E2_C7,
+                b_bg: 0x33_22_24,
+                b_text: 0xFF_B2_80,
+                b_border: 0xFF_A0_66,
+                c_bg: 0x1A_18_20,
+                c_text: 0xFF_A0_66,
+                c_border: 0x9E_62_3E,
+                beam: BeamColor::Orange,
+            },
+        ),
+        map_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x1D_3B_73,
+                s_border: 0x58_7A_BD,
+                a_bg: 0x2B_4D_82,
+                a_text: 0xF5_F4_EC,
+                a_border: 0x8C_B0_F0,
+                b_bg: 0x22_32_49,
+                b_text: 0xB8_D0_FA,
+                b_border: 0x7E_9C_D8,
+                c_bg: 0x17_1C_26,
+                c_text: 0x96_B3_EB,
+                c_border: 0x54_6B_96,
+                beam: BeamColor::Blue,
+            },
+        ),
+        fragment_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x8C_1D_28,
+                s_border: 0xC3_40_43,
+                a_bg: 0xB8_32_3C,
+                a_text: 0xFA_F5_EB,
+                a_border: 0xFF_AD_B4,
+                b_bg: 0x36_1E_26,
+                b_text: 0xFF_99_A0,
+                b_border: 0xFF_5D_62,
+                c_bg: 0x1B_16_1F,
+                c_text: 0xFF_8A_91,
+                c_border: 0x9E_42_49,
+                beam: BeamColor::Red,
+            },
+        ),
+        card_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x16_58_6E,
+                s_border: 0x65_A3_BA,
+                a_bg: 0x76_BD_D4,
+                a_text: 0x12_16_1F,
+                a_border: 0xE3_F7_FC,
+                b_bg: 0x1B_31_3D,
+                b_text: 0xA8_DF_F0,
+                b_border: 0x7F_B4_CA,
+                c_bg: 0x16_1C_24,
+                c_text: 0x8C_C4_D9,
+                c_border: 0x52_78_87,
+                beam: BeamColor::Cyan,
+            },
+        ),
+        mat_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x4B_33_7A,
+                s_border: 0x88_70_B5,
+                a_bg: 0x5B_45_8C,
+                a_text: 0xF4_EE_FF,
+                a_border: 0xC4_AE_F0,
+                b_bg: 0x2A_22_40,
+                b_text: 0xCC_BA_F0,
+                b_border: 0x95_7F_B8,
+                c_bg: 0x1A_18_26,
+                c_text: 0xB5_A1_DB,
+                c_border: 0x6B_5B_8A,
+                beam: BeamColor::Purple,
+            },
+        ),
+        gem_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x32_52_16u32,
+                s_border: 0x76_94_6A,
+                a_bg: 0x96_BA_68,
+                a_text: 0x13_18_10,
+                a_border: 0xE8_F7_D4,
+                b_bg: 0x1E_30_26,
+                b_text: 0xB8_D9_8E,
+                b_border: 0x98_BB_6C,
+                c_bg: 0x16_1D_1D,
+                c_text: 0xA3_C7_77,
+                c_border: 0x62_7A_48,
+                beam: BeamColor::Green,
+            },
+        ),
+        gear_ramp(
+            0xF5_F2_E4,
+            GroupHexes {
+                s_text: 0x24_4A_48,
+                s_border: 0x6A_95_89,
+                a_bg: 0x23_52_5C,
+                a_text: 0xE8_F5_F2,
+                a_border: 0x82_B8_B0,
+                b_bg: 0x2A_2A_37,
+                b_text: 0xDC_D7_BA,
+                b_border: 0x7A_A8_9F,
+                c_bg: 0x1A_1A_24,
+                c_text: 0xC8_C0_93,
+                c_border: 0x5C_7D_77,
+                beam: BeamColor::Cyan,
+            },
+        ),
+    );
+    p.gear_rare = PlateStyle {
+        label: "Routine Rare",
+        sample_item: "Opal Ring",
+        text: rgb(0xE8_DE_82, 255),
+        border: Some(rgb(0x85_7E_45, 185)),
+        background: rgb(0x1F_1F_28, 222),
+        font_size: 32,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
+    p.gear_utility = PlateStyle {
+        label: "Salvage / 6S",
+        sample_item: "6-Socket Plate",
+        text: rgb(0xDC_D7_BA, 255),
+        border: Some(rgb(0x72_71_69, 185)),
+        background: rgb(0x1A_1A_22, 222),
+        font_size: 32,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
+    p.gear_base = p
+        .gear_base
+        .with_text(rgb(0xF5_F2_E4, 255))
+        .with_border(rgb(0xDC_D7_BA, 255));
+    p.gear_base_low = p
+        .gear_base_low
+        .with_text(rgb(0xDC_D7_BA, 255))
+        .with_border(rgb(0x9E_97_78, 185));
+    p.gear_fractured = p
+        .gear_fractured
+        .with_text(rgb(0xDC_D7_BA, 255))
+        .with_border(rgb(0xE6_C3_84, 255))
+        .with_accent_beam(BeamColor::Yellow, true);
+    p.gear_influenced = p
+        .gear_influenced
+        .with_text(rgb(0xDC_D7_BA, 255))
+        .with_border(rgb(0x7F_B4_CA, 255));
+    p.gear_jewel = p
+        .gear_jewel
+        .with_text(rgb(0xDC_D7_BA, 255))
+        .with_border(rgb(0x98_BB_6C, 255));
+    p.gear_jewel_low = p
+        .gear_jewel_low
+        .with_text(rgb(0xA3_C7_77, 255))
+        .with_border(rgb(0x62_7A_48, 185));
+    p.unique_ambig = p
+        .unique_ambig
+        .with_text(rgb(0xFF_B2_80, 255))
+        .with_border(rgb(0xE6_C3_84, 255))
+        .with_accent_beam(BeamColor::Yellow, false);
+    p.unique_special = p
+        .unique_special
+        .with_text(rgb(0xFF_B2_80, 255))
+        .with_border(rgb(0xD2_7E_99, 255));
+    p.map_pinnacle = p
+        .map_pinnacle
+        .with_border(rgb(0xFF_5D_62, 255))
+        .with_accent_beam(BeamColor::Red, false);
+    p.map_special = p
+        .map_special
+        .with_text(rgb(0xB8_D0_FA, 255))
+        .with_border(rgb(0xD2_7E_99, 255))
+        .with_accent_beam(BeamColor::Pink, true);
+    p.frag_scarab = p
+        .frag_scarab
+        .with_text(rgb(0xFF_99_A0, 255))
+        .with_border(rgb(0xFF_A0_66, 255));
+    p.frag_scarab_c = p
+        .frag_scarab_c
+        .with_text(rgb(0xF5_B0_84, 255))
+        .with_border(rgb(0xA6_66_3F, 185));
+    p.mat_delirium = p
+        .mat_delirium
+        .with_text(rgb(0xCC_BA_F0, 255))
+        .with_border(rgb(0x7F_B4_CA, 255));
+    p.mat_delirium_c = p
+        .mat_delirium_c
+        .with_text(rgb(0x96_C9_DB, 255))
+        .with_border(rgb(0x52_7A_8A, 185));
+    p.mat_omen = p
+        .mat_omen
+        .with_text(rgb(0xCC_BA_F0, 255))
+        .with_border(rgb(0xFF_5D_62, 255))
+        .with_accent_beam(BeamColor::Red, true);
+    p.mat_omen_c = p
+        .mat_omen_c
+        .with_text(rgb(0xF5_8E_96, 255))
+        .with_border(rgb(0x9E_42_49, 185));
+    p.gem_vaal = p
+        .gem_vaal
+        .with_text(rgb(0xB8_D9_8E, 255))
+        .with_border(rgb(0xFF_5D_62, 255));
+    p.gem_prestige = p.gem_prestige.with_border(rgb(0xE6_C3_84, 255));
+    p.c_low = PlateStyle {
+        label: "C · Low",
+        sample_item: "Scroll of Wisdom",
+        text: rgb(0xC8_C0_93, 255),
+        border: None,
+        background: rgb(0x18_18_20, 215),
+        font_size: 32,
+        sound: Some((4, 160)),
+        beam: None,
+        minimap: None,
+    };
+    p.gold = PlateStyle {
+        label: "Gold",
+        sample_item: "Gold",
+        text: rgb(0xE6_C3_84, 255),
+        border: None,
+        background: rgb(0x1A_1A_22, 215),
+        font_size: 30,
+        sound: None,
+        beam: None,
+        minimap: None,
+    };
+    p.quest = PlateStyle {
+        label: "Quest Item",
+        sample_item: "Book of Skill",
+        text: rgb(0xC9_E6_A3, 255),
+        border: Some(rgb(0x98_BB_6C, 255)),
+        background: rgb(0x1B_2B_24, 248),
+        font_size: 40,
+        sound: Some((3, 250)),
+        beam: Some((BeamColor::Green, false)),
+        minimap: Some((
+            MinimapSize::Medium,
+            BeamColor::Green,
+            MinimapShape::Pentagon,
+        )),
+    };
+    p.catch_all = PlateStyle {
+        label: "Safety Catch-All",
+        sample_item: "Unknown League Drop",
+        text: rgb(0xF5_F2_E4, 255),
+        border: Some(rgb(0xE6_C3_84, 255)),
+        background: rgb(0x7A_18_3B, 255),
+        font_size: 42,
+        sound: Some((10, 300)),
+        beam: Some((BeamColor::Pink, false)),
+        minimap: Some((MinimapSize::Large, BeamColor::Pink, MinimapShape::Kite)),
     };
     p
 };

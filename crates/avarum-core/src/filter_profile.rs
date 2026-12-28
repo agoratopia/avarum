@@ -40,41 +40,43 @@ impl FilterStrictness {
     }
 }
 
-/// Colour theme for compiled `.filter` plates (Wraeclast Classic + 6 faction palettes).
+/// Colour theme for compiled `.filter` plates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilterTheme {
     /// Default upgraded Path of Exile native drop-colour palette.
+    ///
+    /// Legacy and removed theme slugs deserialize here for config compatibility.
     #[default]
-    #[serde(alias = "wraeclast_native")]
+    #[serde(
+        alias = "wraeclast_native",
+        alias = "vaal_empire",
+        alias = "vaal_azurite",
+        alias = "kalguur_runes",
+        alias = "kalandra_twilight",
+        alias = "maraketh_vastiri",
+        alias = "azmeri_wildwood"
+    )]
     WraeclastClassic,
-    /// Vaal Empire (Utzaal / Atziri): turquoise jade, sacrificial crimson, temple gold, and obsidian indigo.
-    #[serde(alias = "vaal_azurite")]
-    VaalEmpire,
     /// Exarch & Eater (Eldritch Atlas): bioluminescent cyan, searing magma, abyssal cobalt, and Maven pink.
     #[serde(alias = "atlas_eldritch")]
     ExarchEater,
-    /// Kalguur & Runes (Kingsmarch / Nordic): glacier silver, Verisium copper, sea cobalt, and aurora lime.
-    #[serde(alias = "kalandra_twilight")]
-    KalguurRunes,
-    /// Maraketh & Vastiri (PoE 2 Desert): oasis turquoise, Faridun carmine, desert sandstone, and saffron gold.
-    MarakethVastiri,
     /// Breach & Delirium (Nightmare): Breach magenta, Xoph fire, Delirium mist, Chayula violet, and Tul ice.
     BreachDelirium,
-    /// Azmeri Wildwood (Ogham / Wisps): emerald canopy, briar red, birch ivory, and Vivid/Wild/Primal wisps.
-    AzmeriWildwood,
+    /// Pastel: creamy macaron A plates, powdery dusty-pastel B plates, and soft twilight-slate C plates.
+    Pastel,
+    /// Kanagawa: sumi-ink darks, warm washi highlights, and ukiyo-e mineral pigments.
+    Kanagawa,
 }
 
 impl FilterTheme {
     /// All available colour themes in display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 5] = [
         Self::WraeclastClassic,
-        Self::VaalEmpire,
         Self::ExarchEater,
-        Self::KalguurRunes,
-        Self::MarakethVastiri,
         Self::BreachDelirium,
-        Self::AzmeriWildwood,
+        Self::Pastel,
+        Self::Kanagawa,
     ];
 
     /// Human-readable theme name.
@@ -82,12 +84,10 @@ impl FilterTheme {
     pub const fn label(self) -> &'static str {
         match self {
             Self::WraeclastClassic => "Wraeclast Classic",
-            Self::VaalEmpire => "Vaal Empire",
             Self::ExarchEater => "Exarch & Eater",
-            Self::KalguurRunes => "Kalguur & Runes",
-            Self::MarakethVastiri => "Maraketh & Vastiri",
             Self::BreachDelirium => "Breach & Delirium",
-            Self::AzmeriWildwood => "Azmeri Wildwood",
+            Self::Pastel => "Pastel",
+            Self::Kanagawa => "Kanagawa",
         }
     }
 }
@@ -973,14 +973,14 @@ mod tests {
         let p1_ls = FilterProfile::for_preset(Game::Poe1, FilterStrictness::LeagueStart);
         assert_eq!(p1_ls.min_gold, 0);
 
-        p1.theme = FilterTheme::KalguurRunes;
+        p1.theme = FilterTheme::Kanagawa;
         p1.pinned_league = Some("Settlers".to_owned());
         p1.pins.push(ManualPin {
             item_name: "Divine Orb".to_owned(),
             action: PinAction::AlwaysShow { tier: PinTier::S },
         });
         p1.apply_preset(FilterStrictness::Uber);
-        assert_eq!(p1.theme, FilterTheme::KalguurRunes);
+        assert_eq!(p1.theme, FilterTheme::Kanagawa);
         assert_eq!(p1.pinned_league.as_deref(), Some("Settlers"));
         assert_eq!(p1.pins.len(), 1);
         assert!((p1.thresholds.a_value - 60.0).abs() < f64::EPSILON);
@@ -1011,14 +1011,30 @@ mod tests {
         let decoded: FilterProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, p2);
 
-        // Legacy theme slugs deserialize cleanly into their successor themes.
-        for (legacy, expected) in [
+        // Every active theme round-trips through serde JSON cleanly.
+        for theme in FilterTheme::ALL {
+            let encoded = serde_json::to_string(&theme).unwrap();
+            let decoded: FilterTheme = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, theme);
+        }
+
+        // All active slugs and removed/legacy theme slugs deserialize cleanly.
+        for (raw, expected) in [
+            ("\"wraeclast_classic\"", FilterTheme::WraeclastClassic),
+            ("\"exarch_eater\"", FilterTheme::ExarchEater),
+            ("\"breach_delirium\"", FilterTheme::BreachDelirium),
+            ("\"pastel\"", FilterTheme::Pastel),
+            ("\"kanagawa\"", FilterTheme::Kanagawa),
             ("\"wraeclast_native\"", FilterTheme::WraeclastClassic),
-            ("\"vaal_azurite\"", FilterTheme::VaalEmpire),
             ("\"atlas_eldritch\"", FilterTheme::ExarchEater),
-            ("\"kalandra_twilight\"", FilterTheme::KalguurRunes),
+            ("\"vaal_empire\"", FilterTheme::WraeclastClassic),
+            ("\"vaal_azurite\"", FilterTheme::WraeclastClassic),
+            ("\"kalguur_runes\"", FilterTheme::WraeclastClassic),
+            ("\"kalandra_twilight\"", FilterTheme::WraeclastClassic),
+            ("\"maraketh_vastiri\"", FilterTheme::WraeclastClassic),
+            ("\"azmeri_wildwood\"", FilterTheme::WraeclastClassic),
         ] {
-            let parsed: FilterTheme = serde_json::from_str(legacy).unwrap();
+            let parsed: FilterTheme = serde_json::from_str(raw).unwrap();
             assert_eq!(parsed, expected);
         }
     }

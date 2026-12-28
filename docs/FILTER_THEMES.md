@@ -91,7 +91,7 @@ size, background fill luminance and alpha, beams, and minimap icons:
 |---|---|---|---|---|---|
 | S (Tink) | `45` | Crisp bright white or faction-tinted ivory (`a=255`) | Deep saturated group hue (`>= 5.5:1` contrast) | Vivid group hue (`a=255`) | Sound `6` (300), permanent beam, `Large Star` |
 | A (High) | `42` | Vivid solid group hue (`a=252`) | Pitch-dark ink on bright hues (`L > 0.45`) or `#FFFFFF` on deep hues (`L < 0.25`) | Bright contrasting highlight (`a=255`) | Sound `1` (300), permanent beam, `Medium` group shape |
-| B (Mid) | `38` | Rich saturated medium-dark group fill (`a=246`) with clear hue chroma, never muddy grey-brown | Bright crisp tinted white (`a=255`) | Bright saturated group or subtype accent (`a=255`) | Group B sound, `Temp` beam, `Small` group shape |
+| B (Mid) | `38` | Rich saturated medium-dark group fill (`a=246`) with clear hue chroma, or a muted dusty-pastel fill in light-surface themes like Pastel, never muddy grey-brown | Bright crisp tinted white (`a=255`), or deep dark ink on light dusty-pastel fills | Bright saturated group or subtype accent (`a=255`) | Group B sound, `Temp` beam, `Small` group shape |
 | C (Low) | `32` | Dark translucent group-tinted backing (`a=222`) | Clean readable group-coloured text (`a=255`) | Muted group or subtype border (`a=185`) | Optional soft sound `4` (160), no beam, no minimap |
 
 ## Contrast and Balance
@@ -117,23 +117,21 @@ Gems, yellow/ivory Gear).
 
 Additional themes should look immediately distinct rather than tweaking the
 saturation or brightness of Wraeclast Classic under the same hue assignments.
-Anchor each alternate theme to a PoE 1 or PoE 2 faction or world motif (such as
-Vaal Empire, Exarch & Eater, Kalguur & Runes, Maraketh & Vastiri, Breach &
-Delirium, or Azmeri Wildwood):
+Anchor each alternate theme to a PoE faction/world motif or a cohesive colour
+system (such as Exarch & Eater, Breach & Delirium, Pastel, or Kanagawa):
 
-1. Rotate primary drop-group hues to reflect that faction's palette (for
-   example, Vaal jade-turquoise Currency, blood-crimson Uniques, and temple-gold
-   Maps; or Breach magenta Currency, Xoph orange Uniques, and Chayula violet
-   Fragments).
-2. Pick a faction-appropriate S-tier flash tint (such as warm ivory `#FFFBF0`
-   for Vaal/Maraketh, icy starlight `#F2FAFF` for Exarch & Eater, glacier
-   `#F5FAFF` for Kalguur, pure `#FFFFFF` for Breach & Delirium, or moonlit
-   `#F7FFF7` for Azmeri).
-3. Override subtype accents where the faction has iconic pairings (for example,
-   Exarch orange borders on Eldritch T17 maps and Omens, or Vaal gold borders on
-   Ambiguous Uniques and Fractured gear). Whenever a subtype overrides `.beam`,
-   update `.minimap` via `with_accent_beam(...)` so beam and minimap icon
-   colours stay aligned.
+1. Rotate primary drop-group hues to reflect the theme's palette (for example,
+   Exarch & Eater cyan Currency and searing magma Uniques, Breach magenta
+   Currency and Chayula violet Fragments, Pastel macaron fills with deep ink,
+   or Kanagawa ukiyo-e mineral pigments on sumi-ink darks).
+2. Pick a theme-appropriate S-tier flash tint (such as icy starlight `#F2FAFF`
+   for Exarch & Eater, pure `#FFFFFF` for Breach & Delirium, pearl-blush
+   `#FFF8FB` for Pastel, or wave-foam ivory `#F5F2E4` for Kanagawa).
+3. Override subtype accents where the theme has iconic pairings (for example,
+   Exarch orange borders on Eldritch T17 maps and Omens, or Kanagawa `carpYellow`
+   and `springBlue` borders on Fractured and Influenced gear). Whenever a
+   subtype overrides `.beam`, update `.minimap` via `with_accent_beam(...)` so
+   beam and minimap icon colours stay aligned.
 4. Verify that all 8 `A`-tier backgrounds are distinct, every plate passes the
    `>= 4.5:1` contrast test, and all themes compile cleanly for both PoE 1 and
    PoE 2.
