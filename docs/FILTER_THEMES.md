@@ -60,6 +60,13 @@ lightly tinted text where needed):
   with an emerald/teal border.
 - `gear_utility`: Salvage, 5L, 6S, RGB, Flasks, Tinctures, Charms, and Heist
   Rogue Gear (`32px`, cool steel border).
+- Quiet `32px` mixed-rarity rules (Clean Crafting Bases, Salvage, Flasks,
+  Charms, Tinctures, Heist gear, quiet Breach Rings, quiet Jewels, and campaign
+  Normal/Magic gear bands) keep the same dark translucent background, 1px
+  subtype border, and `32px` font size while tinting text by rarity: Normal
+  keeps off-white/silver text, Magic uses `quiet_magic_text` (`#9AB4FF`,
+  distinct from cyan influenced plates), and Rare uses classic rare-yellow
+  (`gear_rare.text`).
 
 ### Other Groups
 

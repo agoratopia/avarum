@@ -8,7 +8,7 @@
 use crate::filter_economy::FilterCategory;
 use crate::filter_profile::FilterTheme;
 
-use crate::filter::ir::{BeamColor, MinimapShape, MinimapSize, Rgba, StyleAction};
+use crate::filter::ir::{BeamColor, MinimapShape, MinimapSize, Rarity, Rgba, StyleAction};
 
 /// One of the 8 core drop-group hue families in a [`ThemePalette`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -175,7 +175,9 @@ impl PlateStyle {
         self
     }
 
-    const fn with_text(mut self, text: Rgba) -> Self {
+    /// Returns a copy of this plate with an overridden text colour.
+    #[must_use]
+    pub const fn with_text(mut self, text: Rgba) -> Self {
         self.text = text;
         self
     }
@@ -307,6 +309,8 @@ pub struct ThemePalette {
     // Utility & fixed system plates
     /// Generic quiet borderless fallback plate (scrolls, leveling bands, C manual pins).
     pub c_low: PlateStyle,
+    /// Subtle high-contrast Magic-blue text tint for quiet (`32px`) mixed-rarity plates.
+    pub quiet_magic_text: Rgba,
     /// Quest and instance-local items plate.
     pub quest: PlateStyle,
     /// Gold stack plate.
@@ -316,6 +320,23 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
+    /// Returns a quiet (`32px`) plate variant with rarity-coded text colour while preserving
+    /// the base plate's dark translucent background, 1px subtype border, and font size.
+    ///
+    /// `Rarity::Normal` keeps `plate.text` verbatim, so callers passing chromatic plates
+    /// (`gear.c`, `gear_jewel_low`) should override text to neutral off-white first via
+    /// `.with_text(pal.gear_base_low.text)`.
+    #[must_use]
+    pub const fn quiet_rarity_plate(&self, plate: PlateStyle, rarity: Rarity) -> PlateStyle {
+        let text = match rarity {
+            Rarity::Normal => plate.text,
+            Rarity::Magic => self.quiet_magic_text,
+            Rarity::Rare => self.gear_rare.text,
+            Rarity::Unique => self.uniques.c.text,
+        };
+        plate.with_text(text)
+    }
+
     /// Returns the 4-tier [`GroupRamp`] for `group`.
     #[must_use]
     pub const fn group(&self, group: DropGroup) -> GroupRamp {
@@ -797,6 +818,8 @@ const DEFAULT_C_LOW: PlateStyle = PlateStyle {
     minimap: None,
 };
 
+const DEFAULT_QUIET_MAGIC_TEXT: Rgba = rgb(0x9A_B4_FF, 255);
+
 const DEFAULT_QUEST: PlateStyle = PlateStyle {
     label: "Quest Item",
     sample_item: "Book of Skill",
@@ -1032,6 +1055,7 @@ const fn build_theme(
         gem_vaal,
         gem_prestige,
         c_low: DEFAULT_C_LOW,
+        quiet_magic_text: DEFAULT_QUIET_MAGIC_TEXT,
         quest: DEFAULT_QUEST,
         gold: DEFAULT_GOLD,
         catch_all: DEFAULT_CATCH_ALL,

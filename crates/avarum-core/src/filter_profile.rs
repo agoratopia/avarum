@@ -227,15 +227,18 @@ impl Poe1CraftingBaseMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Poe2CraftingBaseMode {
-    /// Show clean `ilvl 80+` top bases and Breach Rings.
-    Ilvl80Plus,
-    /// Show clean `ilvl 81+` top bases and Breach Rings.
+    /// Show broad top equipment bases, marquee jewellery, and Breach Rings (`ilvl 80+`).
+    #[serde(alias = "ilvl80_plus")]
+    All80Plus,
+    /// Show marquee jewellery and Breach Rings (`ilvl 81+`).
     #[default]
-    Ilvl81Plus,
-    /// Show clean `ilvl 82+` top bases and Breach Rings.
-    Ilvl82Plus,
-    /// Show only marquee `ilvl 82+` top bases and Breach Rings.
-    Ilvl82TopOnly,
+    #[serde(alias = "ilvl81_plus")]
+    Jewellery81Plus,
+    /// Show marquee jewellery and Breach Rings (`ilvl 82+`).
+    #[serde(alias = "ilvl82_plus", alias = "ilvl82_top_only")]
+    Jewellery82Plus,
+    /// Show `ilvl 82+` top weapon, armour, and offhand crafting bases alongside marquee jewellery and Breach Rings.
+    TopGear82Plus,
     /// Disable clean crafting base rules.
     Off,
 }
@@ -243,10 +246,10 @@ pub enum Poe2CraftingBaseMode {
 impl Poe2CraftingBaseMode {
     /// All PoE 2 crafting base modes in display order.
     pub const ALL: [Self; 5] = [
-        Self::Ilvl80Plus,
-        Self::Ilvl81Plus,
-        Self::Ilvl82Plus,
-        Self::Ilvl82TopOnly,
+        Self::All80Plus,
+        Self::Jewellery81Plus,
+        Self::Jewellery82Plus,
+        Self::TopGear82Plus,
         Self::Off,
     ];
 
@@ -254,10 +257,10 @@ impl Poe2CraftingBaseMode {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Ilvl80Plus => "80+",
-            Self::Ilvl81Plus => "81+",
-            Self::Ilvl82Plus => "82+",
-            Self::Ilvl82TopOnly => "82+ Top",
+            Self::All80Plus => "All 80+",
+            Self::Jewellery81Plus => "Jewellery 81+",
+            Self::Jewellery82Plus => "Jewellery 82+",
+            Self::TopGear82Plus => "82+ Top Gear",
             Self::Off => "Off",
         }
     }
@@ -452,7 +455,7 @@ impl Poe2EndgameConfig {
                 min_waystone_tier: 1,
                 min_unid_item_tier: 2,
                 chancing_min_divine: Some(1.0),
-                clean_crafting_bases: Poe2CraftingBaseMode::Ilvl80Plus,
+                clean_crafting_bases: Poe2CraftingBaseMode::All80Plus,
                 salvage: SalvageMode::Show,
                 min_uncut_gem_level: 1,
                 hide_utility_singles: false,
@@ -461,7 +464,7 @@ impl Poe2EndgameConfig {
                 min_waystone_tier: 1,
                 min_unid_item_tier: 3,
                 chancing_min_divine: Some(2.0),
-                clean_crafting_bases: Poe2CraftingBaseMode::Ilvl81Plus,
+                clean_crafting_bases: Poe2CraftingBaseMode::Jewellery81Plus,
                 salvage: SalvageMode::Hide,
                 min_uncut_gem_level: 17,
                 hide_utility_singles: true,
@@ -470,7 +473,7 @@ impl Poe2EndgameConfig {
                 min_waystone_tier: 14,
                 min_unid_item_tier: 4,
                 chancing_min_divine: Some(5.0),
-                clean_crafting_bases: Poe2CraftingBaseMode::Ilvl82Plus,
+                clean_crafting_bases: Poe2CraftingBaseMode::Jewellery82Plus,
                 salvage: SalvageMode::Hide,
                 min_uncut_gem_level: 19,
                 hide_utility_singles: true,
@@ -479,7 +482,7 @@ impl Poe2EndgameConfig {
                 min_waystone_tier: 15,
                 min_unid_item_tier: 5,
                 chancing_min_divine: Some(10.0),
-                clean_crafting_bases: Poe2CraftingBaseMode::Ilvl82TopOnly,
+                clean_crafting_bases: Poe2CraftingBaseMode::Jewellery82Plus,
                 salvage: SalvageMode::Hide,
                 min_uncut_gem_level: 20,
                 hide_utility_singles: true,
@@ -989,8 +992,18 @@ mod tests {
         assert_eq!(p1.plain_rares, PlainRareMode::Hide);
         assert!(p1.poe1.t17_and_8mod_only);
 
+        let p2_ls = FilterProfile::for_preset(Game::Poe2, FilterStrictness::LeagueStart);
+        assert_eq!(
+            p2_ls.poe2.clean_crafting_bases,
+            Poe2CraftingBaseMode::All80Plus
+        );
+
         let p2_std = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Standard);
         assert_eq!(p2_std.poe2.min_waystone_tier, 1);
+        assert_eq!(
+            p2_std.poe2.clean_crafting_bases,
+            Poe2CraftingBaseMode::Jewellery81Plus
+        );
         assert_eq!(p2_std.poe2.salvage, SalvageMode::Hide);
         assert_eq!(SalvageMode::default(), SalvageMode::Hide);
         assert_eq!(p2_std.min_gold, 150);
@@ -1003,13 +1016,34 @@ mod tests {
         assert_eq!(p2.poe2.min_waystone_tier, 14);
         assert_eq!(p2.poe2.min_unid_item_tier, 4);
         assert_eq!(p2.poe2.chancing_min_divine, Some(5.0));
+        assert_eq!(
+            p2.poe2.clean_crafting_bases,
+            Poe2CraftingBaseMode::Jewellery82Plus
+        );
         assert_eq!(p2.poe2.salvage, SalvageMode::Hide);
         assert_eq!(p2.poe2.min_uncut_gem_level, 19);
         assert_eq!(p2.plain_rares, PlainRareMode::JewelsAndTop);
 
+        let p2_uber = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
+        assert_eq!(
+            p2_uber.poe2.clean_crafting_bases,
+            Poe2CraftingBaseMode::Jewellery82Plus
+        );
+
         let json = serde_json::to_string(&p2).unwrap();
         let decoded: FilterProfile = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, p2);
+
+        // Legacy PoE 2 crafting base mode slugs deserialize cleanly (including old Uber preset).
+        for (legacy, expected) in [
+            ("\"ilvl80_plus\"", Poe2CraftingBaseMode::All80Plus),
+            ("\"ilvl81_plus\"", Poe2CraftingBaseMode::Jewellery81Plus),
+            ("\"ilvl82_plus\"", Poe2CraftingBaseMode::Jewellery82Plus),
+            ("\"ilvl82_top_only\"", Poe2CraftingBaseMode::Jewellery82Plus),
+        ] {
+            let parsed: Poe2CraftingBaseMode = serde_json::from_str(legacy).unwrap();
+            assert_eq!(parsed, expected);
+        }
 
         // Every active theme round-trips through serde JSON cleanly.
         for theme in FilterTheme::ALL {

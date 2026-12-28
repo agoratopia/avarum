@@ -13,6 +13,7 @@ use crate::filter_economy::{BaseItemCatalogEntry, FilterEconomyBoard};
 use crate::filter_profile::{FilterProfile, normalize_socket_colours};
 
 use crate::filter::class_map::ClassResolver;
+use crate::filter::common::push_quiet_rarity_rules;
 use crate::filter::ir::{CompareOp, Condition, FilterDocument, Rarity, RuleBlock};
 use crate::filter::themes::ThemePalette;
 use crate::filter_economy::{is_dev_placeholder_name, is_poe2_verisium_base_name};
@@ -305,14 +306,16 @@ fn emit_poe1_links_and_sockets(
         .with_styles(pal.gear.a.to_actions(true)),
     );
 
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show(format!(
             "10b. Leveling — 6-Socket Gear (AreaLevel < {area_gate})"
         ))
         .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-        .with_condition(Condition::Sockets(CompareOp::Gte, 6))
-        .with_styles(pal.gear_utility.to_actions(false)),
+        .with_condition(Condition::Sockets(CompareOp::Gte, 6)),
+        pal.gear_utility,
+        pal,
+        Rarity::Rare,
     );
 
     if let Ok(colours) = normalize_socket_colours(&profile.leveling.socket_colours)
@@ -353,23 +356,27 @@ fn emit_poe1_links_and_sockets(
             .with_styles(pal.gear_base.to_actions(false)),
     );
 
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show("10b. Leveling — 3-Link Gear (Acts 1-3)")
             .with_condition(Condition::AreaLevel(CompareOp::Lte, 35.min(last_area)))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-            .with_condition(Condition::LinkedSockets(CompareOp::Gte, 3))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::LinkedSockets(CompareOp::Gte, 3)),
+        pal.gear_utility,
+        pal,
+        Rarity::Rare,
     );
 
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show("10b. Leveling — Chromatic RGB Links")
             .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             .with_condition(Condition::SocketGroup {
                 exact: false,
                 values: vec!["RGB".to_owned()],
-            })
-            .with_styles(pal.gear_utility.to_actions(false)),
+            }),
+        pal.gear_utility,
+        pal,
+        Rarity::Rare,
     );
 }
 
@@ -382,30 +389,34 @@ fn emit_poe2_campaign_salvage(
 ) {
     let gear_classes = classes.resolve_many(armour_weapon_classes);
     if !gear_classes.is_empty() {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — Socketed Salvage Gear (AreaLevel < {area_gate})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             .with_condition(Condition::class_exact(gear_classes.iter().cloned()))
-            .with_condition(Condition::Sockets(CompareOp::Gt, 0))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::Sockets(CompareOp::Gt, 0)),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
         );
     }
 
     let mut quality_classes = gear_classes;
     quality_classes.extend(classes.resolve_many(&["LifeFlask", "ManaFlask", "UtilityFlask"]));
     if !quality_classes.is_empty() {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — Quality Salvage Gear, Flasks & Charms (AreaLevel < {area_gate})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             .with_condition(Condition::class_exact(quality_classes))
-            .with_condition(Condition::Quality(CompareOp::Gt, 0))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::Quality(CompareOp::Gt, 0)),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
         );
     }
 }
@@ -431,15 +442,17 @@ fn emit_poe1_boots_and_flasks(
                 ))
                 .with_styles(pal.gear_base.to_actions(false)),
         );
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("10b. Leveling — Early Normal & Magic Boots")
                 .with_condition(Condition::AreaLevel(
                     CompareOp::Lte,
                     35.min(area_gate.saturating_sub(1)),
                 ))
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                .with_condition(Condition::class_exact([boots]))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::class_exact([boots])),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -471,25 +484,30 @@ fn emit_poe1_boots_and_flasks(
                 .with_condition(Condition::class_exact([utility]))
                 .with_styles(pal.gear_base.to_actions(false)),
         );
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — Utility Flasks (AreaLevel < {area_gate})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-            .with_condition(Condition::class_exact([utility]))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::class_exact([utility])),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 
     if let Some(tincture) = classes.get("Tincture") {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — Tinctures (AreaLevel < {area_gate})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-            .with_condition(Condition::class_exact([tincture]))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::class_exact([tincture])),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 }
@@ -502,15 +520,17 @@ fn emit_poe2_boots_flasks_charms(
     area_gate: u16,
 ) {
     if let Some(boots) = classes.get("Boots") {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("10b. Leveling — Early Normal & Magic Boots")
                 .with_condition(Condition::AreaLevel(
                     CompareOp::Lte,
                     30.min(area_gate.saturating_sub(1)),
                 ))
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                .with_condition(Condition::class_exact([boots]))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::class_exact([boots])),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -524,11 +544,14 @@ fn emit_poe2_boots_flasks_charms(
     );
 
     if let Some(charms) = classes.get("UtilityFlask") {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!("10b. Leveling — Charms (AreaLevel < {area_gate})"))
                 .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-                .with_condition(Condition::class_exact([charms]))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::class_exact([charms])),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 }
@@ -576,14 +599,17 @@ fn emit_flask_progression(
     }
 
     for ((class_name, max_area), names) in grouped {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — {class_name} Progression (AreaLevel <= {max_area})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lte, max_area))
             .with_condition(Condition::class_exact([class_name]))
-            .with_condition(Condition::base_type_exact(names))
-            .with_styles(pal.c_low.to_actions(false)),
+            .with_condition(Condition::base_type_exact(names)),
+            pal.c_low,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -607,7 +633,7 @@ fn emit_flask_progression(
         if min_drop > 0 {
             block = block.with_condition(Condition::DropLevel(CompareOp::Gte, min_drop));
         }
-        doc.push(block.with_styles(pal.c_low.to_actions(false)));
+        push_quiet_rarity_rules(doc, block, pal.c_low, pal, Rarity::Magic);
     }
 }
 
@@ -627,25 +653,29 @@ fn emit_campaign_rares(
     // and keep early Normal/Magic Rings, Amulets, and Belts visible through mid-campaign.
     let jewel_classes = classes.resolve_many(&["Jewel", "AbyssJewel"]);
     if !jewel_classes.is_empty() {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!("10b. Leveling — Jewels (AreaLevel < {area_gate})"))
                 .with_condition(Condition::AreaLevel(CompareOp::Lt, area_gate))
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-                .with_condition(Condition::class_exact(jewel_classes))
-                .with_styles(pal.gear_jewel_low.to_actions(false)),
+                .with_condition(Condition::class_exact(jewel_classes)),
+            pal.gear_jewel_low.with_text(pal.gear_base_low.text),
+            pal,
+            Rarity::Rare,
         );
     }
     let early_jewellery = classes.resolve_many(&["Ring", "Amulet", "Belt"]);
     if !early_jewellery.is_empty() {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("10b. Leveling — Early Normal & Magic Jewellery")
                 .with_condition(Condition::AreaLevel(
                     CompareOp::Lte,
                     35.min(area_gate.saturating_sub(1)),
                 ))
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                .with_condition(Condition::class_exact(early_jewellery))
-                .with_styles(pal.c_low.to_actions(false)),
+                .with_condition(Condition::class_exact(early_jewellery)),
+            pal.c_low,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -832,15 +862,17 @@ fn emit_catalog_gear_bands(
     }
 
     for ((class_name, max_area), names) in grouped_bands {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "10b. Leveling — {class_name} Bases (AreaLevel <= {max_area})"
             ))
             .with_condition(Condition::AreaLevel(CompareOp::Lte, max_area))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
             .with_condition(Condition::class_exact([class_name]))
-            .with_condition(Condition::base_type_exact(names))
-            .with_styles(pal.c_low.to_actions(false)),
+            .with_condition(Condition::base_type_exact(names)),
+            pal.c_low,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -875,12 +907,11 @@ fn emit_catalog_gear_bands(
             "10b. Leveling — Gear Progression Fallback (AreaLevel <= {clamped_area})"
         ))
         .with_condition(Condition::AreaLevel(CompareOp::Lte, clamped_area))
-        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
         .with_condition(Condition::class_exact(fallback_classes.iter().cloned()));
         if min_drop > 0 {
             block = block.with_condition(Condition::DropLevel(CompareOp::Gte, min_drop));
         }
-        doc.push(block.with_styles(pal.c_low.to_actions(false)));
+        push_quiet_rarity_rules(doc, block, pal.c_low, pal, Rarity::Magic);
     }
 }
 
@@ -962,7 +993,8 @@ fn emit_campaign_safety_and_cleanup(
     if gear_classes.is_empty() {
         return;
     }
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show(format!(
             "10b. Leveling — Early Act 1 Starter Gear (AreaLevel <= {EARLY_ACT1_AREA_LEVEL})"
         ))
@@ -970,9 +1002,10 @@ fn emit_campaign_safety_and_cleanup(
             CompareOp::Lte,
             EARLY_ACT1_AREA_LEVEL.min(area_gate.saturating_sub(1)),
         ))
-        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-        .with_condition(Condition::class_exact(gear_classes.iter().cloned()))
-        .with_styles(pal.c_low.to_actions(false)),
+        .with_condition(Condition::class_exact(gear_classes.iter().cloned())),
+        pal.c_low,
+        pal,
+        Rarity::Rare,
     );
     doc.push(
         RuleBlock::hide(format!(

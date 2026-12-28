@@ -675,20 +675,26 @@ mod tests {
         assert!(small_text.contains("Width <= 1"));
         assert!(small_text.contains("Height <= 4"));
 
-        // Ilvl82Plus includes both Expert and Advanced Dualstring Bow; Uber Ilvl82TopOnly drops Advanced.
-        let mut strict = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Strict);
-        strict.poe2.clean_crafting_bases = Poe2CraftingBaseMode::Ilvl82Plus;
-        let strict_text = compile_filter(&board, &strict).unwrap().text;
-        assert!(strict_text.contains("\"Advanced Dualstring Bow\""));
-        assert!(strict_text.contains("\"Expert Dualstring Bow\""));
+        // All80Plus includes both Expert and Advanced Dualstring Bow; TopGear82Plus drops Advanced.
+        let mut all_bases = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Strict);
+        all_bases.poe2.clean_crafting_bases = Poe2CraftingBaseMode::All80Plus;
+        let all_bases_text = compile_filter(&board, &all_bases).unwrap().text;
+        assert!(all_bases_text.contains("\"Advanced Dualstring Bow\""));
+        assert!(all_bases_text.contains("\"Expert Dualstring Bow\""));
 
-        let uber = compile_filter(
-            &board,
-            &FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber),
-        )
-        .unwrap();
-        assert!(uber.text.contains("\"Expert Dualstring Bow\""));
-        assert!(!uber.text.contains("\"Advanced Dualstring Bow\""));
+        let mut top_gear = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
+        top_gear.poe2.clean_crafting_bases = Poe2CraftingBaseMode::TopGear82Plus;
+        let top_gear_compiled = compile_filter(&board, &top_gear).unwrap();
+        assert!(top_gear_compiled.text.contains("\"Expert Dualstring Bow\""));
+        assert!(
+            !top_gear_compiled
+                .text
+                .contains("\"Advanced Dualstring Bow\"")
+        );
+
+        // Default Strict uses Jewellery82Plus (no off-meta equipment bases in Clean Crafting Bases).
+        let strict = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Strict);
+        let strict_text = compile_filter(&board, &strict).unwrap().text;
 
         // Strict `JewelsAndTop` must NOT leak `Breach Ring` (Rings) into the Top Bases rare rule.
         let top_rare_idx = strict_text
@@ -1759,6 +1765,41 @@ mod tests {
     }
 
     #[test]
+    fn themes_quiet_rarity_tints_pass_contrast_and_stay_distinct() {
+        for theme in FilterTheme::ALL {
+            let pal = crate::filter::themes::palette(theme);
+            assert_ne!(pal.quiet_magic_text, pal.gear_influenced.text);
+            for (name, base) in [
+                ("gear_base_low", pal.gear_base_low),
+                ("gear_utility", pal.gear_utility),
+                ("c_low", pal.c_low),
+                ("gear_c_quiet", pal.gear.c.with_text(pal.gear_base_low.text)),
+                (
+                    "gear_jewel_low_quiet",
+                    pal.gear_jewel_low.with_text(pal.gear_base_low.text),
+                ),
+            ] {
+                let norm = pal.quiet_rarity_plate(base, Rarity::Normal);
+                let magic = pal.quiet_rarity_plate(base, Rarity::Magic);
+                let rare = pal.quiet_rarity_plate(base, Rarity::Rare);
+                let uniq = pal.quiet_rarity_plate(base, Rarity::Unique);
+                for plate in [norm, magic, rare, uniq] {
+                    assert_eq!(plate.background, base.background);
+                    assert_eq!(plate.border, base.border);
+                    assert_eq!(plate.font_size, 32);
+                    check_plate_invariants(theme, name, plate);
+                }
+                assert_ne!(norm.text, magic.text, "{theme:?} {name} normal == magic");
+                assert_ne!(magic.text, rare.text, "{theme:?} {name} magic == rare");
+                assert_ne!(norm.text, rare.text, "{theme:?} {name} normal == rare");
+                assert_ne!(uniq.text, norm.text, "{theme:?} {name} unique == normal");
+                assert_ne!(uniq.text, magic.text, "{theme:?} {name} unique == magic");
+                assert_ne!(uniq.text, rare.text, "{theme:?} {name} unique == rare");
+            }
+        }
+    }
+
+    #[test]
     fn poe1_compiled_rules_preserve_group_and_subtype_plates_across_all_themes() {
         let mut p1_board = sample_poe1_board(true);
         let dr1 = p1_board.divine_rate.unwrap();
@@ -2165,8 +2206,9 @@ mod tests {
         assert!(!text.contains("[DNT]"));
         assert!(!text.contains("[DNT-UNUSED]"));
 
-        // Uber `Ilvl82TopOnly` ignores `[DNT]` drop_level 90 so `Expert Dualstring Bow` (78) stays selected.
-        let uber = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
+        // Opt-in `TopGear82Plus` ignores `[DNT]` drop_level 90 so `Expert Dualstring Bow` (78) stays selected.
+        let mut uber = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
+        uber.poe2.clean_crafting_bases = Poe2CraftingBaseMode::TopGear82Plus;
         let uber_text = compile_filter(&board, &uber).unwrap().text;
         assert!(uber_text.contains("\"Expert Dualstring Bow\""));
         assert!(!uber_text.contains("[DNT]"));
@@ -2250,7 +2292,7 @@ mod tests {
             false,
         ));
         // Add low-drop_level implicit-driven bases (Quiver with weapon_archetype: None to verify
-        // item_class fallback on Uber Ilvl82TopOnly, plus Sceptre & Wand).
+        // item_class fallback on opt-in TopGear82Plus, plus Sceptre & Wand).
         for (base, cls, arch_opt, dl) in [
             ("Primed Quiver", "Quivers", None, 24u8),
             ("Rattling Sceptre", "Sceptres", Some("sceptre"), 1u8),
@@ -2339,7 +2381,7 @@ mod tests {
                     .contains(&Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             );
 
-            // Step 4: Rare Marquee Jewellery & implicit-driven bases kept visible.
+            // Step 4: Rare Marquee Jewellery & Clean Crafting Bases kept visible.
             assert!(text.contains("4. PoE 2 Crafting — Rare Marquee Jewellery"));
             assert!(text.contains("4. PoE 2 Crafting — Breach Rings (ilvl 75+)"));
             let clean_blocks: Vec<&RuleBlock> = doc
@@ -2352,13 +2394,24 @@ mod tests {
                 })
                 .collect();
             assert_ne!(clean_blocks.len(), 0);
-            for expected_base in ["Primed Quiver", "Rattling Sceptre", "Attuned Wand"] {
-                assert!(
-                    clean_blocks
-                        .iter()
-                        .any(|b| block_has_base(b, expected_base)),
-                    "missing {expected_base} across clean crafting base blocks for {strictness:?}"
-                );
+            assert!(
+                clean_blocks
+                    .iter()
+                    .any(|b| block_has_base(b, "Stellar Amulet")),
+                "missing marquee jewellery across clean crafting base blocks for {strictness:?}"
+            );
+            for equipment_base in ["Primed Quiver", "Rattling Sceptre", "Attuned Wand"] {
+                let present = clean_blocks
+                    .iter()
+                    .any(|b| block_has_base(b, equipment_base));
+                if strictness == FilterStrictness::LeagueStart {
+                    assert!(present, "missing {equipment_base} on LeagueStart All80Plus");
+                } else {
+                    assert!(
+                        !present,
+                        "{equipment_base} should not appear by default on {strictness:?}"
+                    );
+                }
             }
 
             // Step 5: Unique Waystones above any Waystone tier hide.
@@ -2391,7 +2444,7 @@ mod tests {
         assert!(block_has_base(top_rares, "Attuned Wand"));
 
         // Uber: Rare Jewels and Corrupted Magic Jewels still show, uncorrupted Magic Jewels hide,
-        // Rare Marquee Jewellery and implicit-driven clean bases stay visible, charms/flasks hide.
+        // Rare Marquee Jewellery and marquee clean jewellery stay visible, charms/flasks hide.
         let uber_profile = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Uber);
         let uber_doc = build_filter_document(&board, &uber_profile).unwrap();
         let uber_text = uber_doc.render().unwrap();
@@ -2401,23 +2454,53 @@ mod tests {
         assert!(uber_text.contains("4. PoE 2 Crafting — Rare Marquee Jewellery (ilvl 82+)"));
         assert!(!uber_text.contains("4. PoE 2 Crafting — Breach Rings (ilvl 75+)"));
         assert!(!uber_text.contains("# 8. Utility — Marquee Charms"));
-        let uber_clean = uber_doc
+        let uber_clean: Vec<&RuleBlock> = uber_doc
             .blocks
             .iter()
-            .find(|b| {
+            .filter(|b| {
                 b.comment
                     .as_deref()
                     .is_some_and(|c| c.starts_with("4. PoE 2 Clean Crafting Bases"))
             })
-            .unwrap();
-        assert!(block_has_base(uber_clean, "Primed Quiver"));
-        assert!(block_has_base(uber_clean, "Rattling Sceptre"));
-        assert!(block_has_base(uber_clean, "Attuned Wand"));
+            .collect();
+        assert_eq!(uber_clean.len(), 2);
+        assert!(
+            uber_clean
+                .iter()
+                .all(|b| block_has_base(b, "Amethyst Ring"))
+        );
+        assert!(
+            uber_clean
+                .iter()
+                .all(|b| !block_has_base(b, "Primed Quiver"))
+        );
+
+        // Opt-in TopGear82Plus keeps implicit-driven bases (Quiver, Sceptre, Wand).
+        let mut opt_in_profile = uber_profile;
+        opt_in_profile.poe2.clean_crafting_bases = Poe2CraftingBaseMode::TopGear82Plus;
+        let opt_in_doc = build_filter_document(&board, &opt_in_profile).unwrap();
+        let opt_in_clean: Vec<&RuleBlock> = opt_in_doc
+            .blocks
+            .iter()
+            .filter(|b| {
+                b.comment
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("4. PoE 2 Clean Crafting Bases"))
+            })
+            .collect();
+        assert_eq!(opt_in_clean.len(), 2);
+        for expected_base in ["Primed Quiver", "Rattling Sceptre", "Attuned Wand"] {
+            assert!(
+                opt_in_clean
+                    .iter()
+                    .all(|b| block_has_base(b, expected_base))
+            );
+        }
     }
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn poe2_clean_crafting_bases_honor_per_slot_ilvl_and_use_quiet_plate() {
+    fn poe2_clean_crafting_bases_restrict_presets_and_differentiate_quiet_rarities() {
         let mut board = sample_poe2_board(true);
         board.crafting_bases.extend([
             CraftingBaseEntry {
@@ -2448,53 +2531,65 @@ mod tests {
                 weapon_archetype: Some("talisman".to_owned()),
                 is_top_tier: true,
             },
+            CraftingBaseEntry {
+                base_type: "Golden Targe".to_owned(),
+                item_class: Some("Targes".to_owned()),
+                min_item_level: 82,
+                influence: None,
+                base_value: None,
+                divine_value: None,
+                listings: None,
+                thin: false,
+                drop_level: Some(75),
+                defense_archetype: Some("str_dex".to_owned()),
+                weapon_archetype: None,
+                is_top_tier: true,
+            },
         ]);
 
-        // Standard (`Ilvl81Plus`): splits 82+ weapons/armour from 81+ caster/jewellery/implicit bases,
-        // and uses the quiet `gear_base_low` plate (32px, silent, no beam/minimap) across all themes.
+        // Standard (`Jewellery81Plus`): marquee jewellery only at ilvl 81+, split into Magic/Normal
+        // quiet `gear_base_low` plates (32px, silent, no beam/minimap) across all themes.
         for theme in FilterTheme::ALL {
             let pal = crate::filter::themes::palette(theme);
             let mut std_profile = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Standard);
             std_profile.theme = theme;
             let doc = build_filter_document(&board, &std_profile).unwrap();
 
-            let block_82 = doc
+            let clean_magic = doc
                 .blocks
                 .iter()
                 .find(|b| {
                     b.comment.as_deref()
-                        == Some("4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl 82+)")
+                        == Some("4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl 81+) [Magic]")
                 })
-                .expect("expected ilvl 82+ clean crafting bases block on Standard");
-            let block_81 = doc
+                .expect("expected ilvl 81+ Magic clean crafting bases block on Standard");
+            let clean_normal = doc
                 .blocks
                 .iter()
                 .find(|b| {
                     b.comment.as_deref()
-                        == Some("4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl 81+)")
+                        == Some("4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl 81+) [Normal]")
                 })
-                .expect("expected ilvl 81+ clean crafting bases block on Standard");
+                .expect("expected ilvl 81+ Normal clean crafting bases block on Standard");
 
-            assert!(
-                block_82
-                    .conditions
-                    .contains(&Condition::ItemLevel(CompareOp::Gte, 82))
-            );
-            assert!(block_has_base(block_82, "Jade Talisman"));
-            assert!(block_has_base(block_82, "Expert Dualstring Bow"));
-            assert!(!block_has_base(block_82, "Omen Sceptre"));
-
-            assert!(
-                block_81
-                    .conditions
-                    .contains(&Condition::ItemLevel(CompareOp::Gte, 81))
-            );
-            assert!(block_has_base(block_81, "Omen Sceptre"));
-            assert!(!block_has_base(block_81, "Jade Talisman"));
-            assert!(!block_has_base(block_81, "Expert Dualstring Bow"));
-
-            for block in [block_82, block_81] {
-                assert_block_plate(block, pal.gear_base_low);
+            for (block, rarity) in [(clean_magic, Rarity::Magic), (clean_normal, Rarity::Normal)] {
+                assert!(
+                    block
+                        .conditions
+                        .contains(&Condition::Rarity(CompareOp::Exact, rarity))
+                );
+                assert!(
+                    block
+                        .conditions
+                        .contains(&Condition::ItemLevel(CompareOp::Gte, 81))
+                );
+                assert!(block_has_base(block, "Stellar Amulet"));
+                assert!(block_has_base(block, "Amethyst Ring"));
+                assert!(!block_has_base(block, "Golden Targe"));
+                assert!(!block_has_base(block, "Jade Talisman"));
+                assert!(!block_has_base(block, "Omen Sceptre"));
+                assert!(!block_has_base(block, "Expert Dualstring Bow"));
+                assert_block_plate(block, pal.quiet_rarity_plate(pal.gear_base_low, rarity));
                 assert!(
                     !block
                         .actions
@@ -2515,7 +2610,23 @@ mod tests {
                 );
             }
 
-            // Prominent bases (Breach Rings, Exotic, Chancing) retain `gear_base` with sound.
+            // Quiet Breach Rings (75+) differentiate Rare / Magic / Normal text on the gear.c plate.
+            let quiet_breach = pal.gear.c.with_text(pal.gear_base_low.text);
+            for (suffix, rarity) in [
+                ("[Rare]", Rarity::Rare),
+                ("[Magic]", Rarity::Magic),
+                ("[Normal]", Rarity::Normal),
+            ] {
+                let target = format!("4. PoE 2 Crafting — Breach Rings (ilvl 75+) {suffix}");
+                let block = doc
+                    .blocks
+                    .iter()
+                    .find(|b| b.comment.as_deref() == Some(target.as_str()))
+                    .unwrap_or_else(|| panic!("missing {target}"));
+                assert_block_plate(block, pal.quiet_rarity_plate(quiet_breach, rarity));
+            }
+
+            // Prominent bases (Breach Rings ilvl 81+, Exotic, Chancing) retain `gear_base` with sound.
             for prefix in [
                 "4. PoE 2 Crafting — Breach Rings (ilvl 81+)",
                 "4. Protected Gear — Exotic & Kalandra Bases",
@@ -2536,7 +2647,7 @@ mod tests {
             }
         }
 
-        // League Start (`Ilvl80Plus`): keeps all clean bases in a single quiet `ilvl 80+` block.
+        // League Start (`All80Plus`): keeps broad equipment bases plus marquee jewellery at ilvl 80+.
         let ls = FilterProfile::for_preset(Game::Poe2, FilterStrictness::LeagueStart);
         let ls_doc = build_filter_document(&board, &ls).unwrap();
         let ls_blocks: Vec<&RuleBlock> = ls_doc
@@ -2548,16 +2659,20 @@ mod tests {
                     .is_some_and(|c| c.starts_with("4. PoE 2 Clean Crafting Bases"))
             })
             .collect();
-        assert_eq!(ls_blocks.len(), 1);
-        assert!(
-            ls_blocks[0]
-                .conditions
-                .contains(&Condition::ItemLevel(CompareOp::Gte, 80))
-        );
-        assert!(block_has_base(ls_blocks[0], "Omen Sceptre"));
-        assert!(block_has_base(ls_blocks[0], "Jade Talisman"));
+        assert_eq!(ls_blocks.len(), 2);
+        for block in &ls_blocks {
+            assert!(
+                block
+                    .conditions
+                    .contains(&Condition::ItemLevel(CompareOp::Gte, 80))
+            );
+            assert!(block_has_base(block, "Omen Sceptre"));
+            assert!(block_has_base(block, "Jade Talisman"));
+            assert!(block_has_base(block, "Golden Targe"));
+            assert!(block_has_base(block, "Stellar Amulet"));
+        }
 
-        // Strict (`Ilvl82Plus`) and Uber (`Ilvl82TopOnly`): all clean bases require `ilvl 82+`.
+        // Strict and Uber (`Jewellery82Plus`): marquee jewellery only at ilvl 82+.
         for strictness in [FilterStrictness::Strict, FilterStrictness::Uber] {
             let prof = FilterProfile::for_preset(Game::Poe2, strictness);
             let doc = build_filter_document(&board, &prof).unwrap();
@@ -2570,14 +2685,46 @@ mod tests {
                         .is_some_and(|c| c.starts_with("4. PoE 2 Clean Crafting Bases"))
                 })
                 .collect();
-            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks.len(), 2);
+            for block in &blocks {
+                assert!(
+                    block
+                        .conditions
+                        .contains(&Condition::ItemLevel(CompareOp::Gte, 82))
+                );
+                assert!(block_has_base(block, "Stellar Amulet"));
+                assert!(!block_has_base(block, "Golden Targe"));
+                assert!(!block_has_base(block, "Jade Talisman"));
+                assert!(!block_has_base(block, "Omen Sceptre"));
+            }
+        }
+
+        // Opt-in `TopGear82Plus`: re-enables ilvl 82+ top equipment bases alongside marquee jewellery.
+        let mut opt_in = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Strict);
+        opt_in.poe2.clean_crafting_bases = Poe2CraftingBaseMode::TopGear82Plus;
+        let opt_in_doc = build_filter_document(&board, &opt_in).unwrap();
+        let opt_in_blocks: Vec<&RuleBlock> = opt_in_doc
+            .blocks
+            .iter()
+            .filter(|b| {
+                b.comment
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("4. PoE 2 Clean Crafting Bases"))
+            })
+            .collect();
+        assert_eq!(opt_in_blocks.len(), 2);
+        for block in &opt_in_blocks {
             assert!(
-                blocks[0]
+                block
                     .conditions
                     .contains(&Condition::ItemLevel(CompareOp::Gte, 82))
             );
-            assert!(block_has_base(blocks[0], "Omen Sceptre"));
-            assert!(block_has_base(blocks[0], "Jade Talisman"));
+            assert!(block_has_base(block, "Stellar Amulet"));
+            assert!(block_has_base(block, "Omen Sceptre"));
+            assert!(block_has_base(block, "Jade Talisman"));
+            assert!(block_has_base(block, "Golden Targe"));
+            assert!(block_has_base(block, "Expert Dualstring Bow"));
+            assert!(!block_has_base(block, "Advanced Dualstring Bow"));
         }
     }
 
@@ -2807,16 +2954,22 @@ mod tests {
         assert!(ls_b_gems_pos < ls_vaal_pos);
         assert!(ls_vaal_pos < ls_gcp_pos);
         assert!(ls_gcp_pos < ls_hide_gems_pos);
-        let five_link = ls_doc
+        let five_links: Vec<&RuleBlock> = ls_doc
             .blocks
             .iter()
-            .find(|b| b.comment.as_deref() == Some("8. Utility — 5-Link Gear (League Start)"))
-            .unwrap();
-        assert!(
-            five_link
-                .conditions
-                .contains(&Condition::Rarity(CompareOp::Lte, Rarity::Unique))
-        );
+            .filter(|b| {
+                b.comment
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("8. Utility — 5-Link Gear (League Start) ["))
+            })
+            .collect();
+        assert_eq!(five_links.len(), 4);
+        for rarity in [Rarity::Unique, Rarity::Rare, Rarity::Magic, Rarity::Normal] {
+            assert!(five_links.iter().any(|b| {
+                b.conditions
+                    .contains(&Condition::Rarity(CompareOp::Exact, rarity))
+            }));
+        }
         if let Some(ls_uniq_hide_pos) =
             ls_text.find("# 9. Economy — Hide Cheap Unambiguous Uniques")
         {
@@ -3355,21 +3508,27 @@ mod tests {
                 .unwrap()
                 < salv_text.find("# 8. Salvage — Socketed Gear").unwrap()
         );
-        let endgame_q_salv = salv_doc
+        let endgame_q_salv: Vec<&RuleBlock> = salv_doc
             .blocks
             .iter()
-            .find(|b| b.comment.as_deref() == Some("8. Salvage — Quality Gear, Flasks & Charms"))
-            .unwrap();
-        let campaign_q_salv = salv_doc
+            .filter(|b| {
+                b.comment
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("8. Salvage — Quality Gear, Flasks & Charms ["))
+            })
+            .collect();
+        assert_eq!(endgame_q_salv.len(), 3);
+        let campaign_q_salv: Vec<&RuleBlock> = salv_doc
             .blocks
             .iter()
-            .find(|b| {
+            .filter(|b| {
                 b.comment.as_deref().is_some_and(|c| {
                     c.starts_with("10b. Leveling — Quality Salvage Gear, Flasks & Charms")
                 })
             })
-            .unwrap();
-        for blk in [endgame_q_salv, campaign_q_salv] {
+            .collect();
+        assert_eq!(campaign_q_salv.len(), 3);
+        for blk in endgame_q_salv.into_iter().chain(campaign_q_salv) {
             assert!(block_has_class(blk, "Life Flasks"));
             assert!(block_has_class(blk, "Mana Flasks"));
             assert!(block_has_class(blk, "Charms"));
@@ -3654,16 +3813,23 @@ mod tests {
             "8. Utility — Top Life & Mana Flasks (League Start)",
             "8. Utility — Tinctures (League Start)",
         ] {
-            let blk = lvl_doc
+            let matching: Vec<&RuleBlock> = lvl_doc
                 .blocks
                 .iter()
-                .find(|b| b.comment.as_deref() == Some(shadowed_step8))
-                .unwrap();
-            assert!(
-                blk.conditions
-                    .contains(&Condition::AreaLevel(CompareOp::Gte, 68)),
-                "{shadowed_step8} must be gated to AreaLevel >= 68 when leveling is enabled"
-            );
+                .filter(|b| {
+                    b.comment
+                        .as_deref()
+                        .is_some_and(|c| c.starts_with(shadowed_step8))
+                })
+                .collect();
+            assert!(!matching.is_empty(), "missing {shadowed_step8}");
+            for blk in matching {
+                assert!(
+                    blk.conditions
+                        .contains(&Condition::AreaLevel(CompareOp::Gte, 68)),
+                    "{shadowed_step8} must be gated to AreaLevel >= 68 when leveling is enabled"
+                );
+            }
         }
         let five_l = lvl_doc
             .blocks
@@ -3709,18 +3875,22 @@ mod tests {
         let mut std_lvl = std_profile;
         std_lvl.leveling.enabled = true;
         let std_lvl_doc = build_filter_document(&board, &std_lvl).unwrap();
-        let std_q_flasks = std_lvl_doc
+        let std_q_flasks: Vec<&RuleBlock> = std_lvl_doc
             .blocks
             .iter()
-            .find(|b| {
-                b.comment.as_deref() == Some("8. Utility — Quality Flasks (Bauble Recipe, >= 15%)")
+            .filter(|b| {
+                b.comment.as_deref().is_some_and(|c| {
+                    c.starts_with("8. Utility — Quality Flasks (Bauble Recipe, >= 15%) [")
+                })
             })
-            .unwrap();
-        assert!(
-            std_q_flasks
-                .conditions
-                .contains(&Condition::AreaLevel(CompareOp::Gte, 68))
-        );
+            .collect();
+        assert_eq!(std_q_flasks.len(), 2);
+        for blk in std_q_flasks {
+            assert!(
+                blk.conditions
+                    .contains(&Condition::AreaLevel(CompareOp::Gte, 68))
+            );
+        }
 
         for (mut prof, hide_comment) in [
             (strict, "5. Maps — Hide Low Contracts (< ilvl 83)"),
@@ -3816,7 +3986,8 @@ mod tests {
             .blocks
             .iter()
             .find(|b| {
-                b.comment.as_deref() == Some("4. PoE 2 Crafting — Breach Rings (All Remaining)")
+                b.comment.as_deref()
+                    == Some("4. PoE 2 Crafting — Breach Rings (All Remaining) [Normal]")
             })
             .unwrap();
         assert!(
@@ -4187,6 +4358,157 @@ mod tests {
         assert!(
             !p1_strict_text
                 .contains("# 4. Cluster Jewels — Hide Suboptimal Remaining (Strict / Uber)")
+        );
+    }
+
+    fn assert_quiet_rarity_blocks(
+        doc: &FilterDocument,
+        pal: &crate::filter::themes::ThemePalette,
+        checks: &[(&str, crate::filter::themes::PlateStyle, &[Rarity])],
+    ) {
+        for &(prefix, base_plate, rarities) in checks {
+            for &rarity in rarities {
+                let suffix = format!("[{}]", rarity.keyword());
+                let blk = doc
+                    .blocks
+                    .iter()
+                    .find(|b| {
+                        b.comment
+                            .as_deref()
+                            .is_some_and(|c| c.starts_with(prefix) && c.ends_with(&suffix))
+                    })
+                    .unwrap_or_else(|| panic!("missing quiet rarity rule {prefix} {suffix}"));
+                assert!(
+                    blk.conditions
+                        .contains(&Condition::Rarity(CompareOp::Exact, rarity))
+                );
+                assert_block_plate(blk, pal.quiet_rarity_plate(base_plate, rarity));
+            }
+        }
+    }
+
+    #[test]
+    fn poe1_quiet_mixed_rarity_rules_differentiate_normal_magic_rare() {
+        let mut p1_board = sample_poe1_board(true);
+        p1_board.base_catalog.extend([
+            mk_catalog_entry(
+                "Small Life Flask",
+                "LifeFlask",
+                "Life Flasks",
+                1,
+                None,
+                None,
+            ),
+            mk_catalog_entry("Short Bow", "Bow", "Bows", 5, None, Some("bow")),
+        ]);
+        let mut p1_prof = FilterProfile::for_preset(Game::Poe1, FilterStrictness::LeagueStart);
+        p1_prof.leveling.enabled = true;
+        let p1_doc = build_filter_document(&p1_board, &p1_prof).unwrap();
+        let pal = crate::filter::themes::palette(p1_prof.theme);
+        assert_quiet_rarity_blocks(
+            &p1_doc,
+            &pal,
+            &[
+                (
+                    "4. Jewels — Normal & Magic Jewels (League Start)",
+                    pal.gear_jewel_low.with_text(pal.gear_base_low.text),
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Utility — 5-Link Gear (League Start)",
+                    pal.gear_utility,
+                    &[Rarity::Unique, Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Utility — 6-Socket Gear",
+                    pal.gear_utility,
+                    &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Utility — Utility Flasks (ilvl 84+)",
+                    pal.gear_utility,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "10b. Leveling — Early Normal & Magic Jewellery",
+                    pal.c_low,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "10b. Leveling — Bows Bases",
+                    pal.c_low,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "10b. Leveling — Early Act 1 Starter Gear",
+                    pal.c_low,
+                    &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn poe2_quiet_mixed_rarity_rules_differentiate_normal_magic_rare() {
+        let mut p2_board = sample_poe2_board(true);
+        p2_board.base_catalog.push(mk_catalog_entry(
+            "Lesser Life Flask",
+            "LifeFlask",
+            "Life Flasks",
+            1,
+            None,
+            None,
+        ));
+        let mut p2_prof = FilterProfile::for_preset(Game::Poe2, FilterStrictness::LeagueStart);
+        p2_prof.poe2.salvage = SalvageMode::Show;
+        p2_prof.leveling.enabled = true;
+        let p2_doc = build_filter_document(&p2_board, &p2_prof).unwrap();
+        let pal = crate::filter::themes::palette(p2_prof.theme);
+        assert_quiet_rarity_blocks(
+            &p2_doc,
+            &pal,
+            &[
+                (
+                    "4. Jewels — Normal & Magic Jewels",
+                    pal.gear_jewel_low.with_text(pal.gear_base_low.text),
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "4. PoE 2 Crafting — Breach Rings (ilvl 75+)",
+                    pal.gear.c.with_text(pal.gear_base_low.text),
+                    &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl 80+)",
+                    pal.gear_base_low,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Salvage — Socketed Gear",
+                    pal.gear_utility,
+                    &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Utility — Top Endgame Flasks (ilvl 83+)",
+                    pal.gear_utility,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "8. Utility — Marquee Charms",
+                    pal.gear_utility,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "10b. Leveling — Socketed Salvage Gear",
+                    pal.gear_utility,
+                    &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+                ),
+                (
+                    "10b. Leveling — Charms",
+                    pal.gear_utility,
+                    &[Rarity::Magic, Rarity::Normal],
+                ),
+            ],
         );
     }
 }

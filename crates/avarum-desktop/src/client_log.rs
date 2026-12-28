@@ -344,12 +344,12 @@ pub fn evaluate_filter_area_nudge(
                     "Strictness is still League Start in area level {area_level} high-tier Waystones."
                 ));
             }
-            if profile.poe2.clean_crafting_bases == Poe2CraftingBaseMode::Ilvl80Plus
+            if profile.poe2.clean_crafting_bases == Poe2CraftingBaseMode::All80Plus
                 && area_level >= 80
             {
                 short_tags.push("80+ bases".to_owned());
                 reasons.push(format!(
-                    "Clean Crafting Bases are still set to 80+ in area level {area_level} (consider 81+ or 82+)."
+                    "Clean Crafting Bases are still set to All 80+ in area level {area_level} (consider Jewellery 81+ or 82+)."
                 ));
             }
             if profile.poe2.min_waystone_tier < 11 && area_level >= 79 {
@@ -1783,9 +1783,9 @@ mod tests {
         let p2_nudge = evaluate_filter_area_nudge(Game::Poe2, 70, &p2).expect("expected nudge");
         assert_eq!(p2_nudge.label, "Area 70 · Leveling on");
 
-        // PoE 2: Standard in lvl 80 with 80+ bases triggers single base nudge.
+        // PoE 2: Standard in lvl 80 with All 80+ bases triggers single base nudge.
         let mut p2_bases = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Standard);
-        p2_bases.poe2.clean_crafting_bases = Poe2CraftingBaseMode::Ilvl80Plus;
+        p2_bases.poe2.clean_crafting_bases = Poe2CraftingBaseMode::All80Plus;
         p2_bases.poe2.min_waystone_tier = 14;
         let p2_base_nudge =
             evaluate_filter_area_nudge(Game::Poe2, 80, &p2_bases).expect("expected base nudge");
