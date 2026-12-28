@@ -38,17 +38,17 @@ pub fn next_modal_uid() -> u64 {
 pub const DEFAULT_EXIT_MS: u64 = 150;
 
 /// Idempotent DOM observer that measures the active item inside `.seg`, `.settings-tablist`,
-/// and `.quick-switcher-list` containers and publishes `--ind-x` / `--ind-y` / `--ind-w` /
-/// `--ind-h` custom properties so their CSS pseudo-element indicators glide without extra
-/// VDOM nodes, initial-mount fly-in, or resize lag.
+/// `.quick-switcher-list`, and `.sidebar-nav-list` containers and publishes `--ind-x` / `--ind-y`
+/// / `--ind-w` / `--ind-h` custom properties so their CSS pseudo-element indicators glide without
+/// extra VDOM nodes, initial-mount fly-in, or resize lag.
 pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
 (function() {
   if (window.__poeSlidingIndicatorsInit) return;
   var init = function() {
     if (window.__poeSlidingIndicatorsInit || !document.body) return;
     window.__poeSlidingIndicatorsInit = true;
-    var SEL = '.seg, .settings-tablist, .quick-switcher-list';
-    var ITEM_SEL = '.seg-btn, .settings-tab, .quick-switcher-row';
+    var SEL = '.seg, .settings-tablist, .quick-switcher-list, .sidebar-nav-list';
+    var ITEM_SEL = '.seg-btn, .settings-tab, .quick-switcher-row, .nav-item';
     var observed = new WeakSet();
     var lastGeom = new WeakMap();
     var animTimers = new WeakMap();
@@ -62,6 +62,22 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
       }
       if (c.classList.contains('quick-switcher-list')) {
         return c.querySelector('.quick-switcher-row[data-active="true"]');
+      }
+      if (c.classList.contains('sidebar-nav-list')) {
+        var navActive = c.querySelector('.nav-item[aria-current="page"]');
+        if (!navActive) return null;
+        var body = navActive.closest ? navActive.closest('.sidebar-group-body') : null;
+        if (body) {
+          if (body.getAttribute('data-folded') === 'true') return null;
+          var inner = body.firstElementChild;
+          if (inner && inner.clientHeight < inner.scrollHeight - 1) return null;
+          var br = body.getBoundingClientRect();
+          var nr = navActive.getBoundingClientRect();
+          if (br.height < 1 || nr.top < br.top - 1 || nr.bottom > br.bottom + 1) {
+            return null;
+          }
+        }
+        return navActive;
       }
       return null;
     };
@@ -207,9 +223,14 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
         var rec = records[i];
         if (rec.type === 'attributes') {
           var t = rec.target;
-          if (t && t.nodeType === 1 && t.matches && t.matches(ITEM_SEL)) {
-            var host = t.closest ? t.closest(SEL) : null;
-            if (host) mark(host, true);
+          if (t && t.nodeType === 1 && t.matches) {
+            if (t.matches(ITEM_SEL)) {
+              var host = t.closest ? t.closest(SEL) : null;
+              if (host) mark(host, true);
+            } else if (rec.attributeName === 'data-folded' && t.matches('.sidebar-group-body')) {
+              var foldHost = t.closest ? t.closest('.sidebar-nav-list') : null;
+              if (foldHost) mark(foldHost, false);
+            }
           }
         } else if (rec.type === 'childList') {
           var parentEl = rec.target && rec.target.nodeType === 1 ? rec.target : null;
@@ -241,21 +262,32 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
       if (document.body) scanSubtree(document.body, false);
     };
 
+    var onTransitionEnd = function(ev) {
+      if (ev.propertyName !== 'grid-template-rows') return;
+      var t = ev.target;
+      if (t && t.nodeType === 1 && t.matches && t.matches('.sidebar-group-body')) {
+        var host = t.closest ? t.closest('.sidebar-nav-list') : null;
+        if (host) syncContainer(host, false);
+      }
+    };
+
     scanSubtree(document.body, false);
     mo.observe(document.body, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['aria-pressed', 'aria-selected', 'data-active']
+      attributeFilter: ['aria-pressed', 'aria-selected', 'data-active', 'aria-current', 'data-folded']
     });
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(onResize);
     }
     window.addEventListener('resize', onResize, { passive: true });
+    document.addEventListener('transitionend', onTransitionEnd, { passive: true });
     window.__poeSlidingIndicatorsCleanup = function() {
       mo.disconnect();
       if (ro) ro.disconnect();
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('transitionend', onTransitionEnd);
       window.__poeSlidingIndicatorsInit = false;
     };
   };
@@ -5139,6 +5171,8 @@ mod tests {
         assert!(SLIDING_INDICATORS_SCRIPT.contains(".seg"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains(".settings-tablist"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains(".quick-switcher-list"));
+        assert!(SLIDING_INDICATORS_SCRIPT.contains(".sidebar-nav-list"));
+        assert!(SLIDING_INDICATORS_SCRIPT.contains(".nav-item"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains("--ind-x"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains("--ind-y"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains("--ind-w"));
@@ -5149,12 +5183,12 @@ mod tests {
         assert!(SLIDING_INDICATORS_SCRIPT.contains("ResizeObserver"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains("MutationObserver"));
         assert!(SLIDING_INDICATORS_SCRIPT.contains("ro.unobserve"));
+        assert!(SLIDING_INDICATORS_SCRIPT.contains("transitionend"));
         // Descendant class mutations (e.g. QuickSwitcher row text color swaps) must not
         // be in attributeFilter or they would suppress the sliding transition.
-        assert!(
-            SLIDING_INDICATORS_SCRIPT
-                .contains("attributeFilter: ['aria-pressed', 'aria-selected', 'data-active']")
-        );
+        assert!(SLIDING_INDICATORS_SCRIPT.contains(
+            "attributeFilter: ['aria-pressed', 'aria-selected', 'data-active', 'aria-current', 'data-folded']"
+        ));
     }
 
     #[test]
