@@ -31,7 +31,8 @@ use crate::routes::{MarketNavTarget, Poe2CorruptionPrefill, ToolId};
 use crate::trade_client::{TradeClient, TradeSearchResult};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    DEFAULT_EXIT_MS, FigureSize, ItemIcon, PriceFigure, SignedFigure, SignedPercent, use_presence,
+    DEFAULT_EXIT_MS, FigureSize, ItemIcon, PriceFigure, SignedFigure, SignedPercent,
+    focus_dom_field, is_activation_key, next_modal_uid, use_presence,
 };
 
 /// Maps a [`ParsedItem`] rarity (and corrupted state) to a `data-rarity` CSS slug.
@@ -1263,6 +1264,7 @@ pub fn histogram_median_bucket_index(
 ///
 /// Prefers the populated bucket containing `median`, falling back to the peak-count
 /// bucket and finally index `0`.
+#[cfg(test)]
 pub fn default_histogram_inspect_index(
     buckets: &[HistogramBucket],
     median: Option<f64>,
@@ -1339,6 +1341,38 @@ pub fn merge_and_renormalize_listings(
     )
 }
 
+/// Computes the next histogram bucket index for keyboard navigation keys
+/// (`ArrowLeft`, `ArrowRight`, `Home`, `End`).
+#[must_use]
+pub fn histogram_nav_target(key: &Key, current: usize, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let last = count - 1;
+    match key {
+        Key::ArrowLeft => Some(current.saturating_sub(1)),
+        Key::ArrowRight => Some((current + 1).min(last)),
+        Key::Home => Some(0),
+        Key::End => Some(last),
+        _ => None,
+    }
+}
+
+/// Formats an accessible label for one price histogram bucket bar.
+#[must_use]
+pub fn format_histogram_bar_aria_label(
+    idx: usize,
+    total: usize,
+    tip: &str,
+    is_median: bool,
+) -> String {
+    if is_median {
+        format!("Bucket {} of {}: {tip}, median bucket", idx + 1, total)
+    } else {
+        format!("Bucket {} of {}: {tip}", idx + 1, total)
+    }
+}
+
 /// Full-bleed pixel-crisp price distribution histogram for live trade listings.
 #[component]
 pub fn PriceHistogramSvg(
@@ -1348,11 +1382,11 @@ pub fn PriceHistogramSvg(
     divine_in_base: Option<f64>,
     #[props(default = false)] compact: bool,
 ) -> Element {
+    let histo_uid = use_hook(next_modal_uid);
     let bucket_count = buckets.len();
     let max_count = buckets.iter().map(|b| b.count).max().unwrap_or(1).max(1);
     let median = summary.median_base;
     let median_idx = histogram_median_bucket_index(&buckets, median);
-    let default_idx = default_histogram_inspect_index(&buckets, median);
     let scope_key = (
         bucket_count,
         max_count,
@@ -1399,11 +1433,7 @@ pub fn PriceHistogramSvg(
         inspected_tip
             .as_ref()
             .map_or_else(String::new, |(i, tip, is_med)| {
-                if *is_med {
-                    format!("Bucket {} of {}: {tip}, median bucket", i + 1, bucket_count)
-                } else {
-                    format!("Bucket {} of {}: {tip}", i + 1, bucket_count)
-                }
+                format_histogram_bar_aria_label(*i, bucket_count, tip, *is_med)
             })
     } else {
         String::new()
@@ -1411,55 +1441,12 @@ pub fn PriceHistogramSvg(
 
     rsx! {
         div {
-            class: "well comp-swap-fade pt-1.5 pb-1.5 space-y-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
-            tabindex: "0",
+            class: "well comp-swap-fade pt-1.5 pb-1.5 space-y-1",
             role: "group",
-            aria_label: "Live listing price distribution. Use Left and Right arrows to inspect price buckets.",
-            onfocus: move |_| {
-                kbd_focused.set(true);
-                if active_idx.peek().is_none() {
-                    active_idx.set(default_idx);
-                }
-            },
-            onblur: move |_| {
-                kbd_focused.set(false);
-                active_idx.set(None);
-            },
+            aria_label: "Live listing price distribution, peak {max_count} listings",
             onmouseleave: move |_| {
                 if !*kbd_focused.peek() {
                     active_idx.set(None);
-                }
-            },
-            onkeydown: move |ev| {
-                if ev.modifiers().alt() || ev.modifiers().ctrl() || ev.modifiers().meta() {
-                    return;
-                }
-                let last = bucket_count.saturating_sub(1);
-                match ev.key() {
-                    Key::ArrowLeft => {
-                        ev.prevent_default();
-                        let cur = active_idx.peek().or(default_idx).unwrap_or(0);
-                        active_idx.set(Some(cur.saturating_sub(1)));
-                    }
-                    Key::ArrowRight => {
-                        ev.prevent_default();
-                        let cur = active_idx.peek().or(default_idx).unwrap_or(0);
-                        active_idx.set(Some((cur + 1).min(last)));
-                    }
-                    Key::Home => {
-                        ev.prevent_default();
-                        active_idx.set(Some(0));
-                    }
-                    Key::End => {
-                        ev.prevent_default();
-                        active_idx.set(Some(last));
-                    }
-                    Key::Escape if active_idx.peek().is_some() => {
-                        ev.prevent_default();
-                        ev.stop_propagation();
-                        active_idx.set(None);
-                    }
-                    _ => {}
                 }
             },
             div {
@@ -1481,8 +1468,6 @@ pub fn PriceHistogramSvg(
             div {
                 class: "flex w-full items-end gap-[2px] {pad_cls}",
                 style: "height: {h_int}px;",
-                role: "img",
-                "aria-label": "Live listing price distribution, peak {max_count} listings",
                 for (idx, b) in buckets.iter().enumerate() {
                     {
                         let is_empty = b.count == 0;
@@ -1496,14 +1481,59 @@ pub fn PriceHistogramSvg(
                             &base_unit,
                             divine_in_base,
                         );
+                        let bar_aria =
+                            format_histogram_bar_aria_label(idx, bucket_count, &tip, is_med);
+                        let bar_id = format!("poe-histo-{histo_uid}-{idx}");
                         rsx! {
                             div {
                                 key: "hb-{idx}",
+                                id: "{bar_id}",
                                 class: "histo-bar-hit",
+                                tabindex: "0",
+                                role: "button",
+                                aria_label: "{bar_aria}",
+                                aria_pressed: is_active.to_string(),
                                 title: "{tip}",
                                 onmouseenter: move |_| active_idx.set(Some(idx)),
                                 onpointerdown: move |_| active_idx.set(Some(idx)),
+                                onfocus: move |_| {
+                                    kbd_focused.set(true);
+                                    active_idx.set(Some(idx));
+                                },
+                                onblur: move |_| {
+                                    kbd_focused.set(false);
+                                    if *active_idx.peek() == Some(idx) {
+                                        active_idx.set(None);
+                                    }
+                                },
                                 onclick: move |_| active_idx.set(Some(idx)),
+                                onkeydown: move |ev| {
+                                    if ev.modifiers().alt()
+                                        || ev.modifiers().ctrl()
+                                        || ev.modifiers().meta()
+                                    {
+                                        return;
+                                    }
+                                    let key = ev.key();
+                                    if is_activation_key(&key) {
+                                        ev.prevent_default();
+                                        active_idx.set(Some(idx));
+                                    } else if let Some(target_idx) =
+                                        histogram_nav_target(&key, idx, bucket_count)
+                                    {
+                                        ev.prevent_default();
+                                        active_idx.set(Some(target_idx));
+                                        if target_idx != idx {
+                                            focus_dom_field(&format!(
+                                                "poe-histo-{histo_uid}-{target_idx}"
+                                            ));
+                                        }
+                                    } else if key == Key::Escape && active_idx.peek().is_some() {
+                                        ev.prevent_default();
+                                        ev.stop_propagation();
+                                        active_idx.set(None);
+                                    }
+                                },
                                 div {
                                     class: "histo-bar-col",
                                     "data-empty": is_empty.to_string(),
@@ -5219,6 +5249,8 @@ pub fn ListingsTape(
                                         .map(|l| l.id.clone());
                                     let next_row_id =
                                         shown.get(row_idx + 1).map(|l| l.id.clone());
+                                    let first_row_id = shown.first().map(|l| l.id.clone());
+                                    let last_row_id = shown.last().map(|l| l.id.clone());
                                     let age = listing.age_label.clone();
                                     let row_h = if compact { "h-8" } else { "h-9" };
                                     let interactive_row =
@@ -5269,6 +5301,12 @@ pub fn ListingsTape(
                                         tr {
                                             key: "{listing.id}",
                                             class: "{row_cls}",
+                                            tabindex: interactive_row.then_some("0"),
+                                            aria_label: interactive_row
+                                                .then(|| format!("Inspect listing at {price_txt}")),
+                                            aria_selected: on_lock_listing
+                                                .is_some()
+                                                .then(|| is_comp_locked.to_string()),
                                             "data-listing-id": "{listing.id}",
                                             "data-comp-lit": "false",
                                             "data-comp-locked": is_comp_locked.to_string(),
@@ -5298,6 +5336,33 @@ pub fn ListingsTape(
                                                     cb.call(None);
                                                 }
                                             },
+                                            onfocus: move |_| {
+                                                if let Some(cb) = on_hover_listing {
+                                                    let gen_id = hover_gen.peek().wrapping_add(1);
+                                                    hover_gen.set(gen_id);
+                                                    let item = listing_for_focus.clone();
+                                                    spawn(async move {
+                                                        let row_top =
+                                                            measure_listing_row_top(&item.id, 180.0)
+                                                                .await;
+                                                        if *hover_gen.peek() == gen_id {
+                                                            cb.call(Some(ListingHoverEvent {
+                                                                listing: item,
+                                                                row_top_logical: row_top,
+                                                                prev_pointer: None,
+                                                                pointer: None,
+                                                            }));
+                                                        }
+                                                    });
+                                                }
+                                            },
+                                            onblur: move |_| {
+                                                if let Some(cb) = &on_hover_listing {
+                                                    let gen_id = hover_gen.peek().wrapping_add(1);
+                                                    hover_gen.set(gen_id);
+                                                    cb.call(None);
+                                                }
+                                            },
                                             onclick: move |ev| {
                                                 if let Some(cb) = on_lock_listing {
                                                     let c = ev.client_coordinates();
@@ -5306,103 +5371,69 @@ pub fn ListingsTape(
                                                     cb.call(Some((listing_for_click.clone(), row_top)));
                                                 }
                                             },
+                                            onkeydown: move |ev| {
+                                                if !interactive_row {
+                                                    return;
+                                                }
+                                                let key = ev.key();
+                                                if is_activation_key(&key) {
+                                                    ev.prevent_default();
+                                                    if let Some(cb) = on_lock_listing {
+                                                        let gen_id = *hover_gen.peek();
+                                                        let item = listing_for_key.clone();
+                                                        spawn(async move {
+                                                            let row_top = measure_listing_row_top(
+                                                                &item.id, 180.0,
+                                                            )
+                                                            .await;
+                                                            if *hover_gen.peek() == gen_id {
+                                                                cb.call(Some((item, row_top)));
+                                                            }
+                                                        });
+                                                    }
+                                                    return;
+                                                }
+                                                match key {
+                                                    Key::ArrowDown => {
+                                                        if let Some(ref target) = next_row_id {
+                                                            ev.prevent_default();
+                                                            focus_listing_row(target);
+                                                        }
+                                                    }
+                                                    Key::ArrowUp => {
+                                                        if let Some(ref target) = prev_row_id {
+                                                            ev.prevent_default();
+                                                            focus_listing_row(target);
+                                                        }
+                                                    }
+                                                    Key::Home => {
+                                                        if let Some(ref target) = first_row_id {
+                                                            ev.prevent_default();
+                                                            focus_listing_row(target);
+                                                        }
+                                                    }
+                                                    Key::End => {
+                                                        if let Some(ref target) = last_row_id {
+                                                            ev.prevent_default();
+                                                            focus_listing_row(target);
+                                                        }
+                                                    }
+                                                    _ => {}
+                                                }
+                                            },
                                             td {
                                                 class: if compact {
                                                     "nums overflow-hidden py-1 pl-2.5 pr-2 text-right text-xs font-medium whitespace-nowrap"
                                                 } else {
                                                     "nums overflow-hidden py-1.5 pl-3 pr-2 text-right text-sm font-medium whitespace-nowrap"
                                                 },
-                                                if interactive_row {
-                                                    button {
-                                                        r#type: "button",
-                                                        "data-listing-trigger": "true",
-                                                        class: "w-full cursor-pointer rounded-xs text-right focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
-                                                        aria_label: "Inspect listing at {price_txt}",
-                                                        aria_pressed: is_comp_locked.to_string(),
-                                                        onfocus: move |_| {
-                                                            if let Some(cb) = on_hover_listing {
-                                                                let gen_id = hover_gen.peek().wrapping_add(1);
-                                                                hover_gen.set(gen_id);
-                                                                let item = listing_for_focus.clone();
-                                                                spawn(async move {
-                                                                    let row_top =
-                                                                        measure_listing_row_top(&item.id, 180.0)
-                                                                            .await;
-                                                                    if *hover_gen.peek() == gen_id {
-                                                                        cb.call(Some(ListingHoverEvent {
-                                                                            listing: item,
-                                                                            row_top_logical: row_top,
-                                                                            prev_pointer: None,
-                                                                            pointer: None,
-                                                                        }));
-                                                                    }
-                                                                });
-                                                            }
-                                                        },
-                                                        onblur: move |_| {
-                                                            if let Some(cb) = &on_hover_listing {
-                                                                let gen_id = hover_gen.peek().wrapping_add(1);
-                                                                hover_gen.set(gen_id);
-                                                                cb.call(None);
-                                                            }
-                                                        },
-                                                        onclick: move |ev| {
-                                                            ev.stop_propagation();
-                                                            if let Some(cb) = on_lock_listing {
-                                                                let c = ev.client_coordinates();
-                                                                if c.y > 0.0 {
-                                                                    let row_top = estimate_mouse_row_top(
-                                                                        c.y,
-                                                                        ev.element_coordinates().y,
-                                                                    );
-                                                                    cb.call(Some((listing_for_key.clone(), row_top)));
-                                                                } else {
-                                                                    let gen_id = *hover_gen.peek();
-                                                                    let item = listing_for_key.clone();
-                                                                    spawn(async move {
-                                                                        let row_top =
-                                                                            measure_listing_row_top(&item.id, 180.0)
-                                                                                .await;
-                                                                        if *hover_gen.peek() == gen_id {
-                                                                            cb.call(Some((item, row_top)));
-                                                                        }
-                                                                    });
-                                                                }
-                                                            }
-                                                        },
-                                                        onkeydown: move |ev| match ev.key() {
-                                                            Key::ArrowDown => {
-                                                                if let Some(ref target) = next_row_id {
-                                                                    ev.prevent_default();
-                                                                    focus_listing_row(target);
-                                                                }
-                                                            }
-                                                            Key::ArrowUp => {
-                                                                if let Some(ref target) = prev_row_id {
-                                                                    ev.prevent_default();
-                                                                    focus_listing_row(target);
-                                                                }
-                                                            }
-                                                            _ => {}
-                                                        },
-                                                        span {
-                                                            class: if listing.suspect_outlier {
-                                                                "{price_val_cls} text-stale line-through decoration-faint"
-                                                            } else {
-                                                                "{price_val_cls} text-value"
-                                                            },
-                                                            span { class: "truncate", "{price_txt}" }
-                                                        }
-                                                    }
-                                                } else {
-                                                    span {
-                                                        class: if listing.suspect_outlier {
-                                                            "{price_val_cls} text-stale line-through decoration-faint"
-                                                        } else {
-                                                            "{price_val_cls} text-value"
-                                                        },
-                                                        span { class: "truncate", "{price_txt}" }
-                                                    }
+                                                span {
+                                                    class: if listing.suspect_outlier {
+                                                        "{price_val_cls} text-stale line-through decoration-faint"
+                                                    } else {
+                                                        "{price_val_cls} text-value"
+                                                    },
+                                                    span { class: "truncate", "{price_txt}" }
                                                 }
                                             }
                                             td {
@@ -7404,5 +7435,26 @@ Item Level: 86
         let cleared = clear_all_mod_filters(&filters);
         assert_eq!(active_regular_mod_count(&cleared.mods), 0);
         assert!(cleared.mods.iter().all(|m| !m.enabled));
+    }
+
+    #[test]
+    fn histogram_nav_target_and_aria_labels_cover_bounds_and_median() {
+        assert_eq!(histogram_nav_target(&Key::ArrowLeft, 0, 5), Some(0));
+        assert_eq!(histogram_nav_target(&Key::ArrowLeft, 2, 5), Some(1));
+        assert_eq!(histogram_nav_target(&Key::ArrowRight, 2, 5), Some(3));
+        assert_eq!(histogram_nav_target(&Key::ArrowRight, 4, 5), Some(4));
+        assert_eq!(histogram_nav_target(&Key::Home, 3, 5), Some(0));
+        assert_eq!(histogram_nav_target(&Key::End, 1, 5), Some(4));
+        assert_eq!(histogram_nav_target(&Key::Enter, 1, 5), None);
+        assert_eq!(histogram_nav_target(&Key::ArrowRight, 0, 0), None);
+
+        assert_eq!(
+            format_histogram_bar_aria_label(2, 6, "2–2.5 div: 4 listings", true),
+            "Bucket 3 of 6: 2–2.5 div: 4 listings, median bucket"
+        );
+        assert_eq!(
+            format_histogram_bar_aria_label(0, 6, "1–1.5 div: 1 listing", false),
+            "Bucket 1 of 6: 1–1.5 div: 1 listing"
+        );
     }
 }

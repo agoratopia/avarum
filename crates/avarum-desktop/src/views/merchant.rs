@@ -21,8 +21,8 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     BoardRowAction, BoardSearchInput, BoardSpacerRow, CloseButton, CorruptStoreBanner,
     DEFAULT_EXIT_MS, EmptyState, FigureSize, PriceFigure, SEARCH_DEBOUNCE_MS, SortDir,
-    SortableColHead, Tip, UndoBanner, cmp_str_ci, next_sort_state, use_debounced_query,
-    use_presence_value, use_virtual_board,
+    SortableColHead, Tip, UndoBanner, cmp_str_ci, market_jargon_tip, next_sort_state,
+    use_debounced_query, use_presence_value, use_virtual_board,
 };
 use crate::views::ledger_pane::format_hold_duration;
 use crate::views::merchant_pane::{ImportHistoryPane, MerchantDetailPane, NewMerchantPane};
@@ -417,7 +417,14 @@ pub fn MerchantSection(
                         }
                     }
                     div { class: "space-y-0.5",
-                        span { class: "label-sc block", "Median TTS" }
+                        span { class: "label-sc block",
+                            Tip {
+                                label: "Median TTS".to_owned(),
+                                detail: market_jargon_tip("Median TTS")
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        }
                         if let Some(tts) = summary.median_tts_secs {
                             span { class: "nums text-sm text-body", "{format_hold_duration(tts)}" }
                         } else {
@@ -599,7 +606,14 @@ pub fn MerchantSection(
                                             th { class: "text-right", "Sold" }
                                             th { class: "text-right", "Sell-Through" }
                                             th { class: "text-right", "Revenue" }
-                                            th { class: "board-detail text-right", "Median TTS" }
+                                            th { scope: "col", class: "board-detail text-right",
+                                                Tip {
+                                                    label: "Median TTS".to_owned(),
+                                                    detail: market_jargon_tip("Median TTS")
+                                                        .unwrap_or_default()
+                                                        .to_owned(),
+                                                }
+                                            }
                                         }
                                     }
                                     tbody {
@@ -645,7 +659,14 @@ pub fn MerchantSection(
                                                 th { class: "text-right", "Sold" }
                                                 th { class: "text-right", "Sell-Through" }
                                                 th { class: "text-right", "Revenue" }
-                                                th { class: "board-detail text-right", "Median TTS" }
+                                                th { scope: "col", class: "board-detail text-right",
+                                                Tip {
+                                                    label: "Median TTS".to_owned(),
+                                                    detail: market_jargon_tip("Median TTS")
+                                                        .unwrap_or_default()
+                                                        .to_owned(),
+                                                }
+                                            }
                                             }
                                         }
                                         tbody {

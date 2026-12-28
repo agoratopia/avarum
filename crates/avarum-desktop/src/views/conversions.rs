@@ -31,10 +31,10 @@ use crate::ui::primitives::{
     BoardRowAction, BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell,
     DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize, FreshnessNote, ItemIcon, ItemLabel,
     LeagueUnavailableState, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure,
-    SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, VirtualBoard,
+    SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, Tip, VirtualBoard,
     VirtualWindow, WindowStat, cmp_f64, cmp_opt_u64, cmp_str_ci, handle_board_row_keydown,
-    next_sort_state, use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
-    use_virtual_board_with_row_height,
+    market_jargon_tip, next_sort_state, use_budget_state, use_debounced_query, use_presence_value,
+    use_virtual_board, use_virtual_board_with_row_height,
 };
 use crate::views::instill_anoint::{
     AnointCostTable, AnointDetailPane, AnointSortCol, InstillAnointSubMode,
@@ -3243,7 +3243,14 @@ fn ConversionDetailPane(
                     }
                     if let Some(pp) = row.pass_profit {
                         div {
-                            dt { class: "label-sc", "Pass Profit" }
+                            dt { class: "label-sc",
+                                Tip {
+                                    label: "Pass Profit".to_owned(),
+                                    detail: market_jargon_tip("Pass Profit")
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                }
+                            }
                             dd { SignedFigure { value: currency.amount(pp), unit: unit.clone(), size: FigureSize::Base, muted: row.thin || pp <= 0.0 } }
                         }
                     }
@@ -3262,7 +3269,14 @@ fn ConversionDetailPane(
                         }
                         if let Some(p10k) = row.gold.profit_per_10k_gold {
                             div {
-                                dt { class: "label-sc", "Profit / 10k Gold" }
+                                dt { class: "label-sc",
+                                    Tip {
+                                        label: "Profit / 10k Gold".to_owned(),
+                                        detail: market_jargon_tip("Profit / 10k Gold")
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }
+                                }
                                 dd { SignedFigure { value: currency.amount(p10k), unit: unit.clone(), size: FigureSize::Base, muted: row.thin || p10k <= 0.0 } }
                             }
                         }
@@ -3466,7 +3480,14 @@ fn RerollDetailPane(
                         }
                         if let Some(p10k) = row.gold.profit_per_10k_gold {
                             div {
-                                dt { class: "label-sc", "Profit / 10k Gold" }
+                                dt { class: "label-sc",
+                                    Tip {
+                                        label: "Profit / 10k Gold".to_owned(),
+                                        detail: market_jargon_tip("Profit / 10k Gold")
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }
+                                }
                                 dd { SignedFigure { value: currency.amount(p10k), unit: unit.clone(), size: FigureSize::Base, muted: row.thin || p10k <= 0.0 } }
                             }
                         }

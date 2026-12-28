@@ -64,7 +64,8 @@ use crate::comp_drawer::{
 use crate::config::{AppConfig, OverlayPlacement, save_config_to};
 use crate::db::{DbWriteOp, DesktopDbContext};
 use crate::format::{
-    format_clean_amount, format_timestamp_freshness, pick_default_league, resolve_active_league,
+    format_clean_amount, format_int, format_timestamp_freshness, pick_default_league,
+    resolve_active_league,
 };
 #[cfg(target_os = "windows")]
 use crate::hotkey::{CaptureOutcome, HideoutOutcome, capture_hovered_item, send_hideout_command};
@@ -109,11 +110,11 @@ use crate::ui::price_check_parts::{
     FilterChange, FilterChangeKind, ListingHoverEvent, ListingsTape, ListingsTapeError,
     ModFilterDeck, Poe2UpgradeStrip, PoePricesEstimateStrip, ProfitHookStrip, RarityHeader,
     SparklineSvg, TabletRelicTriageStrip, UnidIdWorthStrip, UnidUniquePickerStrip,
-    UniqueVaalHookStrip, focus_first_invalid_mod_well, format_dual_price_parts,
-    format_listing_equipment_summary, format_native_price_parts, format_what_if_delta_and_base,
-    glance_empty_status, has_invalid_mod_range, has_loosable_bounds, loosen_filter_bounds,
-    measure_listing_row_top, merge_and_renormalize_listings, open_trade_url, profit_hook_target,
-    rarity_slug, resolve_stack_total,
+    UniqueVaalHookStrip, focus_first_invalid_mod_well, format_dual_price, format_dual_price_parts,
+    format_listing_equipment_summary, format_native_price, format_native_price_parts,
+    format_what_if_delta_and_base, glance_empty_status, has_invalid_mod_range, has_loosable_bounds,
+    loosen_filter_bounds, measure_listing_row_top, merge_and_renormalize_listings, open_trade_url,
+    profit_hook_target, rarity_slug, resolve_stack_total,
 };
 use crate::ui::primitives::{
     DEFAULT_EXIT_MS, FigureSize, SignedFigure, SignedPercent, use_presence, use_presence_value,
@@ -123,6 +124,74 @@ const FOCUS_GRACE_MS: u64 = 250;
 const DRAG_BLUR_GUARD_MS: u64 = 350;
 const OVERLAY_PRE_REVEAL_WAIT_MS: u64 = 36;
 const AUTO_SEARCH_GRACE_MS: u64 = 280;
+
+/// Formats a polite screen-reader announcement when a live trade search finishes
+/// inside the Price Check overlay.
+#[must_use]
+pub fn format_overlay_search_announcement(
+    total: u64,
+    live_median: Option<f64>,
+    native_live: Option<(f64, &str)>,
+    base_unit: &str,
+    divine_rate: Option<f64>,
+    preset: Option<WhatIfPreset>,
+) -> String {
+    let prefix = preset.map_or_else(String::new, |p| format!("{}: ", p.label()));
+    if total == 0 {
+        return format!("{prefix}Search complete: no live listings found.");
+    }
+    let noun = if total == 1 { "listing" } else { "listings" };
+    let count_txt = format_int(total);
+    let price_txt = live_median
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| format_dual_price(v, base_unit, divine_rate).0)
+        .or_else(|| {
+            native_live
+                .filter(|(amt, _)| amt.is_finite() && *amt > 0.0)
+                .map(|(amt, slug)| format_native_price(amt, slug))
+        });
+    match price_txt {
+        Some(price) => format!("{prefix}Search complete: {count_txt} {noun}, median {price}."),
+        None => format!("{prefix}Search complete: {count_txt} {noun}."),
+    }
+}
+
+/// Formats a polite screen-reader announcement on rate-limit cooldown transitions
+/// so screen readers are notified when throttling starts or clears without
+/// announcing every second tick.
+#[must_use]
+pub fn format_overlay_cooldown_announcement(
+    queued_secs: Option<u64>,
+    cooldown_secs: u64,
+    was_cooling: bool,
+) -> Option<String> {
+    if let Some(secs) = queued_secs {
+        if !was_cooling {
+            let unit = if secs == 1 { "second" } else { "seconds" };
+            return Some(format!(
+                "Trade rate limit active. Search queued for {secs} {unit}."
+            ));
+        }
+        return None;
+    }
+    if cooldown_secs > 0 {
+        if !was_cooling {
+            let unit = if cooldown_secs == 1 {
+                "second"
+            } else {
+                "seconds"
+            };
+            return Some(format!(
+                "Trade rate limit active. Wait {cooldown_secs} {unit}."
+            ));
+        }
+        return None;
+    }
+    if was_cooling {
+        return Some("Trade rate limit cleared. Ready to search.".to_owned());
+    }
+    None
+}
 const CURSOR_LEAVE_GRACE_MS: u64 = 240;
 const CURSOR_POLL_MS: u64 = 70;
 #[cfg(target_os = "windows")]
@@ -4900,6 +4969,8 @@ fn OverlayBody(
     let mut cooldown_secs = use_signal(|| initial_cooldown);
     let mut fetch_cooldown_secs = use_signal(|| initial_fetch_cd);
     let mut cooldown_task = use_signal(|| Option::<Task>::None);
+    let mut live_announcement = use_signal(String::new);
+    let mut was_cooling = use_signal(|| initial_cooldown > 0 || initial_fetch_cd > 0);
     let save_cache = {
         let caches_save = caches.clone();
         move |seq: u64, cache: OverlayItemCache| {
@@ -5011,6 +5082,19 @@ fn OverlayBody(
     use_hook(move || {
         if initial_cooldown > 0 || initial_fetch_cd > 0 {
             sync_cooldowns.call(());
+        }
+    });
+
+    use_effect(move || {
+        let q = queued_secs();
+        let cd = cooldown_secs();
+        let prev = *was_cooling.peek();
+        if let Some(msg) = format_overlay_cooldown_announcement(q, cd, prev) {
+            live_announcement.set(msg);
+        }
+        let now_cooling = q.is_some() || cd > 0;
+        if now_cooling != prev {
+            was_cooling.set(now_cooling);
         }
     });
 
@@ -5454,6 +5538,22 @@ fn OverlayBody(
                             on_live_median.call((final_res.summary.median_base, active_unit));
                         }
                     }
+                    let live_unit = idx.as_deref().map_or_else(
+                        || default_history_base_unit(req_game).to_owned(),
+                        |i| i.response().base_unit.clone(),
+                    );
+                    let live_div = idx.as_deref().and_then(|i| i.response().divine_rate);
+                    live_announcement.set(format_overlay_search_announcement(
+                        final_res.total,
+                        final_res.summary.median_base,
+                        final_res
+                            .summary
+                            .native_median_amount
+                            .zip(final_res.summary.native_median_currency.as_deref()),
+                        &live_unit,
+                        live_div,
+                        preset_opt,
+                    ));
                     result_preset.set(preset_opt);
                     searched_filters.set(Some(final_filters));
                     hide_comp_drawer.call(true);
@@ -6504,6 +6604,13 @@ fn OverlayBody(
             class: "flex min-h-0 flex-1 flex-col overflow-hidden",
             "data-ov-part": "main",
             aria_label: "Price check details",
+        span {
+            class: "sr-only",
+            role: "status",
+            aria_live: "polite",
+            aria_atomic: "true",
+            "{live_announcement}"
+        }
         // Glance valuation band
         div {
             class: "{glance_band_cls}",
@@ -8692,5 +8799,48 @@ mod tests {
             ),
             Some(500.0)
         );
+    }
+
+    #[test]
+    fn overlay_live_announcements_cover_search_results_and_cooldown_transitions() {
+        assert_eq!(
+            format_overlay_search_announcement(0, None, None, "c", Some(150.0), None),
+            "Search complete: no live listings found."
+        );
+        assert_eq!(
+            format_overlay_search_announcement(1, Some(300.0), None, "c", Some(150.0), None),
+            "Search complete: 1 listing, median 2 div."
+        );
+        assert_eq!(
+            format_overlay_search_announcement(
+                24,
+                None,
+                Some((45.0, "chaos")),
+                "c",
+                Some(150.0),
+                Some(WhatIfPreset::SixLink),
+            ),
+            "6-Link: Search complete: 24 listings, median 45 c."
+        );
+        assert_eq!(
+            format_overlay_search_announcement(7, None, None, "ex", Some(200.0), None),
+            "Search complete: 7 listings."
+        );
+
+        assert_eq!(
+            format_overlay_cooldown_announcement(Some(3), 0, false),
+            Some("Trade rate limit active. Search queued for 3 seconds.".to_owned())
+        );
+        assert_eq!(format_overlay_cooldown_announcement(Some(2), 0, true), None);
+        assert_eq!(
+            format_overlay_cooldown_announcement(None, 1, false),
+            Some("Trade rate limit active. Wait 1 second.".to_owned())
+        );
+        assert_eq!(format_overlay_cooldown_announcement(None, 5, true), None);
+        assert_eq!(
+            format_overlay_cooldown_announcement(None, 0, true),
+            Some("Trade rate limit cleared. Ready to search.".to_owned())
+        );
+        assert_eq!(format_overlay_cooldown_announcement(None, 0, false), None);
     }
 }

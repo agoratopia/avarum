@@ -47,9 +47,9 @@ use crate::ui::primitives::{
     SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, Tip,
     VelocityDetailSection, WindowStat, activate_modal_focus_guard,
     capture_focus_and_focus_container, cmp_f64, cmp_opt_f64, cmp_str_ci,
-    deactivate_modal_focus_guard, next_sort_state, position_fixed_popover, restore_focus_slot,
-    sell_trap_tooltip, use_budget_state, use_debounced_query, use_gold_budget_state, use_presence,
-    use_presence_value, use_virtual_board,
+    deactivate_modal_focus_guard, market_jargon_tip, next_sort_state, position_fixed_popover,
+    restore_focus_slot, sell_trap_tooltip, use_budget_state, use_debounced_query,
+    use_gold_budget_state, use_presence, use_presence_value, use_virtual_board,
 };
 use crate::views::invest_orders::{
     DeletedOrderUndoBar, OrderDetailPane, OrderHistoryBoardTable, OrderHistoryDetailPane,
@@ -1844,11 +1844,19 @@ pub fn InvestView(
                                     }
 
                                     div { class: "flex flex-wrap items-center justify-between gap-2",
-                                        label {
-                                            r#for: "invest-min-p10k",
-                                            class: "label-sc",
-                                            title: "Minimum pass profit per 10,000 gold (in Divine Orbs)",
-                                            "Min / 10k g"
+                                        div { class: "inline-flex items-center gap-1",
+                                            label {
+                                                r#for: "invest-min-p10k",
+                                                class: "label-sc",
+                                                "Min / 10k g"
+                                            }
+                                            Tip {
+                                                label: "About Min / 10k g".to_owned(),
+                                                detail: market_jargon_tip("Min / 10k g")
+                                                    .unwrap_or_default()
+                                                    .to_owned(),
+                                                icon: Some(GlyphKind::Info),
+                                            }
                                         }
                                         input {
                                             id: "invest-min-p10k",
@@ -1906,27 +1914,39 @@ pub fn InvestView(
                                     div { class: "rule-taper" }
 
                                     div { class: "flex flex-wrap items-center justify-between gap-3",
-                                        button {
-                                            r#type: "button",
-                                            class: "pill-toggle",
-                                            aria_pressed: cur_hide_traps.to_string(),
-                                            title: "Hide markets whose sell queue clears 3× slower than the buy queue",
-                                            onclick: move |_| {
-                                                let next = !*hide_traps.peek();
-                                                hide_traps.set(next);
-                                                vboard.reset();
-                                            },
-                                            Glyph { kind: GlyphKind::Warn, size: 11 }
-                                            span { "Hide traps" }
+                                        div { class: "inline-flex items-center gap-1",
+                                            button {
+                                                r#type: "button",
+                                                class: "pill-toggle",
+                                                aria_pressed: cur_hide_traps.to_string(),
+                                                onclick: move |_| {
+                                                    let next = !*hide_traps.peek();
+                                                    hide_traps.set(next);
+                                                    vboard.reset();
+                                                },
+                                                Glyph { kind: GlyphKind::Warn, size: 11 }
+                                                span { "Hide traps" }
+                                            }
+                                            Tip {
+                                                label: "About Hide traps".to_owned(),
+                                                detail: "Hide markets whose sell queue clears 3× slower than the buy queue.".to_owned(),
+                                                icon: Some(GlyphKind::Info),
+                                            }
                                         }
-                                        SwitchToggle {
-                                            label: "Show thin".to_owned(),
-                                            checked: cur_show_thin,
-                                            title: Some("Include thin, far-off, or capped plays".to_owned()),
-                                            onchange: move |v| {
-                                                show_thin.set(v);
-                                                vboard.reset();
-                                            },
+                                        div { class: "inline-flex items-center gap-1",
+                                            SwitchToggle {
+                                                label: "Show thin".to_owned(),
+                                                checked: cur_show_thin,
+                                                onchange: move |v| {
+                                                    show_thin.set(v);
+                                                    vboard.reset();
+                                                },
+                                            }
+                                            Tip {
+                                                label: "About Show thin".to_owned(),
+                                                detail: "Include thin, far-off, or capped plays.".to_owned(),
+                                                icon: Some(GlyphKind::Info),
+                                            }
                                         }
                                     }
                                 }
@@ -2031,20 +2051,29 @@ pub fn InvestView(
                                     BuyNowKind::FxLag,
                                     BuyNowKind::Trend,
                                 ] {
-                                    button {
-                                        r#type: "button",
-                                        class: "pill-toggle",
-                                        aria_pressed: (cur_bn_filter == Some(kind)).to_string(),
-                                        onclick: move |_| {
-                                            if *buy_now_filter.peek() == Some(kind) {
-                                                buy_now_filter.set(None);
-                                            } else {
-                                                buy_now_filter.set(Some(kind));
+                                    div { class: "inline-flex items-center gap-0.5",
+                                        button {
+                                            r#type: "button",
+                                            class: "pill-toggle",
+                                            aria_pressed: (cur_bn_filter == Some(kind)).to_string(),
+                                            onclick: move |_| {
+                                                if *buy_now_filter.peek() == Some(kind) {
+                                                    buy_now_filter.set(None);
+                                                } else {
+                                                    buy_now_filter.set(Some(kind));
+                                                }
+                                                vboard.reset();
+                                            },
+                                            Glyph { kind: buy_now_kind_glyph(kind), size: 11 }
+                                            span { "{kind.label()}" }
+                                        }
+                                        if let Some(tip) = market_jargon_tip(kind.label()) {
+                                            Tip {
+                                                label: format!("About {}", kind.label()),
+                                                detail: tip.to_owned(),
+                                                icon: Some(GlyphKind::Info),
                                             }
-                                            vboard.reset();
-                                        },
-                                        Glyph { kind: buy_now_kind_glyph(kind), size: 11 }
-                                        span { "{kind.label()}" }
+                                        }
                                     }
                                 }
                                 div { class: "mx-1 hidden h-4 w-px bg-line sm:block", aria_hidden: "true" }
@@ -2830,6 +2859,7 @@ pub fn InvestView(
                                                     active: cur_f_sort == FaustusSortCol::Pass,
                                                     sort_dir: cur_f_dir,
                                                     detail_col: cur_f_sort != FaustusSortCol::Pass,
+                                                    tip: market_jargon_tip("Pass").map(str::to_owned),
                                                     onclick: move |()| {
                                                         let (c, d) = next_sort_state(
                                                             *faustus_sort.peek(),
@@ -2847,6 +2877,7 @@ pub fn InvestView(
                                                     active: cur_f_sort == FaustusSortCol::Gold,
                                                     sort_dir: cur_f_dir,
                                                     detail_col: cur_f_sort != FaustusSortCol::Gold,
+                                                    tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                                     onclick: move |()| {
                                                         let (c, d) = next_sort_state(
                                                             *faustus_sort.peek(),
@@ -2863,6 +2894,7 @@ pub fn InvestView(
                                                     label: "Est. / hr".to_owned(),
                                                     active: cur_f_sort == FaustusSortCol::ProfitPerHour,
                                                     sort_dir: cur_f_dir,
+                                                    tip: market_jargon_tip("Est. / hr").map(str::to_owned),
                                                     onclick: move |()| {
                                                         let (c, d) = next_sort_state(
                                                             *faustus_sort.peek(),
@@ -3350,6 +3382,7 @@ pub fn InvestView(
                                                     active: cur_in_sort == InstantSortCol::Gold,
                                                     sort_dir: cur_in_dir,
                                                     detail_col: cur_in_sort != InstantSortCol::Gold,
+                                                    tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                                     onclick: move |()| {
                                                         let (c, d) = next_sort_state(
                                                             *instant_sort.peek(),
@@ -3366,6 +3399,7 @@ pub fn InvestView(
                                                     label: "Pass Profit".to_owned(),
                                                     active: cur_in_sort == InstantSortCol::PassProfit,
                                                     sort_dir: cur_in_dir,
+                                                    tip: market_jargon_tip("Pass Profit").map(str::to_owned),
                                                     onclick: move |()| {
                                                         let (c, d) = next_sort_state(
                                                             *instant_sort.peek(),
@@ -3919,7 +3953,14 @@ fn BuyNowDetailPane(
                     span { class: "label-sc", "Signal" }
                     span { class: "inline-flex items-center gap-1 font-medium {buy_now_kind_tone(play.kind, play.risky)}",
                         Glyph { kind: buy_now_kind_glyph(play.kind), size: 12 }
-                        "{play.kind.label()}"
+                        if let Some(tip) = market_jargon_tip(play.kind.label()) {
+                            Tip {
+                                label: play.kind.label().to_owned(),
+                                detail: tip.to_owned(),
+                            }
+                        } else {
+                            "{play.kind.label()}"
+                        }
                     }
                 }
                 match &play.detail {

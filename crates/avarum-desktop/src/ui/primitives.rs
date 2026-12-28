@@ -1471,13 +1471,19 @@ pub enum BoardRowAction {
     Close,
 }
 
+/// Returns `true` when `key` is a standard keyboard activation key (`Enter` or `Space`).
+pub fn is_activation_key(key: &Key) -> bool {
+    matches!(key, Key::Enter) || matches!(key, Key::Character(s) if s == " ")
+}
+
 /// Maps a non-navigation board row key press to its [`BoardRowAction`].
 pub fn board_row_key_action(key: &Key) -> Option<BoardRowAction> {
-    match key {
-        Key::Enter => Some(BoardRowAction::Activate),
-        Key::Character(s) if s == " " => Some(BoardRowAction::Activate),
-        Key::Escape => Some(BoardRowAction::Close),
-        _ => None,
+    if is_activation_key(key) {
+        Some(BoardRowAction::Activate)
+    } else if matches!(key, Key::Escape) {
+        Some(BoardRowAction::Close)
+    } else {
+        None
     }
 }
 
@@ -2206,6 +2212,37 @@ fn mount_tip_popover(btn_id: &str, tip_id: &str) {
             }};
         }})({b_json}, {t_json});"
     ));
+}
+
+/// Returns a terse, plain-spoken tooltip definition for high-density market
+/// and filter jargon column headers and stat labels.
+#[must_use]
+pub fn market_jargon_tip(label: &str) -> Option<&'static str> {
+    match label.trim() {
+        "Pay %" | "Pay Chance" => {
+            Some("Share of roll outcomes that individually beat total craft cost.")
+        }
+        "Pass Profit" | "Pass" => {
+            Some("Total profit from one full pass up to your budget and market liquidity cap.")
+        }
+        "Profit / 10k Gold" | "Min / 10k g" => {
+            Some("Expected profit earned per 10,000 gold spent on Currency Exchange fees.")
+        }
+        "Est. Profit / hr" | "Est. / hr" => {
+            Some("Estimated profit per hour based on recent Currency Exchange fill velocity.")
+        }
+        "Median TTS" => Some("Median Time-to-Sell from listing creation to recorded sale."),
+        "FX Lag" | "FxLag" => {
+            Some("Item priced in chaos or exalts lagging behind a sharp Divine rate move.")
+        }
+        "S · Tink" | "S / Tink" => {
+            Some("Top drop tier for Divine-scale drops with the highest alert sound and beam.")
+        }
+        "Memory Strands" => {
+            Some("Minimum Memory Strands on dropped PoE 1 items required to highlight them.")
+        }
+        _ => None,
+    }
 }
 
 #[component]
@@ -4287,7 +4324,16 @@ pub fn DetailPane(
                             div { class: "mt-3 flex flex-wrap gap-x-5 gap-y-2 border-t border-line pt-3",
                                 for stat in stats.clone() {
                                     div { class: "flex flex-col",
-                                        span { class: "label-sc", "{stat.label}" }
+                                        span { class: "label-sc",
+                                            if let Some(tip) = market_jargon_tip(&stat.label) {
+                                                Tip {
+                                                    label: stat.label.clone(),
+                                                    detail: tip.to_owned(),
+                                                }
+                                            } else {
+                                                "{stat.label}"
+                                            }
+                                        }
                                         span {
                                             class: if is_numeric_stat(&stat.value) {
                                                 "nums text-sm text-value"
@@ -4595,7 +4641,14 @@ pub fn VelocityDetailSection(
             }
             dl { class: "grid grid-cols-2 gap-x-4 gap-y-3",
                 div {
-                    dt { class: "label-sc", "Est. Profit / hr" }
+                    dt { class: "label-sc",
+                        Tip {
+                            label: "Est. Profit / hr".to_owned(),
+                            detail: market_jargon_tip("Est. Profit / hr")
+                                .unwrap_or_default()
+                                .to_owned(),
+                        }
+                    }
                     dd {
                         if let Some(pph) = est_profit_per_hour {
                             SignedFigure {
@@ -5482,5 +5535,39 @@ mod tests {
         let (disarmed, confirmed) = armed.try_confirm(t0 + Duration::from_millis(400));
         assert!(!disarmed.is_armed());
         assert!(confirmed);
+    }
+
+    #[test]
+    fn is_activation_key_matches_enter_and_space_only() {
+        assert!(is_activation_key(&Key::Enter));
+        assert!(is_activation_key(&Key::Character(" ".to_owned())));
+        assert!(!is_activation_key(&Key::Escape));
+        assert!(!is_activation_key(&Key::ArrowDown));
+        assert!(!is_activation_key(&Key::Character("a".to_owned())));
+    }
+
+    #[test]
+    fn market_jargon_tip_covers_all_required_terms() {
+        for term in [
+            "Pay %",
+            "Pay Chance",
+            "Pass Profit",
+            "Pass",
+            "Profit / 10k Gold",
+            "Min / 10k g",
+            "Est. Profit / hr",
+            "Est. / hr",
+            "Median TTS",
+            "FX Lag",
+            "FxLag",
+            "S · Tink",
+            "S / Tink",
+            "Memory Strands",
+        ] {
+            let tip =
+                market_jargon_tip(term).unwrap_or_else(|| panic!("missing jargon tip for {term}"));
+            assert!(!tip.is_empty(), "empty jargon tip for {term}");
+        }
+        assert_eq!(market_jargon_tip("Item"), None);
     }
 }
