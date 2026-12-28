@@ -12,4 +12,5 @@ pub mod price_check_parts;
 pub mod primitives;
 pub mod quick_switcher;
 pub mod sidebar;
+pub mod tablist;
 pub mod virtual_board;

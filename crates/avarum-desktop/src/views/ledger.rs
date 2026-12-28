@@ -30,6 +30,7 @@ use crate::ui::primitives::{
     SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir, SortableColHead, Tip, UndoBanner,
     cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::ledger_pane::{FlipDetailPane, NewFlipPane, format_hold_duration};
 use crate::views::merchant::MerchantSection;
 
@@ -412,23 +413,32 @@ pub fn LedgerView(
         };
     };
 
+    let ledger_section_tabs = rsx! {
+        div { class: "flex shrink-0 flex-wrap items-center gap-3",
+            SegmentedTablist {
+                id_prefix: "ledger-section".to_owned(),
+                aria_label: "Ledger section".to_owned(),
+                tabs: LedgerTab::ALL
+                    .into_iter()
+                    .map(|t| TabItem::new(t.label().to_ascii_lowercase(), t.label()))
+                    .collect(),
+                active_key: active_tab().label().to_ascii_lowercase(),
+                on_select: move |key: String| {
+                    if let Some(target) = LedgerTab::ALL
+                        .into_iter()
+                        .find(|t| t.label().eq_ignore_ascii_case(&key))
+                    {
+                        active_tab.set(target);
+                    }
+                },
+            }
+        }
+    };
+
     if active_tab() == LedgerTab::Merchant {
         let header_tabs = rsx! {
-            div { class: "flex items-center gap-3",
-                h1 { class: "title-page",
-                    "Ledger"
-                }
-                div { class: "seg", role: "group", aria_label: "Ledger section",
-                    for tab in LedgerTab::ALL {
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (active_tab() == tab).to_string(),
-                            onclick: move |_| active_tab.set(tab),
-                            "{tab.label()}"
-                        }
-                    }
-                }
+            h1 { class: "title-page",
+                "Ledger"
             }
         };
         return rsx! {
@@ -439,6 +449,7 @@ pub fn LedgerView(
                 close_detail_seq,
                 on_recheck_item,
                 header_tabs,
+                tab_bar: ledger_section_tabs,
             }
         };
     }
@@ -500,21 +511,8 @@ pub fn LedgerView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-center gap-3",
-                        h1 { class: "title-page",
-                            "Ledger"
-                        }
-                        div { class: "seg", role: "group", aria_label: "Ledger section",
-                            for tab in LedgerTab::ALL {
-                                button {
-                                    r#type: "button",
-                                    class: "seg-btn",
-                                    aria_pressed: (active_tab() == tab).to_string(),
-                                    onclick: move |_| active_tab.set(tab),
-                                    "{tab.label()}"
-                                }
-                            }
-                        }
+                    h1 { class: "title-page",
+                        "Ledger"
                     }
                     div { class: "flex items-center gap-2",
                         if summary.hideout_secs > 0 || summary.map_secs > 0 {
@@ -568,6 +566,9 @@ pub fn LedgerView(
                         }
                     }
                 }
+
+                // Section tablist toolbar below heading row
+                {ledger_section_tabs}
 
                 // Load / save / action error banners
                 {

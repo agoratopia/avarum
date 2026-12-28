@@ -24,6 +24,7 @@ use crate::ui::primitives::{
     SortableColHead, Tip, UndoBanner, cmp_str_ci, market_jargon_tip, next_sort_state,
     use_debounced_query, use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::ledger_pane::format_hold_duration;
 use crate::views::merchant_pane::{ImportHistoryPane, MerchantDetailPane, NewMerchantPane};
 
@@ -206,6 +207,7 @@ pub fn MerchantSection(
     close_detail_seq: u64,
     on_recheck_item: EventHandler<ParsedItem>,
     header_tabs: Element,
+    tab_bar: Element,
 ) -> Element {
     let merchant = use_context::<MerchantHandle>();
     let mut sub_view = use_signal(|| MerchantSubView::Listings);
@@ -335,6 +337,8 @@ pub fn MerchantSection(
                         }
                     }
                 }
+
+                {tab_bar}
 
                 // Error banners
                 {
@@ -482,21 +486,22 @@ pub fn MerchantSection(
                 // Toolbar
                 div { class: "flex shrink-0 flex-wrap items-center justify-between gap-3",
                     div { class: "flex flex-wrap items-center gap-3",
-                        div { class: "seg", role: "group", aria_label: "Merchant section",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (sub_view() == MerchantSubView::Listings).to_string(),
-                                onclick: move |_| sub_view.set(MerchantSubView::Listings),
-                                "Listings"
+                        SegmentedTablist {
+                            id_prefix: "merchant-section".to_owned(),
+                            aria_label: "Merchant section".to_owned(),
+                            tabs: vec![
+                                TabItem::new("listings", "Listings"),
+                                TabItem::new("analytics", "Analytics"),
+                            ],
+                            active_key: match sub_view() {
+                                MerchantSubView::Listings => "listings",
+                                MerchantSubView::Analytics => "analytics",
                             }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (sub_view() == MerchantSubView::Analytics).to_string(),
-                                onclick: move |_| sub_view.set(MerchantSubView::Analytics),
-                                "Analytics"
-                            }
+                            .to_owned(),
+                            on_select: move |key: String| match key.as_str() {
+                                "analytics" => sub_view.set(MerchantSubView::Analytics),
+                                _ => sub_view.set(MerchantSubView::Listings),
+                            },
                         }
 
                         if sub_view() == MerchantSubView::Listings {

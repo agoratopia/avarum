@@ -1478,7 +1478,7 @@
     cursor: not-allowed;
   }
 
-  .seg-btn[aria-pressed="true"] {
+  .seg-btn:is([aria-pressed="true"], [aria-selected="true"]) {
     background-color: var(--seg-cap-fill);
     border-color: var(--seg-cap-edge);
     box-shadow: var(--seg-cap-shadow);
@@ -4053,46 +4053,46 @@
       box-shadow var(--dur-base) var(--ease-out);
   }
 
-  .seg-btn:hover:not(:disabled):not([aria-pressed="true"]) {
+  .seg-btn:hover:not(:disabled):not([aria-pressed="true"]):not([aria-selected="true"]) {
     border-color: var(--line);
   }
 
-  .seg-btn[aria-pressed="true"]:hover:not(:disabled) {
+  .seg-btn:is([aria-pressed="true"], [aria-selected="true"]):hover:not(:disabled) {
     background-color: var(--seg-cap-fill);
     border-color: var(--seg-cap-edge);
     box-shadow: var(--seg-cap-shadow);
     color: var(--text-value);
   }
 
-  .seg-btn[aria-pressed="true"]:active:not(:disabled) {
+  .seg-btn:is([aria-pressed="true"], [aria-selected="true"]):active:not(:disabled) {
     background-color: var(--bg-sunken);
     border-color: var(--line-strong);
     box-shadow: none;
   }
 
-  .seg[data-ind-ready="true"] .seg-btn[aria-pressed="true"] {
+  .seg[data-ind-ready="true"] .seg-btn:is([aria-pressed="true"], [aria-selected="true"]) {
     background-color: transparent;
     border-color: transparent;
     box-shadow: none;
   }
 
-  .seg[data-ind-ready="true"] .seg-btn[aria-pressed="true"]:hover:not(:disabled) {
+  .seg[data-ind-ready="true"] .seg-btn:is([aria-pressed="true"], [aria-selected="true"]):hover:not(:disabled) {
     background-color: transparent;
     border-color: transparent;
     box-shadow: none;
     color: var(--text-value);
   }
 
-  .seg[data-ind-ready="true"]:has(.seg-btn[aria-pressed="true"]:hover:not(:disabled))::before {
+  .seg[data-ind-ready="true"]:has(.seg-btn:is([aria-pressed="true"], [aria-selected="true"]):hover:not(:disabled))::before {
     border-color: var(--seg-cap-edge);
     box-shadow: var(--seg-cap-shadow);
   }
 
-  .seg[data-ind-ready="true"]:has(.seg-btn[aria-pressed="true"]:disabled)::before {
+  .seg[data-ind-ready="true"]:has(.seg-btn:is([aria-pressed="true"], [aria-selected="true"]):disabled)::before {
     opacity: 0.45;
   }
 
-  .seg[data-ind-ready="true"] .seg-btn[aria-pressed="true"]:active:not(:disabled) {
+  .seg[data-ind-ready="true"] .seg-btn:is([aria-pressed="true"], [aria-selected="true"]):active:not(:disabled) {
     background-color: var(--bg-sunken);
     border-color: var(--line-strong);
     box-shadow: none;

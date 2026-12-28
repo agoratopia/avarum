@@ -36,6 +36,7 @@ use crate::ui::primitives::{
     cmp_opt_f64, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
     use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::exchange_playbook::ExchangePlaybookPanel;
 use crate::views::invest_orders::PinOrderAction;
 
@@ -680,6 +681,26 @@ pub fn ExchangeView(
         ""
     };
 
+    let exchange_view_tabs = rsx! {
+        SegmentedTablist {
+            id_prefix: "exchange-view".to_owned(),
+            aria_label: "Exchange view".to_owned(),
+            tabs: vec![
+                TabItem::new("board", "Board"),
+                TabItem::new("playbook", "Playbook"),
+            ],
+            active_key: match active_tab() {
+                ExchangeTab::Board => "board",
+                ExchangeTab::Playbook => "playbook",
+            }
+            .to_owned(),
+            on_select: move |key: String| match key.as_str() {
+                "playbook" => active_tab.set(ExchangeTab::Playbook),
+                _ => active_tab.set(ExchangeTab::Board),
+            },
+        }
+    };
+
     rsx! {
         div { class: "flex h-full min-h-0 flex-1 flex-col overflow-hidden min-[1120px]:flex-row {pane_cls}",
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
@@ -688,22 +709,6 @@ pub fn ExchangeView(
                     div { class: "flex items-center gap-3",
                         h1 { class: "title-page",
                             "Exchange"
-                        }
-                        div { class: "seg", role: "group", aria_label: "Exchange view",
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (active_tab() == ExchangeTab::Board).to_string(),
-                                onclick: move |_| active_tab.set(ExchangeTab::Board),
-                                "Board"
-                            }
-                            button {
-                                r#type: "button",
-                                class: "seg-btn",
-                                aria_pressed: (active_tab() == ExchangeTab::Playbook).to_string(),
-                                onclick: move |_| active_tab.set(ExchangeTab::Playbook),
-                                "Playbook"
-                            }
                         }
                         if resp_snap.as_ref().is_some_and(|r| r.ended) {
                             span { class: "tag tag-stale", "Ended" }
@@ -732,6 +737,7 @@ pub fn ExchangeView(
                         board_rev,
                         manual_reload: manual_reload(),
                         close_detail_seq,
+                        tab_strip: exchange_view_tabs,
                         on_open_market_chart: move |mid| {
                             active_tab.set(ExchangeTab::Board);
                             select_market_from_user(Some(mid));
@@ -746,6 +752,7 @@ pub fn ExchangeView(
                 } else {
                 // Toolbar
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    {exchange_view_tabs}
                     BoardSearchInput {
                         id: "exchange-search".to_owned(),
                         value: search.draft_value(),
@@ -765,26 +772,30 @@ pub fn ExchangeView(
                         && !resp.board.groups.is_empty()
                         && cur_search.trim().is_empty()
                     {
-                        div { class: "seg toolbar-reveal", role: "group", aria_label: "Pricing currency",
-                            for (idx, grp) in resp.board.groups.iter().enumerate() {
-                                {
-                                    let active = active_group_idx == idx;
-                                    let label = group_label(grp);
-                                    rsx! {
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: active.to_string(),
-                                            onclick: move |_| {
-                                                if *selected_group.peek() != idx {
-                                                    selected_group.set(idx);
-                                                    group_swapped.set(true);
-                                                    vboard.reset();
-                                                }
-                                            },
-                                            "{label}"
+                        {
+                            let group_tabs: Vec<TabItem> = resp
+                                .board
+                                .groups
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, grp)| TabItem::new(idx.to_string(), group_label(grp)))
+                                .collect();
+                            rsx! {
+                                SegmentedTablist {
+                                    id_prefix: "exchange-currency".to_owned(),
+                                    aria_label: "Pricing currency".to_owned(),
+                                    class: "toolbar-reveal".to_owned(),
+                                    tabs: group_tabs,
+                                    active_key: active_group_idx.to_string(),
+                                    on_select: move |key: String| {
+                                        if let Ok(idx) = key.parse::<usize>()
+                                            && *selected_group.peek() != idx
+                                        {
+                                            selected_group.set(idx);
+                                            group_swapped.set(true);
+                                            vboard.reset();
                                         }
-                                    }
+                                    },
                                 }
                             }
                         }

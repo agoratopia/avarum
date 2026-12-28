@@ -55,7 +55,7 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
 
     var activeChild = function(c) {
       if (c.classList.contains('seg')) {
-        return c.querySelector('.seg-btn[aria-pressed="true"]');
+        return c.querySelector('.seg-btn[aria-pressed="true"], .seg-btn[aria-selected="true"]');
       }
       if (c.classList.contains('settings-tablist')) {
         return c.querySelector('.settings-tab[aria-selected="true"]');
@@ -297,6 +297,64 @@ pub const SLIDING_INDICATORS_SCRIPT: &str = r#"
   } else {
     document.addEventListener('DOMContentLoaded', init, { once: true });
   }
+})();
+"#;
+
+/// Idempotent window-level capture listener wiring `Ctrl+F` / `Cmd+F` to focus
+/// and select text in the active view's board search input (`[data-board-search="true"]`).
+///
+/// Respects Settings hotkey recording (`window.__poeHotkeyRecording`), IME
+/// composition, and any blocking modal / command palette (`window.__poeModalStack`
+/// or visible `[aria-modal="true"]`), and falls back harmlessly on views without
+/// a search input.
+pub const BOARD_SEARCH_SHORTCUT_SCRIPT: &str = r#"
+(function() {
+  if (window.__poeBoardSearchShortcutInit) return;
+  window.__poeBoardSearchShortcutInit = true;
+  var hasBlockingModal = function() {
+    if (window.__poeModalStack && window.__poeModalStack.length > 0) {
+      return true;
+    }
+    var modals = document.querySelectorAll('[aria-modal="true"]');
+    for (var i = 0; i < modals.length; i++) {
+      var m = modals[i];
+      if (m.getAttribute('aria-hidden') === 'true' || m.hasAttribute('inert')) continue;
+      if (m.offsetParent !== null || m.getClientRects().length > 0) return true;
+    }
+    return false;
+  };
+  var findActiveBoardSearch = function() {
+    var root = document.getElementById('main-workspace') || document;
+    var inputs = root.querySelectorAll('input[data-board-search="true"]');
+    for (var i = 0; i < inputs.length; i++) {
+      var el = inputs[i];
+      if (el.disabled || el.hasAttribute('inert')) continue;
+      if (el.closest && el.closest('[inert], [aria-hidden="true"]')) continue;
+      if (el.offsetParent === null && el.getClientRects().length === 0) continue;
+      if (window.getComputedStyle(el).visibility === 'hidden') continue;
+      return el;
+    }
+    return null;
+  };
+  var onKeyDown = function(e) {
+    if (window.__poeHotkeyRecording || e.isComposing) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (typeof e.key !== 'string' || e.key.toLowerCase() !== 'f') return;
+    e.preventDefault();
+    if (hasBlockingModal()) return;
+    var input = findActiveBoardSearch();
+    if (!input) return;
+    e.stopPropagation();
+    input.focus({ preventScroll: false });
+    if (typeof input.select === 'function') {
+      input.select();
+    }
+  };
+  window.addEventListener('keydown', onKeyDown, true);
+  window.__poeBoardSearchShortcutCleanup = function() {
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.__poeBoardSearchShortcutInit = false;
+  };
 })();
 "#;
 
@@ -3312,6 +3370,7 @@ pub fn BoardSearchInput(
     placeholder: String,
     aria_label: String,
     #[props(default = false)] compact: bool,
+    #[props(default = true)] board_search: bool,
     #[props(default = String::new())] container_class: String,
     oninput: EventHandler<String>,
     onclear: EventHandler<()>,
@@ -3342,6 +3401,7 @@ pub fn BoardSearchInput(
             input {
                 id: "{id}",
                 r#type: "search",
+                "data-board-search": board_search.then_some("true"),
                 class: "{input_cls}",
                 placeholder: "{placeholder}",
                 aria_label: "{aria_label}",
@@ -5569,5 +5629,23 @@ mod tests {
             assert!(!tip.is_empty(), "empty jargon tip for {term}");
         }
         assert_eq!(market_jargon_tip("Item"), None);
+    }
+
+    #[test]
+    fn sliding_indicators_script_tracks_seg_tablist_selection() {
+        assert!(
+            SLIDING_INDICATORS_SCRIPT
+                .contains(".seg-btn[aria-pressed=\"true\"], .seg-btn[aria-selected=\"true\"]")
+        );
+    }
+
+    #[test]
+    fn board_search_shortcut_script_focuses_active_board_search_and_respects_modals() {
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeBoardSearchShortcutInit"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeHotkeyRecording"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("__poeModalStack"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("aria-modal=\"true\""));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("input[data-board-search=\"true\"]"));
+        assert!(BOARD_SEARCH_SHORTCUT_SCRIPT.contains("input.select()"));
     }
 }

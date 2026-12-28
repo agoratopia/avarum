@@ -33,6 +33,7 @@ use crate::ui::primitives::{
     SortableColHead, WindowStat, cmp_f64, cmp_str_ci, next_sort_state, use_debounced_query,
     use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 
 #[derive(Clone)]
 enum SwingOpenPane {
@@ -517,53 +518,45 @@ pub fn SwingsView(
                         },
                     }
 
-                    div { class: "seg", role: "group", aria_label: "Swing period",
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (period() == SwingPeriod::Daily).to_string(),
-                            onclick: move |_| {
-                                if *period.peek() != SwingPeriod::Daily {
-                                    period.set(SwingPeriod::Daily);
-                                    period_swapped.set(true);
-                                    vboard.reset();
-                                    let cur_sel = *selected_id.peek();
-                                    if let Some(id) = cur_sel {
-                                        let missing_in_daily = resp_state
-                                            .peek()
-                                            .as_ref()
-                                            .is_some_and(|s| !s.daily.rows.iter().any(|r| r.market.id == id));
-                                        if missing_in_daily {
-                                            selected_id.set(None);
+                    SegmentedTablist {
+                        id_prefix: "swings-period".to_owned(),
+                        aria_label: "Swing period".to_owned(),
+                        tabs: vec![
+                            TabItem::new("daily", "Daily (Local)"),
+                            TabItem::new("weekly", "Weekly (UTC)"),
+                        ],
+                        active_key: match period() {
+                            SwingPeriod::Daily => "daily",
+                            SwingPeriod::Weekly => "weekly",
+                        }
+                        .to_owned(),
+                        on_select: move |key: String| {
+                            let target = match key.as_str() {
+                                "weekly" => SwingPeriod::Weekly,
+                                _ => SwingPeriod::Daily,
+                            };
+                            if *period.peek() != target {
+                                period.set(target);
+                                period_swapped.set(true);
+                                vboard.reset();
+                                let cur_sel = *selected_id.peek();
+                                if let Some(id) = cur_sel {
+                                    let missing = resp_state.peek().as_ref().is_some_and(|s| {
+                                        match target {
+                                            SwingPeriod::Daily => {
+                                                !s.daily.rows.iter().any(|r| r.market.id == id)
+                                            }
+                                            SwingPeriod::Weekly => {
+                                                !s.weekly.rows.iter().any(|r| r.market.id == id)
+                                            }
                                         }
+                                    });
+                                    if missing {
+                                        selected_id.set(None);
                                     }
                                 }
-                            },
-                            "Daily (Local)"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (period() == SwingPeriod::Weekly).to_string(),
-                            onclick: move |_| {
-                                if *period.peek() != SwingPeriod::Weekly {
-                                    period.set(SwingPeriod::Weekly);
-                                    period_swapped.set(true);
-                                    vboard.reset();
-                                    let cur_sel = *selected_id.peek();
-                                    if let Some(id) = cur_sel {
-                                        let missing_in_weekly = resp_state
-                                            .peek()
-                                            .as_ref()
-                                            .is_some_and(|s| !s.weekly.rows.iter().any(|r| r.market.id == id));
-                                        if missing_in_weekly {
-                                            selected_id.set(None);
-                                        }
-                                    }
-                                }
-                            },
-                            "Weekly (UTC)"
-                        }
+                            }
+                        },
                     }
                 }
 

@@ -1384,6 +1384,22 @@ fn FilterHeaderBar(
     }
 }
 
+/// Semantic sub-groups for loot filter colour themes in the theme picker popover.
+const FILTER_THEME_GROUPS: &[(&str, &[FilterTheme])] = &[
+    (
+        "Classic & Atlas",
+        &[
+            FilterTheme::WraeclastClassic,
+            FilterTheme::ExarchEater,
+            FilterTheme::BreachDelirium,
+        ],
+    ),
+    (
+        "Studio Palettes",
+        &[FilterTheme::Pastel, FilterTheme::Kanagawa],
+    ),
+];
+
 #[component]
 fn CoreSetupStrip(
     profile: FilterProfile,
@@ -1537,7 +1553,7 @@ fn CoreSetupStrip(
                         aria_modal: "true",
                         aria_label: "Colour theme",
                         tabindex: "-1",
-                        class: "filters-popover filters-popover-fixed w-[264px] overflow-y-auto p-1.5 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
+                        class: "filters-popover filters-popover-fixed w-[264px] overflow-y-auto p-1.5 space-y-2 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
                         "data-state": theme_phase.data_state(),
                         aria_hidden: if theme_phase.is_exiting() { Some("true") } else { None },
                         "inert": theme_phase.is_exiting().then_some(""),
@@ -1547,49 +1563,61 @@ fn CoreSetupStrip(
                                 theme_open.set(false);
                             }
                         },
-                        for theme in FilterTheme::ALL {
-                            {
-                                let active = profile_for_theme.theme == theme;
-                                let pal = palette(theme);
-                                let p_clone = profile_for_theme.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        aria_pressed: active.to_string(),
-                                        class: if active {
-                                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs bg-open px-2.5 py-2 text-left text-xs font-medium text-value transition-colors duration-fast"
-                                        } else {
-                                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs px-2.5 py-2 text-left text-xs font-medium text-body transition-colors duration-fast hover:bg-hover"
-                                        },
-                                        onclick: move |_| {
-                                            let mut next = p_clone.clone();
-                                            next.theme = theme;
-                                            theme_open.set(false);
-                                            on_profile_change.call(next);
-                                        },
-                                        div { class: "flex items-center gap-2.5 min-w-0",
-                                            span { class: "inline-flex shrink-0 items-center gap-0.5", aria_hidden: "true",
-                                                span {
-                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
-                                                    style: "background-color: {pal.currency.s.background.to_hex()}; border: 1px solid {pal.currency.s.text.to_hex()};",
+                        for (g_idx, &(heading, themes)) in FILTER_THEME_GROUPS.iter().enumerate() {
+                            div {
+                                key: "{heading}",
+                                class: if g_idx > 0 {
+                                    "space-y-0.5 border-t border-line pt-2"
+                                } else {
+                                    "space-y-0.5"
+                                },
+                                div { class: "label-sc px-2.5 pb-0.5 text-faint", "{heading}" }
+                                for &theme in themes {
+                                    {
+                                        let active = profile_for_theme.theme == theme;
+                                        let pal = palette(theme);
+                                        let p_clone = profile_for_theme.clone();
+                                        rsx! {
+                                            button {
+                                                key: "{theme.label()}",
+                                                r#type: "button",
+                                                aria_pressed: active.to_string(),
+                                                class: if active {
+                                                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs bg-open px-2.5 py-2 text-left text-xs font-medium text-value transition-colors duration-fast"
+                                                } else {
+                                                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs px-2.5 py-2 text-left text-xs font-medium text-body transition-colors duration-fast hover:bg-hover"
+                                                },
+                                                onclick: move |_| {
+                                                    let mut next = p_clone.clone();
+                                                    next.theme = theme;
+                                                    theme_open.set(false);
+                                                    on_profile_change.call(next);
+                                                },
+                                                div { class: "flex items-center gap-2.5 min-w-0",
+                                                    span { class: "inline-flex shrink-0 items-center gap-0.5", aria_hidden: "true",
+                                                        span {
+                                                            class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                            style: "background-color: {pal.currency.s.background.to_hex()}; border: 1px solid {pal.currency.s.text.to_hex()};",
+                                                        }
+                                                        span {
+                                                            class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                            style: "background-color: {pal.uniques.a.background.to_hex()};",
+                                                        }
+                                                        span {
+                                                            class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                            style: "background-color: {pal.maps.b.background.to_hex()}; border: 1px solid {pal.maps.b.text.to_hex()};",
+                                                        }
+                                                        span {
+                                                            class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                            style: "background-color: {pal.mats.c.background.to_hex()}; border: 1px solid {pal.mats.c.text.to_hex()};",
+                                                        }
+                                                    }
+                                                    span { class: "truncate", "{theme.label()}" }
                                                 }
-                                                span {
-                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
-                                                    style: "background-color: {pal.uniques.a.background.to_hex()};",
-                                                }
-                                                span {
-                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
-                                                    style: "background-color: {pal.maps.b.background.to_hex()}; border: 1px solid {pal.maps.b.text.to_hex()};",
-                                                }
-                                                span {
-                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
-                                                    style: "background-color: {pal.mats.c.background.to_hex()}; border: 1px solid {pal.mats.c.text.to_hex()};",
+                                                if active {
+                                                    Glyph { kind: GlyphKind::Check, size: 13, class: "shrink-0 text-bronze-hi".to_owned() }
                                                 }
                                             }
-                                            span { class: "truncate", "{theme.label()}" }
-                                        }
-                                        if active {
-                                            Glyph { kind: GlyphKind::Check, size: 13, class: "shrink-0 text-bronze-hi".to_owned() }
                                         }
                                     }
                                 }
@@ -3578,5 +3606,28 @@ mod tests {
         assert_eq!(validate_custom_output_dir("   "), Ok(None));
         assert!(validate_custom_output_dir("C:\\Users\\Exile\\Documents").is_ok());
         assert!(validate_custom_output_dir("bad\0path").is_err());
+    }
+
+    #[test]
+    fn filter_theme_groups_cover_every_theme_exactly_once() {
+        let mut seen = Vec::new();
+        for &(heading, themes) in FILTER_THEME_GROUPS {
+            assert_ne!(heading, "");
+            assert_ne!(themes, []);
+            for &theme in themes {
+                assert!(
+                    !seen.contains(&theme),
+                    "duplicate filter theme {theme:?} in FILTER_THEME_GROUPS"
+                );
+                seen.push(theme);
+            }
+        }
+        assert_eq!(seen.len(), FilterTheme::ALL.len());
+        for theme in FilterTheme::ALL {
+            assert!(
+                seen.contains(&theme),
+                "missing filter theme {theme:?} from FILTER_THEME_GROUPS"
+            );
+        }
     }
 }

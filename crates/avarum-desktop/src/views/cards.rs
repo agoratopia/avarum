@@ -38,6 +38,7 @@ use crate::ui::primitives::{
     SortableColHead, Tip, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, market_jargon_tip,
     next_sort_state, use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum CardsSortCol {
@@ -457,35 +458,30 @@ pub fn CardsView(
                         state: budget,
                     }
 
-                    div { class: "seg", role: "group", aria_label: "Card flip mode",
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (tab() == CardTab::One).to_string(),
-                            onclick: move |_| {
-                                if *tab.peek() != CardTab::One {
-                                    tab.set(CardTab::One);
-                                    tab_swapped.set(true);
-                                }
-                                selected_id.set(None);
-                                vboard.reset();
-                            },
-                            "Single"
+                    SegmentedTablist {
+                        id_prefix: "cards-mode".to_owned(),
+                        aria_label: "Card flip mode".to_owned(),
+                        tabs: vec![
+                            TabItem::new("one", "Single"),
+                            TabItem::new("chained", "Chained"),
+                        ],
+                        active_key: match tab() {
+                            CardTab::One => "one",
+                            CardTab::Chained => "chained",
                         }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (tab() == CardTab::Chained).to_string(),
-                            onclick: move |_| {
-                                if *tab.peek() != CardTab::Chained {
-                                    tab.set(CardTab::Chained);
-                                    tab_swapped.set(true);
-                                }
-                                selected_id.set(None);
-                                vboard.reset();
-                            },
-                            "Chained"
-                        }
+                        .to_owned(),
+                        on_select: move |key: String| {
+                            let target = match key.as_str() {
+                                "chained" => CardTab::Chained,
+                                _ => CardTab::One,
+                            };
+                            if *tab.peek() != target {
+                                tab.set(target);
+                                tab_swapped.set(true);
+                            }
+                            selected_id.set(None);
+                            vboard.reset();
+                        },
                     }
 
                     div { class: "flex items-center gap-1.5",

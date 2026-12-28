@@ -30,6 +30,7 @@ use crate::ui::primitives::{
     SortableColHead, UndoBanner, cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state,
     use_debounced_query, use_presence_value, use_virtual_board_with_row_height,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::price_check::resolve_workbench_league;
 use crate::views::sessions_pane::{
     PresetEditorPane, SessionDetailPane, StartSessionPane, format_duration_compact,
@@ -820,25 +821,24 @@ pub fn SessionsView(
 
                     // Toolbar: Segmented tabs + search
                     div { class: "flex shrink-0 flex-wrap items-center justify-between gap-3",
-                        div {
-                            class: "seg",
-                            role: "group",
-                            aria_label: "Sessions views",
-                            for tab in SessionsTab::ALL {
-                                button {
-                                    key: "{tab.label()}",
-                                    r#type: "button",
-                                    class: "seg-btn",
-                                    aria_pressed: (active_tab() == tab).to_string(),
-                                    onclick: move |_| {
-                                        if *active_tab.peek() != tab {
-                                            active_tab.set(tab);
-                                            vboard.reset();
-                                        }
-                                    },
-                                    "{tab.label()}"
+                        SegmentedTablist {
+                            id_prefix: "sessions-view".to_owned(),
+                            aria_label: "Sessions views".to_owned(),
+                            tabs: SessionsTab::ALL
+                                .into_iter()
+                                .map(|t| TabItem::new(t.label().to_ascii_lowercase(), t.label()))
+                                .collect(),
+                            active_key: active_tab().label().to_ascii_lowercase(),
+                            on_select: move |key: String| {
+                                if let Some(tab) = SessionsTab::ALL
+                                    .into_iter()
+                                    .find(|t| t.label().eq_ignore_ascii_case(&key))
+                                    && *active_tab.peek() != tab
+                                {
+                                    active_tab.set(tab);
+                                    vboard.reset();
                                 }
-                            }
+                            },
                         }
                         BoardSearchInput {
                             id: "sessions-search".to_owned(),
