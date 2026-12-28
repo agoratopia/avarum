@@ -8,7 +8,7 @@ use crate::filter_profile::{FilterProfile, PinAction, PinTier, ScrollMode};
 use crate::filter::class_map::ClassResolver;
 use crate::filter::economy::{EconomyBuckets, EffectiveThresholds};
 use crate::filter::ir::{CompareOp, Condition, FilterDocument, Rarity, RuleBlock};
-use crate::filter::themes::ThemePalette;
+use crate::filter::themes::{PlateStyle, ThemePalette};
 
 /// Appends an `AreaLevel >= area_gate` condition to an endgame `Hide` rule when
 /// leveling mode is enabled so endgame strictness never hides campaign drops.
@@ -24,6 +24,58 @@ pub fn gate_endgame_hide(
             .push(Condition::AreaLevel(CompareOp::Gte, area_gate));
     }
     block
+}
+
+/// Emits rarity-differentiated quiet (`32px`) rules from a base [`RuleBlock`]
+/// (which must not already include a `Rarity` condition).
+///
+/// Preserves the base plate's dark translucent background, 1px subtype border,
+/// and font size while differentiating Normal (off-white/silver), Magic
+/// (Magic-blue tint), and Rare (classic rare-yellow) via text colour.
+pub fn push_quiet_rarity_rules(
+    doc: &mut FilterDocument,
+    base_block: RuleBlock,
+    plate: PlateStyle,
+    pal: &ThemePalette,
+    max_rarity: Rarity,
+) {
+    debug_assert!(
+        !base_block
+            .conditions
+            .iter()
+            .any(|c| matches!(c, Condition::Rarity(_, _))),
+        "push_quiet_rarity_rules expects base_block without an existing Rarity condition"
+    );
+    let rarities: &[Rarity] = match max_rarity {
+        Rarity::Normal => &[Rarity::Normal],
+        Rarity::Magic => &[Rarity::Magic, Rarity::Normal],
+        Rarity::Rare => &[Rarity::Rare, Rarity::Magic, Rarity::Normal],
+        Rarity::Unique => &[Rarity::Unique, Rarity::Rare, Rarity::Magic, Rarity::Normal],
+    };
+
+    let Some((&last, head)) = rarities.split_last() else {
+        return;
+    };
+    let mut emit = |mut block: RuleBlock, rarity: Rarity| {
+        if let Some(comment) = &mut block.comment {
+            comment.push_str(" [");
+            comment.push_str(rarity.keyword());
+            comment.push(']');
+        }
+        let insert_idx = usize::from(matches!(
+            block.conditions.first(),
+            Some(Condition::AreaLevel(_, _))
+        ));
+        block
+            .conditions
+            .insert(insert_idx, Condition::Rarity(CompareOp::Exact, rarity));
+        block.actions = pal.quiet_rarity_plate(plate, rarity).to_actions(false);
+        doc.push(block);
+    };
+    for &rarity in head {
+        emit(base_block.clone(), rarity);
+    }
+    emit(base_block, last);
 }
 
 /// Step 1: Emits user manual pins (`AlwaysShow` grouped by tier, then `AlwaysHide`)
