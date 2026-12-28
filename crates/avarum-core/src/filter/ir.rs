@@ -131,6 +131,18 @@ pub enum MinimapSize {
     Small = 2,
 }
 
+impl MinimapSize {
+    /// Returns a human-readable size label (`"Large"`, `"Medium"`, `"Small"`).
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Large => "Large",
+            Self::Medium => "Medium",
+            Self::Small => "Small",
+        }
+    }
+}
+
 /// Built-in PoE minimap icon and loot beam colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BeamColor {
@@ -159,7 +171,9 @@ pub enum BeamColor {
 }
 
 impl BeamColor {
-    const fn keyword(self) -> &'static str {
+    /// Returns the canonical Path of Exile `.filter` keyword for this beam/icon colour.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
         match self {
             Self::Red => "Red",
             Self::Green => "Green",
@@ -206,7 +220,9 @@ pub enum MinimapShape {
 }
 
 impl MinimapShape {
-    const fn keyword(self) -> &'static str {
+    /// Returns the canonical Path of Exile `.filter` keyword for this minimap shape.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
         match self {
             Self::Circle => "Circle",
             Self::Diamond => "Diamond",
