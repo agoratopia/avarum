@@ -24,7 +24,10 @@ use chrono::Utc;
 use dioxus::prelude::*;
 
 use crate::client_log::{FilterAreaNudge, FilterNudgeTarget, evaluate_filter_area_nudge};
-use crate::filter_sync::{FilterSyncStatus, resolve_filter_path, resolve_pinned_filter_league};
+use crate::filter_sync::{
+    FilterSyncStatus, active_pinned_league, is_pinned_league_mismatch, resolve_filter_path,
+    resolve_pinned_filter_league,
+};
 use crate::format::{format_local_timestamp, format_timestamp_freshness, group_leagues};
 use crate::routes::{SavedViewState, ToolId, ViewMemoryHandle};
 use crate::ui::glyphs::{Glyph, GlyphKind};
@@ -543,6 +546,45 @@ impl FilterDraftState {
         }
     }
 
+    /// Returns `true` when any editable draft differs from its committed value in
+    /// `profile` (or holds an unparseable value pending validation).
+    #[must_use]
+    pub fn has_pending_edits(&self, profile: &FilterProfile) -> bool {
+        let norm_bits = |v: f64| {
+            if v == 0.0 {
+                0.0f64.to_bits()
+            } else {
+                v.to_bits()
+            }
+        };
+        let cutoff_differs = |field: CutoffField, raw: &str, committed: f64| {
+            !field
+                .parse(raw)
+                .is_ok_and(|parsed| norm_bits(parsed) == norm_bits(committed))
+        };
+
+        if cutoff_differs(CutoffField::S, &self.s_draft, profile.thresholds.s_divine)
+            || cutoff_differs(CutoffField::A, &self.a_draft, profile.thresholds.a_value)
+            || cutoff_differs(CutoffField::B, &self.b_draft, profile.thresholds.b_base)
+            || cutoff_differs(
+                CutoffField::Hide,
+                &self.h_draft,
+                profile.thresholds.hide_below_base,
+            )
+            || parse_min_gold(&self.gold_draft) != Ok(profile.min_gold)
+        {
+            return true;
+        }
+        if profile.game == Game::Poe1
+            && profile.leveling.enabled
+            && !normalize_socket_colours(&self.socket_draft)
+                .is_ok_and(|norm| norm == profile.leveling.socket_colours)
+        {
+            return true;
+        }
+        false
+    }
+
     /// Returns the first active `(element_id, error_message)` in visual top-to-bottom order.
     #[must_use]
     pub fn first_error(&self, game: Game, leveling_enabled: bool) -> Option<(&'static str, &str)> {
@@ -644,12 +686,64 @@ impl FilterDraftState {
     }
 }
 
+/// Presentation state for the Loot Filter header economy re-sync button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilterSyncButtonSpec {
+    /// Visible button label.
+    pub label: &'static str,
+    /// CSS button class (`btn-steel` when clean, `btn-bronze` when pending edits or errors).
+    pub class_name: &'static str,
+    /// Concise tooltip explaining what clicking the button does.
+    pub tooltip: &'static str,
+}
+
+/// Computes label, tone, and tooltip for the Loot Filter header action button.
+#[must_use]
+pub const fn filter_sync_button_spec(
+    syncing: bool,
+    has_pending_edits: bool,
+    has_draft_errors: bool,
+) -> FilterSyncButtonSpec {
+    if has_draft_errors {
+        FilterSyncButtonSpec {
+            label: if syncing {
+                "Applying..."
+            } else {
+                "Apply & Re-sync"
+            },
+            class_name: "btn-bronze opacity-60",
+            tooltip: "Fix invalid filter values before syncing.",
+        }
+    } else if has_pending_edits {
+        FilterSyncButtonSpec {
+            label: if syncing {
+                "Applying..."
+            } else {
+                "Apply & Re-sync"
+            },
+            class_name: "btn-bronze",
+            tooltip: "Apply pending filter edits, fetch fresh economy prices, and rewrite avarum.filter",
+        }
+    } else {
+        FilterSyncButtonSpec {
+            label: if syncing {
+                "Re-syncing..."
+            } else {
+                "Re-sync Economy"
+            },
+            class_name: "btn-steel",
+            tooltip: "Fetch fresh economy prices and rewrite avarum.filter (toggles and presets apply automatically)",
+        }
+    }
+}
+
 /// Top-level standalone Loot Filter view for `game`.
 #[component]
 pub fn FilterView(
     game: Game,
     profile: FilterProfile,
     leagues: Vec<LeagueInfo>,
+    #[props(default = None)] active_league: Option<String>,
     board: Option<Arc<FilterEconomyBoard>>,
     sync_status: FilterSyncStatus,
     syncing: bool,
@@ -699,7 +793,15 @@ pub fn FilterView(
         }
     }));
 
-    let resolved_league = resolve_pinned_filter_league(&leagues, &profile);
+    let resolved_league =
+        resolve_pinned_filter_league(&leagues, &profile, active_league.as_deref());
+    let is_pinned = active_pinned_league(&leagues, &profile).is_some();
+    let has_league_mismatch = is_pinned_league_mismatch(
+        &leagues,
+        &profile,
+        resolved_league.as_deref(),
+        active_league.as_deref(),
+    );
     let league_groups = group_leagues(&leagues, game);
     let target_path = resolve_filter_path(&profile);
     let matching_board =
@@ -710,7 +812,9 @@ pub fn FilterView(
     let is_fail_open =
         matching_board.as_deref().is_some_and(|b| !b.is_fresh) || sync_status.fail_open;
     let area_nudge = area_level.and_then(|lvl| evaluate_filter_area_nudge(game, lvl, &profile));
-    let first_draft_error = drafts()
+    let drafts_snap = drafts();
+    let has_pending_edits = drafts_snap.has_pending_edits(&profile);
+    let first_draft_error = drafts_snap
         .first_error(game, profile.leveling.enabled)
         .map(|(id, msg)| (id, msg.to_owned()));
     let has_draft_errors = first_draft_error.is_some();
@@ -761,7 +865,10 @@ pub fn FilterView(
                 // Page header (no eyebrow/kicker; display small-caps title + controls)
                 FilterHeaderBar {
                     profile: profile.clone(),
+                    active_league: active_league.clone(),
                     resolved_league: resolved_league.clone(),
+                    is_pinned,
+                    has_mismatch: has_league_mismatch,
                     league_groups,
                     leagues_loading,
                     leagues_failed: league_ctx.is_some_and(|h| (h.error)().is_some()),
@@ -770,6 +877,7 @@ pub fn FilterView(
                     area_nudge,
                     syncing,
                     connected,
+                    has_pending_edits,
                     has_draft_errors,
                     on_profile_change,
                     on_nudge_click: move |target: FilterNudgeTarget| {
@@ -1053,7 +1161,10 @@ fn scroll_and_highlight_control(element_id: &str) {
 #[component]
 fn FilterHeaderBar(
     profile: FilterProfile,
+    active_league: Option<String>,
     resolved_league: Option<String>,
+    is_pinned: bool,
+    has_mismatch: bool,
     league_groups: Vec<crate::format::LeagueGroup>,
     leagues_loading: bool,
     leagues_failed: bool,
@@ -1062,6 +1173,7 @@ fn FilterHeaderBar(
     area_nudge: Option<FilterAreaNudge>,
     syncing: bool,
     connected: bool,
+    has_pending_edits: bool,
     has_draft_errors: bool,
     on_profile_change: EventHandler<FilterProfile>,
     on_nudge_click: EventHandler<FilterNudgeTarget>,
@@ -1069,7 +1181,20 @@ fn FilterHeaderBar(
     on_open_settings: EventHandler<()>,
 ) -> Element {
     let leagues_empty = league_groups.is_empty();
+    let sync_btn = filter_sync_button_spec(syncing, has_pending_edits, has_draft_errors);
+    let profile_for_pin = profile.clone();
+    let profile_for_unpin = profile.clone();
     let profile_for_league = profile;
+    let resolved_for_pin = resolved_league.clone();
+    let active_for_pin = active_league.clone();
+    let follow_active_title = active_league.as_deref().map_or_else(
+        || "Unpin and follow the active title-bar league".to_owned(),
+        |act| format!("Unpin and follow {act}"),
+    );
+    let mismatch_title = active_league.as_deref().map_or_else(
+        || "Pinned filter league differs from the active league".to_owned(),
+        |act| format!("Filter is pinned separately from active league ({act})"),
+    );
 
     rsx! {
         div { class: "flex flex-wrap items-center justify-between gap-3",
@@ -1107,69 +1232,126 @@ fn FilterHeaderBar(
 
             div { class: "flex flex-wrap items-center gap-2.5",
                 if connected {
-                    div { class: "flex items-center gap-2",
-                        label { r#for: "filter-pinned-league", class: "label-sc whitespace-nowrap",
-                            "Pinned League"
-                        }
-                        div { class: "relative",
-                            select {
-                                id: "filter-pinned-league",
-                                class: "field field-select h-9 min-w-[168px] text-sm",
-                                disabled: leagues_empty,
-                                value: resolved_league.clone().unwrap_or_default(),
-                                onchange: move |ev| {
-                                    let picked = ev.value();
-                                    if !picked.is_empty() {
-                                        let mut next = profile_for_league.clone();
-                                        next.pinned_league = Some(picked);
-                                        on_profile_change.call(next);
-                                    }
-                                },
-                                if leagues_empty {
-                                    option { value: "",
-                                        if leagues_loading {
-                                            "Loading leagues…"
-                                        } else if leagues_failed {
-                                            "Failed to load"
-                                        } else {
-                                            "No leagues"
+                    if is_pinned {
+                        div { class: "flex flex-wrap items-center gap-2",
+                            if has_mismatch {
+                                span {
+                                    id: "filter-league-mismatch",
+                                    class: "inline-flex items-center gap-1.5 rounded-xs border border-warn-edge bg-warn-tint px-2 py-1 text-xs font-medium text-warn",
+                                    role: "status",
+                                    title: "{mismatch_title}",
+                                    Glyph { kind: GlyphKind::Warn, size: 12 }
+                                    span { "Pinned mismatch" }
+                                }
+                            }
+                            label {
+                                r#for: "filter-pinned-league",
+                                class: "label-sc inline-flex items-center gap-1 whitespace-nowrap",
+                                Glyph { kind: GlyphKind::Pin, size: 11, class: "text-faint".to_owned() }
+                                span { "Pinned" }
+                            }
+                            div { class: "relative",
+                                select {
+                                    id: "filter-pinned-league",
+                                    class: if has_mismatch {
+                                        "field field-select h-9 min-w-[160px] border-warn-edge text-sm"
+                                    } else {
+                                        "field field-select h-9 min-w-[160px] text-sm"
+                                    },
+                                    disabled: leagues_empty,
+                                    value: resolved_league.clone().unwrap_or_default(),
+                                    onchange: move |ev| {
+                                        let picked = ev.value();
+                                        if !picked.is_empty() {
+                                            let mut next = profile_for_league.clone();
+                                            next.pinned_league = Some(picked);
+                                            on_profile_change.call(next);
                                         }
-                                    }
-                                } else {
-                                    for group in league_groups {
-                                        optgroup { label: "{group.label}",
-                                            for item in group.leagues {
-                                                option {
-                                                    value: "{item.name}",
-                                                    selected: resolved_league.as_deref() == Some(item.name.as_str()),
-                                                    "{item.name}"
+                                    },
+                                    if leagues_empty {
+                                        option { value: "",
+                                            if leagues_loading {
+                                                "Loading leagues…"
+                                            } else if leagues_failed {
+                                                "Failed to load"
+                                            } else {
+                                                "No leagues"
+                                            }
+                                        }
+                                    } else {
+                                        for group in league_groups {
+                                            optgroup { label: "{group.label}",
+                                                for item in group.leagues {
+                                                    option {
+                                                        value: "{item.name}",
+                                                        selected: resolved_league.as_deref() == Some(item.name.as_str()),
+                                                        "{item.name}"
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                span { class: "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-faint",
+                                    Glyph { kind: GlyphKind::ChevronDown, size: 13 }
+                                }
                             }
-                            span { class: "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-faint",
-                                Glyph { kind: GlyphKind::ChevronDown, size: 13 }
+                            button {
+                                id: "filter-follow-active-btn",
+                                r#type: "button",
+                                class: "btn-ghost btn-sm whitespace-nowrap",
+                                title: "{follow_active_title}",
+                                onclick: move |_| {
+                                    let mut next = profile_for_unpin.clone();
+                                    next.pinned_league = None;
+                                    on_profile_change.call(next);
+                                },
+                                "Follow active"
+                            }
+                        }
+                    } else {
+                        div { class: "flex items-center gap-2",
+                            if let Some(ref league_name) = resolved_league {
+                                span {
+                                    id: "filter-following-league",
+                                    class: "inline-flex items-center gap-1.5 text-xs text-muted",
+                                    title: "Loot filter automatically follows the active league selected in the title bar",
+                                    span { class: "label-sc text-faint", "Following" }
+                                    span { class: "text-body", "{league_name}" }
+                                }
+                            }
+                            button {
+                                id: "filter-pin-league-btn",
+                                r#type: "button",
+                                class: "btn-ghost btn-sm inline-flex items-center gap-1.5 whitespace-nowrap",
+                                disabled: leagues_empty && resolved_league.is_none(),
+                                title: "Pin this loot filter to a specific league independently of the title bar",
+                                onclick: move |_| {
+                                    let target = resolved_for_pin
+                                        .clone()
+                                        .or_else(|| active_for_pin.clone());
+                                    if let Some(league) = target {
+                                        let mut next = profile_for_pin.clone();
+                                        next.pinned_league = Some(league);
+                                        on_profile_change.call(next);
+                                    }
+                                },
+                                Glyph { kind: GlyphKind::Pin, size: 12, class: "text-faint".to_owned() }
+                                span { "Pin league" }
                             }
                         }
                     }
 
                     button {
+                        id: "filter-resync-btn",
                         r#type: "button",
-                        class: if has_draft_errors { "btn-bronze opacity-60" } else { "btn-bronze" },
+                        class: "{sync_btn.class_name}",
                         disabled: syncing || resolved_league.is_none(),
                         aria_disabled: has_draft_errors.then_some("true"),
-                        title: if has_draft_errors {
-                            Some("Fix invalid filter values before syncing.".to_owned())
-                        } else {
-                            None
-                        },
+                        title: "{sync_btn.tooltip}",
                         onclick: move |_| on_manual_sync.call(()),
                         Glyph { kind: GlyphKind::Refresh, size: 14 }
-                        span {
-                            if syncing { "Syncing…" } else { "Sync & Apply" }
-                        }
+                        span { "{sync_btn.label}" }
                     }
                 } else {
                     button {
@@ -3279,5 +3461,48 @@ mod tests {
             FilterWorkbenchTab::from_saved_u8(Some(99)),
             FilterWorkbenchTab::Rules
         );
+    }
+
+    #[test]
+    fn draft_state_tracks_pending_edits_and_sync_button_spec() {
+        let mut profile = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Standard);
+        profile.leveling.enabled = true;
+        profile.leveling.socket_colours = "RGB".to_owned();
+        let mut drafts = FilterDraftState::new(&profile);
+
+        assert!(!drafts.has_pending_edits(&profile));
+
+        // Clean button uses secondary forged-steel "Re-sync Economy".
+        let clean = filter_sync_button_spec(false, false, false);
+        assert_eq!(clean.label, "Re-sync Economy");
+        assert_eq!(clean.class_name, "btn-steel");
+
+        // Uncommitted valid numeric draft shifts button to bronze "Apply & Re-sync".
+        drafts.set_cutoff_draft(CutoffField::S, "3.5".to_owned());
+        assert!(drafts.has_pending_edits(&profile));
+        let pending = filter_sync_button_spec(false, true, false);
+        assert_eq!(pending.label, "Apply & Re-sync");
+        assert_eq!(pending.class_name, "btn-bronze");
+
+        // Committing the cutoff returns draft state to clean.
+        let updated = drafts.commit_cutoff(CutoffField::S, &profile).unwrap();
+        assert!(!drafts.has_pending_edits(&updated));
+
+        // Unparseable draft marks pending edits and errored state.
+        drafts.set_gold_draft("not-a-num".to_owned());
+        assert!(drafts.has_pending_edits(&updated));
+        let errored = filter_sync_button_spec(false, true, true);
+        assert_eq!(errored.label, "Apply & Re-sync");
+        assert_eq!(errored.class_name, "btn-bronze opacity-60");
+
+        // Socket draft changes only count as pending when PoE 1 leveling is enabled.
+        drafts.revert_gold(&updated);
+        drafts.set_socket_draft("rgb".to_owned());
+        assert!(!drafts.has_pending_edits(&updated));
+        drafts.set_socket_draft("RRBB".to_owned());
+        assert!(drafts.has_pending_edits(&updated));
+        let mut leveling_off = updated.clone();
+        leveling_off.leveling.enabled = false;
+        assert!(!drafts.has_pending_edits(&leveling_off));
     }
 }

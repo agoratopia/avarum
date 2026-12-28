@@ -1263,6 +1263,7 @@ fn App() -> Element {
                                             resolve_pinned_filter_league(
                                                 &leagues.peek(),
                                                 &cfg.peek().filter_profile(ev.game),
+                                                cfg.peek().remembered_league(ev.game),
                                             )
                                         } else {
                                             None
@@ -2948,6 +2949,7 @@ fn App() -> Element {
                                     game: cur_game,
                                     profile: current_cfg.filter_profile(cur_game),
                                     leagues: league_list.clone(),
+                                    active_league: active_league.clone(),
                                     board: filter_ctrl.board(cur_game),
                                     sync_status: filter_ctrl.status(cur_game),
                                     syncing: filter_ctrl.syncing(cur_game),
@@ -2956,6 +2958,7 @@ fn App() -> Element {
                                     on_profile_change: {
                                         let client_edit = api_client.clone();
                                         let leagues_edit = league_list.clone();
+                                        let active_edit = active_league.clone();
                                         let notif_filter = notif_sender.clone();
                                         move |next_profile: avarum_core::filter_profile::FilterProfile| {
                                             let mut next = cfg.peek().clone();
@@ -2973,6 +2976,7 @@ fn App() -> Element {
                                                     client_edit.clone(),
                                                     &leagues_edit,
                                                     next_profile,
+                                                    active_edit.as_deref(),
                                                     FilterSyncTrigger::UserEdit,
                                                     false,
                                                     false,
@@ -2983,6 +2987,7 @@ fn App() -> Element {
                                     on_manual_sync: {
                                         let client_sync = api_client.clone();
                                         let leagues_sync = league_list.clone();
+                                        let active_sync = active_league.clone();
                                         let notif_sync = notif_sender.clone();
                                         move |next_profile: avarum_core::filter_profile::FilterProfile| {
                                             let cur_profile = cfg.peek().filter_profile(cur_game);
@@ -3005,6 +3010,7 @@ fn App() -> Element {
                                                 client_sync.clone(),
                                                 &leagues_sync,
                                                 next_profile,
+                                                active_sync.as_deref(),
                                                 FilterSyncTrigger::UserEdit,
                                                 true,
                                                 true,
