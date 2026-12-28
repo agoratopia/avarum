@@ -6,6 +6,7 @@
 pub mod class_map;
 pub mod common;
 pub mod economy;
+pub mod eval;
 pub mod ir;
 pub mod leveling;
 pub mod poe1;
