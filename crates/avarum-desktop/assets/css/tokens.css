@@ -101,6 +101,13 @@
   --text-title: #e7b478; /* L 0.80 - titles & active sort column */
   --text-label: #b5ada1; /* 58 Lc - routine operational labels & column heads */
 
+  /* Neutral stone steps for flat vector wireframes. */
+  --wf-stone: #6f685f;
+  --wf-stone-muted: #57524b;
+  --wf-stone-lo: #4a453f;
+  --wf-stone-off-mid: #47433d;
+  --wf-stone-off-lo: #3f3b36;
+
   /* Rarity: solid 2px top edge + AA-safe & APCA-verified text steps. */
   --rarity-normal: #cdc8c0;
   --rarity-normal-edge: rgb(255 248 236 / 0.2);

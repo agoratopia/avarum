@@ -29,11 +29,11 @@ Not affiliated with or endorsed by Grinding Gear Games.
 3. Run the installer and launch Avarum. By default it installs for your user
    account without requiring administrator privileges; you can also select an
    all-users install during setup.
-4. Walk through the first-run setup wizard to toggle and configure overlays,
-   the client log watcher, notifications, and your loot filter (re-openable
-   anytime from **Settings** or `Ctrl+K`), then select your game and league.
-   Avarum connects to `https://api.avarum.io` automatically and checks for
-   signed updates in the background (configurable under
+4. Choose which features to enable on the first-run setup screen (overlays,
+   the client log watcher, notifications, and loot filter auto-sync;
+   re-openable anytime from **Settings** or `Ctrl+K`), then select your game
+   and league. Avarum connects to `https://api.avarum.io` automatically and
+   checks for signed updates in the background (configurable under
    **Settings -> Connection -> Application**).
 
 ### Verifying the Download
