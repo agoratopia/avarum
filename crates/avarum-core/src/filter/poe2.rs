@@ -17,7 +17,7 @@ use crate::filter::class_map::ClassResolver;
 use crate::filter::common::{
     emit_b_tier_and_uniques, emit_c_tier_economy, emit_economy_hides, emit_gold_and_scroll_show,
     emit_manual_pins, emit_s_and_a_economy, emit_unpriced_low_shards, emit_utility_stacks,
-    gate_endgame_hide,
+    gate_endgame_hide, push_quiet_rarity_rules,
 };
 use crate::filter::economy::{
     POE2_A_FLOOR_CURRENCY, POE2_B_FLOOR_CURRENCY, POE2_S_FLOOR_CURRENCY, classify_economy,
@@ -117,7 +117,7 @@ const POE2_TIME_LOST_JEWELS: &[&str] = &[
 ];
 
 /// PoE 2 marquee non-Breach jewellery bases kept visible as both clean and Rare drops
-/// (including Uber `Ilvl82TopOnly`).
+/// across all strictness presets (including Strict and Uber).
 const POE2_MARQUEE_JEWELLERY_BASES: &[&str] = &[
     "Amethyst Ring",
     "Gold Ring",
@@ -645,25 +645,40 @@ fn emit_poe2_jewels(
             .with_styles(pal.gear_jewel.to_actions(true)),
     );
 
+    let quiet_jewel = pal.gear_jewel_low.with_text(pal.gear_base_low.text);
     match profile.strictness {
         FilterStrictness::LeagueStart | FilterStrictness::Standard | FilterStrictness::Strict => {
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("4. Jewels — Normal & Magic Jewels")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                    .with_condition(Condition::class_exact([jewels]))
-                    .with_styles(pal.gear_jewel_low.to_actions(false)),
+                    .with_condition(Condition::class_exact([jewels])),
+                quiet_jewel,
+                pal,
+                Rarity::Magic,
             );
         }
         FilterStrictness::Uber => {
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("4. Jewels — Corrupted Magic Jewels")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
                     .with_condition(Condition::class_exact([jewels]))
-                    .with_condition(Condition::Corrupted(true))
-                    .with_styles(pal.gear_jewel_low.to_actions(false)),
+                    .with_condition(Condition::Corrupted(true)),
+                quiet_jewel,
+                pal,
+                Rarity::Magic,
             );
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Poe2CleanBaseScope {
+    /// Broad top equipment bases plus marquee jewellery.
+    AllEquipment,
+    /// Marquee jewellery only.
+    JewelleryOnly,
+    /// Top drop-level equipment bases per `(class, defense_archetype)` plus implicit-driven classes and marquee jewellery.
+    TopEquipment,
 }
 
 fn emit_poe2_clean_crafting_bases(
@@ -673,11 +688,11 @@ fn emit_poe2_clean_crafting_bases(
     classes: &ClassResolver,
     pal: &ThemePalette,
 ) {
-    let (min_ilvl, honor_slot_min_ilvl, top_only) = match profile.poe2.clean_crafting_bases {
-        Poe2CraftingBaseMode::Ilvl80Plus => (80u16, false, false),
-        Poe2CraftingBaseMode::Ilvl81Plus => (81u16, true, false),
-        Poe2CraftingBaseMode::Ilvl82Plus => (82u16, true, false),
-        Poe2CraftingBaseMode::Ilvl82TopOnly => (82u16, true, true),
+    let (min_ilvl, scope) = match profile.poe2.clean_crafting_bases {
+        Poe2CraftingBaseMode::All80Plus => (80u16, Poe2CleanBaseScope::AllEquipment),
+        Poe2CraftingBaseMode::Jewellery81Plus => (81u16, Poe2CleanBaseScope::JewelleryOnly),
+        Poe2CraftingBaseMode::Jewellery82Plus => (82u16, Poe2CleanBaseScope::JewelleryOnly),
+        Poe2CraftingBaseMode::TopGear82Plus => (82u16, Poe2CleanBaseScope::TopEquipment),
         Poe2CraftingBaseMode::Off => return,
     };
 
@@ -692,24 +707,29 @@ fn emit_poe2_clean_crafting_bases(
         .with_condition(Condition::base_type_exact(["Breach Ring"]))
         .with_styles(pal.gear_base.to_actions(true)),
     );
+    let quiet_breach = pal.gear.c.with_text(pal.gear_base_low.text);
     if !matches!(profile.strictness, FilterStrictness::Uber) && min_ilvl > 75 {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("4. PoE 2 Crafting — Breach Rings (ilvl 75+)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::ItemLevel(CompareOp::Gte, 75))
-                .with_condition(Condition::base_type_exact(["Breach Ring"]))
-                .with_styles(pal.gear.c.to_actions(false)),
+                .with_condition(Condition::base_type_exact(["Breach Ring"])),
+            quiet_breach,
+            pal,
+            Rarity::Rare,
         );
     }
     if matches!(
         profile.strictness,
         FilterStrictness::LeagueStart | FilterStrictness::Standard
     ) {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("4. PoE 2 Crafting — Breach Rings (All Remaining)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-                .with_condition(Condition::base_type_exact(["Breach Ring"]))
-                .with_styles(pal.gear.c.to_actions(false)),
+                .with_condition(Condition::base_type_exact(["Breach Ring"])),
+            quiet_breach,
+            pal,
+            Rarity::Rare,
         );
     }
 
@@ -726,19 +746,20 @@ fn emit_poe2_clean_crafting_bases(
         .with_styles(pal.gear_base.to_actions(false)),
     );
 
-    let bases_by_ilvl =
-        select_poe2_clean_crafting_bases(board, classes, min_ilvl, honor_slot_min_ilvl, top_only);
+    let bases_by_ilvl = select_poe2_clean_crafting_bases(board, classes, min_ilvl, scope);
 
     for (slot_ilvl, bases) in bases_by_ilvl.into_iter().rev() {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show(format!(
                 "4. PoE 2 Clean Crafting Bases (Normal/Magic, ilvl {slot_ilvl}+)"
             ))
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
             .with_condition(Condition::Corrupted(false))
             .with_condition(Condition::ItemLevel(CompareOp::Gte, slot_ilvl))
-            .with_condition(Condition::base_type_exact(bases))
-            .with_styles(pal.gear_base_low.to_actions(false)),
+            .with_condition(Condition::base_type_exact(bases)),
+            pal.gear_base_low,
+            pal,
+            Rarity::Magic,
         );
     }
 }
@@ -747,18 +768,33 @@ fn emit_poe2_clean_crafting_bases(
 /// (excluding `Breach Ring`, which is already emitted by the preceding `Rarity <= Rare`
 /// Breach Ring rule, and any `[DNT]` dev placeholders).
 ///
-/// When `honor_slot_min_ilvl` is `true` (`Ilvl81Plus` / `Ilvl82Plus` / `Ilvl82TopOnly`),
-/// each base requires `mode_min_ilvl.max(entry.min_item_level)` so weapon/armour bases
-/// (`82+`) are not shown at `ilvl 81`. When `top_only` is `true` (`Ilvl82TopOnly` / Uber),
-/// keeps only marquee accessory bases, implicit-driven classes, and the single highest
-/// `drop_level` base(s) in each `(item_class, defense_archetype)` group.
+/// `JewelleryOnly` (`Jewellery81Plus` / `Jewellery82Plus`) emits only marquee
+/// jewellery bases at `mode_min_ilvl`. `AllEquipment` (`All80Plus`) includes all
+/// non-excluded `board.crafting_bases` plus marquee jewellery at `mode_min_ilvl`.
+/// `TopEquipment` (`TopGear82Plus`) keeps marquee jewellery, implicit-driven
+/// classes (`Quiver`, `Sceptre`, `Staff`, `Wand`), and the single highest
+/// `drop_level` base(s) in each `(item_class, defense_archetype)` group while
+/// honoring `mode_min_ilvl.max(entry.min_item_level)`.
 fn select_poe2_clean_crafting_bases(
     board: &FilterEconomyBoard,
     classes: &ClassResolver,
     mode_min_ilvl: u16,
-    honor_slot_min_ilvl: bool,
-    top_only: bool,
+    scope: Poe2CleanBaseScope,
 ) -> BTreeMap<u16, Vec<String>> {
+    if matches!(scope, Poe2CleanBaseScope::JewelleryOnly) {
+        let mut grouped: BTreeMap<u16, Vec<String>> = BTreeMap::new();
+        grouped.insert(
+            mode_min_ilvl,
+            POE2_MARQUEE_JEWELLERY_BASES
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+        );
+        return grouped;
+    }
+
+    let top_only = matches!(scope, Poe2CleanBaseScope::TopEquipment);
+    let honor_slot_min_ilvl = top_only;
     let implicit_class_names: BTreeSet<String> = if top_only {
         classes
             .resolve_many(&["Quiver", "Sceptre", "Staff", "Wand"])
@@ -827,6 +863,12 @@ fn select_poe2_clean_crafting_bases(
             .entry(name.to_owned())
             .and_modify(|cur| *cur = (*cur).min(effective_ilvl))
             .or_insert(effective_ilvl);
+    }
+
+    // Seed any marquee jewellery absent from a sparse or cold-start board without clamping
+    // board-provided per-slot min_item_level thresholds.
+    for &name in POE2_MARQUEE_JEWELLERY_BASES {
+        base_to_ilvl.entry(name.to_owned()).or_insert(mode_min_ilvl);
     }
 
     let mut grouped: BTreeMap<u16, Vec<String>> = BTreeMap::new();
@@ -1174,49 +1216,57 @@ fn emit_poe2_salvage(
     ]));
     match profile.poe2.salvage {
         SalvageMode::Show => {
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("8. Salvage — Socketed Gear")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                     .with_condition(Condition::class_exact(socket_salvage_classes))
-                    .with_condition(Condition::Sockets(CompareOp::Gt, 0))
-                    .with_styles(pal.gear_utility.to_actions(false)),
+                    .with_condition(Condition::Sockets(CompareOp::Gt, 0)),
+                pal.gear_utility,
+                pal,
+                Rarity::Rare,
             );
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("8. Salvage — Quality Gear, Flasks & Charms")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                     .with_condition(Condition::class_exact(quality_salvage_classes))
-                    .with_condition(Condition::Quality(CompareOp::Gt, 0))
-                    .with_styles(pal.gear_utility.to_actions(false)),
+                    .with_condition(Condition::Quality(CompareOp::Gt, 0)),
+                pal.gear_utility,
+                pal,
+                Rarity::Rare,
             );
         }
         SalvageMode::SmallFootprint => {
             // Compact <= 2x2 gear (gloves, boots, helmets, bucklers, foci) + 1x4 gear (wands, sceptres, spears, flasks, charms).
             for (label, max_w, max_h) in [("<= 2x2", 2u8, 2u8), ("1x4", 1u8, 4u8)] {
-                doc.push(
+                push_quiet_rarity_rules(
+                    doc,
                     RuleBlock::show(format!(
                         "8. Salvage — Small-Footprint Socketed Gear ({label})"
                     ))
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                     .with_condition(Condition::class_exact(
                         socket_salvage_classes.iter().cloned(),
                     ))
                     .with_condition(Condition::Sockets(CompareOp::Gt, 0))
                     .with_condition(Condition::Width(CompareOp::Lte, max_w))
-                    .with_condition(Condition::Height(CompareOp::Lte, max_h))
-                    .with_styles(pal.gear_utility.to_actions(false)),
+                    .with_condition(Condition::Height(CompareOp::Lte, max_h)),
+                    pal.gear_utility,
+                    pal,
+                    Rarity::Rare,
                 );
-                doc.push(
+                push_quiet_rarity_rules(
+                    doc,
                     RuleBlock::show(format!(
                         "8. Salvage — Small-Footprint Quality Gear ({label})"
                     ))
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                     .with_condition(Condition::class_exact(
                         quality_salvage_classes.iter().cloned(),
                     ))
                     .with_condition(Condition::Quality(CompareOp::Gt, 0))
                     .with_condition(Condition::Width(CompareOp::Lte, max_w))
-                    .with_condition(Condition::Height(CompareOp::Lte, max_h))
-                    .with_styles(pal.gear_utility.to_actions(false)),
+                    .with_condition(Condition::Height(CompareOp::Lte, max_h)),
+                    pal.gear_utility,
+                    pal,
+                    Rarity::Rare,
                 );
             }
         }
@@ -1244,43 +1294,51 @@ fn emit_poe2_flasks_charms_and_cut_gems(
     }
 
     let life_mana = classes.resolve_many(&["LifeFlask", "ManaFlask"]);
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show("8. Utility — Top Endgame Flasks (ilvl 83+)")
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             .with_condition(Condition::class_exact(life_mana.iter().cloned()))
             .with_condition(Condition::ItemLevel(CompareOp::Gte, 83))
-            .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied()))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied())),
+        pal.gear_utility,
+        pal,
+        Rarity::Magic,
     );
 
     if let Some(charms) = classes.get("UtilityFlask") {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("8. Utility — Endgame Charms (ilvl 83+)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::class_exact([charms]))
-                .with_condition(Condition::ItemLevel(CompareOp::Gte, 83))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::ItemLevel(CompareOp::Gte, 83)),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 
     let flask_charm_classes = classes.resolve_many(&["LifeFlask", "ManaFlask", "UtilityFlask"]);
-    doc.push(
+    push_quiet_rarity_rules(
+        doc,
         RuleBlock::show("8. Utility — Quality Flasks & Charms (>= 15%)")
-            .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
             .with_condition(Condition::class_exact(flask_charm_classes))
-            .with_condition(Condition::Quality(CompareOp::Gte, 15))
-            .with_styles(pal.gear_utility.to_actions(false)),
+            .with_condition(Condition::Quality(CompareOp::Gte, 15)),
+        pal.gear_utility,
+        pal,
+        Rarity::Magic,
     );
 
     if let Some(charms) = classes.get("UtilityFlask") {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("8. Utility — Marquee Charms")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::class_exact([charms]))
                 .with_condition(Condition::base_type_exact(
                     POE2_MARQUEE_CHARMS.iter().copied(),
-                ))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                )),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
     }
 
@@ -1288,30 +1346,36 @@ fn emit_poe2_flasks_charms_and_cut_gems(
         profile.strictness,
         FilterStrictness::LeagueStart | FilterStrictness::Standard
     ) {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("8. Utility — Top Endgame Flasks (ilvl 81+)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::class_exact(life_mana.iter().cloned()))
                 .with_condition(Condition::ItemLevel(CompareOp::Gte, 81))
-                .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied()))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied())),
+            pal.gear_utility,
+            pal,
+            Rarity::Magic,
         );
 
         if profile.strictness == FilterStrictness::LeagueStart {
             if let Some(charms) = classes.get("UtilityFlask") {
-                doc.push(
+                push_quiet_rarity_rules(
+                    doc,
                     RuleBlock::show("8. Utility — Charms (League Start)")
-                        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-                        .with_condition(Condition::class_exact([charms]))
-                        .with_styles(pal.c_low.to_actions(false)),
+                        .with_condition(Condition::class_exact([charms])),
+                    pal.c_low,
+                    pal,
+                    Rarity::Magic,
                 );
             }
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("8. Utility — Top Life & Mana Flasks (League Start)")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                     .with_condition(Condition::class_exact(life_mana))
-                    .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied()))
-                    .with_styles(pal.c_low.to_actions(false)),
+                    .with_condition(Condition::base_type_exact(POE2_TOP_FLASKS.iter().copied())),
+                pal.c_low,
+                pal,
+                Rarity::Magic,
             );
         }
     }

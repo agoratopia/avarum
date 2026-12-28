@@ -74,7 +74,9 @@ pub enum Rarity {
 }
 
 impl Rarity {
-    const fn keyword(self) -> &'static str {
+    /// Returns the canonical Path of Exile `.filter` keyword for this rarity.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
         match self {
             Self::Normal => "Normal",
             Self::Magic => "Magic",

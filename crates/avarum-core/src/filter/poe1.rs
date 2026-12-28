@@ -15,7 +15,7 @@ use crate::filter::class_map::ClassResolver;
 use crate::filter::common::{
     emit_b_tier_and_uniques, emit_c_tier_economy, emit_economy_hides, emit_gold_and_scroll_show,
     emit_manual_pins, emit_s_and_a_economy, emit_unpriced_low_shards, emit_utility_stacks,
-    gate_endgame_hide,
+    gate_endgame_hide, push_quiet_rarity_rules,
 };
 use crate::filter::economy::{
     EffectiveThresholds, POE1_A_FLOOR_CURRENCY, POE1_B_FLOOR_CURRENCY, POE1_PROTECTED_KEYS,
@@ -642,11 +642,13 @@ fn emit_poe1_jewels(
     if profile.strictness == FilterStrictness::LeagueStart
         && let Some(base_jewel) = classes.get("Jewel")
     {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("4. Jewels — Normal & Magic Jewels (League Start)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                .with_condition(Condition::class_exact([base_jewel]))
-                .with_styles(pal.gear_jewel_low.to_actions(false)),
+                .with_condition(Condition::class_exact([base_jewel])),
+            pal.gear_jewel_low.with_text(pal.gear_base_low.text),
+            pal,
+            Rarity::Magic,
         );
     }
 }
@@ -1346,34 +1348,47 @@ fn emit_poe1_utilities(
 ) {
     let lvl = profile.leveling.enabled;
     if profile.strictness == FilterStrictness::LeagueStart {
-        doc.push(gate_endgame_rule(
-            RuleBlock::show("8. Utility — 5-Link Gear (League Start)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Unique))
-                .with_condition(Condition::LinkedSockets(CompareOp::Exact, 5))
-                .with_styles(pal.gear_utility.to_actions(false)),
-            lvl,
-        ));
+        push_quiet_rarity_rules(
+            doc,
+            gate_endgame_rule(
+                RuleBlock::show("8. Utility — 5-Link Gear (League Start)")
+                    .with_condition(Condition::LinkedSockets(CompareOp::Exact, 5)),
+                lvl,
+            ),
+            pal.gear_utility,
+            pal,
+            Rarity::Unique,
+        );
     }
     if profile.poe1.show_six_sockets {
-        doc.push(gate_endgame_rule(
-            RuleBlock::show("8. Utility — 6-Socket Gear")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-                .with_condition(Condition::Sockets(CompareOp::Gte, 6))
-                .with_styles(pal.gear_utility.to_actions(false)),
-            lvl,
-        ));
+        push_quiet_rarity_rules(
+            doc,
+            gate_endgame_rule(
+                RuleBlock::show("8. Utility — 6-Socket Gear")
+                    .with_condition(Condition::Sockets(CompareOp::Gte, 6)),
+                lvl,
+            ),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
+        );
     }
     if profile.poe1.show_rgb {
-        doc.push(gate_endgame_rule(
-            RuleBlock::show("8. Utility — Chromatic RGB Links")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
-                .with_condition(Condition::SocketGroup {
-                    exact: false,
-                    values: vec!["RGB".to_owned()],
-                })
-                .with_styles(pal.gear_utility.to_actions(false)),
-            lvl,
-        ));
+        push_quiet_rarity_rules(
+            doc,
+            gate_endgame_rule(
+                RuleBlock::show("8. Utility — Chromatic RGB Links").with_condition(
+                    Condition::SocketGroup {
+                        exact: false,
+                        values: vec!["RGB".to_owned()],
+                    },
+                ),
+                lvl,
+            ),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
+        );
     }
 
     let gem_classes = classes.resolve_many(&["Active Skill Gem", "Support Skill Gem"]);
@@ -1436,21 +1451,25 @@ fn emit_poe1_flasks_tinctures_and_heist(
 ) {
     let heist_rogue = classes.resolve_many(POE1_HEIST_ROGUE_CLASSES);
     if profile.strictness == FilterStrictness::Uber {
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("8. Utility — Top Heist Rogue Gear (ilvl 84+)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::class_exact(heist_rogue))
-                .with_condition(Condition::ItemLevel(CompareOp::Gte, 84))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::ItemLevel(CompareOp::Gte, 84)),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
         );
     } else {
         if let Some(utility) = classes.get("UtilityFlask") {
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show("8. Utility — Utility Flasks (ilvl 84+)")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
                     .with_condition(Condition::class_exact([utility]))
-                    .with_condition(Condition::ItemLevel(CompareOp::Gte, 84))
-                    .with_styles(pal.gear_utility.to_actions(false)),
+                    .with_condition(Condition::ItemLevel(CompareOp::Gte, 84)),
+                pal.gear_utility,
+                pal,
+                Rarity::Magic,
             );
         }
         if let Some(tincture) = classes.get("Tincture") {
@@ -1458,75 +1477,108 @@ fn emit_poe1_flasks_tinctures_and_heist(
                 FilterStrictness::LeagueStart | FilterStrictness::Standard => 82,
                 _ => 85,
             };
-            doc.push(
+            push_quiet_rarity_rules(
+                doc,
                 RuleBlock::show(format!(
                     "8. Utility — Tinctures (ilvl {min_tincture_ilvl}+)"
                 ))
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
                 .with_condition(Condition::class_exact([tincture]))
-                .with_condition(Condition::ItemLevel(CompareOp::Gte, min_tincture_ilvl))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::ItemLevel(CompareOp::Gte, min_tincture_ilvl)),
+                pal.gear_utility,
+                pal,
+                Rarity::Magic,
             );
         }
-        doc.push(
+        push_quiet_rarity_rules(
+            doc,
             RuleBlock::show("8. Utility — Heist Rogue Gear (ilvl 83+)")
-                .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Rare))
                 .with_condition(Condition::class_exact(heist_rogue))
-                .with_condition(Condition::ItemLevel(CompareOp::Gte, 83))
-                .with_styles(pal.gear_utility.to_actions(false)),
+                .with_condition(Condition::ItemLevel(CompareOp::Gte, 83)),
+            pal.gear_utility,
+            pal,
+            Rarity::Rare,
         );
     }
 
+    emit_poe1_strictness_flasks_and_tinctures(doc, profile, classes, pal);
+}
+
+fn emit_poe1_strictness_flasks_and_tinctures(
+    doc: &mut FilterDocument,
+    profile: &FilterProfile,
+    classes: &ClassResolver,
+    pal: &ThemePalette,
+) {
     let all_flasks = classes.resolve_many(POE1_FLASK_CLASSES);
     let lvl = profile.leveling.enabled;
     match profile.strictness {
         FilterStrictness::LeagueStart => {
-            doc.push(gate_endgame_rule(
-                RuleBlock::show("8. Utility — Quality Flasks (Bauble Recipe, >= 10%)")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                    .with_condition(Condition::class_exact(all_flasks.iter().cloned()))
-                    .with_condition(Condition::Quality(CompareOp::Gte, 10))
-                    .with_styles(pal.gear_utility.to_actions(false)),
-                lvl,
-            ));
+            push_quiet_rarity_rules(
+                doc,
+                gate_endgame_rule(
+                    RuleBlock::show("8. Utility — Quality Flasks (Bauble Recipe, >= 10%)")
+                        .with_condition(Condition::class_exact(all_flasks.iter().cloned()))
+                        .with_condition(Condition::Quality(CompareOp::Gte, 10)),
+                    lvl,
+                ),
+                pal.gear_utility,
+                pal,
+                Rarity::Magic,
+            );
             if let Some(utility) = classes.get("UtilityFlask") {
-                doc.push(gate_endgame_rule(
-                    RuleBlock::show("8. Utility — Utility Flasks (League Start)")
-                        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                        .with_condition(Condition::class_exact([utility]))
-                        .with_styles(pal.c_low.to_actions(false)),
-                    lvl,
-                ));
+                push_quiet_rarity_rules(
+                    doc,
+                    gate_endgame_rule(
+                        RuleBlock::show("8. Utility — Utility Flasks (League Start)")
+                            .with_condition(Condition::class_exact([utility])),
+                        lvl,
+                    ),
+                    pal.c_low,
+                    pal,
+                    Rarity::Magic,
+                );
             }
-            doc.push(gate_endgame_rule(
-                RuleBlock::show("8. Utility — Top Life & Mana Flasks (League Start)")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                    .with_condition(Condition::class_exact(all_flasks))
-                    .with_condition(Condition::base_type_exact(
-                        POE1_TOP_LIFE_MANA_FLASKS.iter().copied(),
-                    ))
-                    .with_styles(pal.c_low.to_actions(false)),
-                lvl,
-            ));
-            if let Some(tincture) = classes.get("Tincture") {
-                doc.push(gate_endgame_rule(
-                    RuleBlock::show("8. Utility — Tinctures (League Start)")
-                        .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                        .with_condition(Condition::class_exact([tincture]))
-                        .with_styles(pal.c_low.to_actions(false)),
+            push_quiet_rarity_rules(
+                doc,
+                gate_endgame_rule(
+                    RuleBlock::show("8. Utility — Top Life & Mana Flasks (League Start)")
+                        .with_condition(Condition::class_exact(all_flasks))
+                        .with_condition(Condition::base_type_exact(
+                            POE1_TOP_LIFE_MANA_FLASKS.iter().copied(),
+                        )),
                     lvl,
-                ));
+                ),
+                pal.c_low,
+                pal,
+                Rarity::Magic,
+            );
+            if let Some(tincture) = classes.get("Tincture") {
+                push_quiet_rarity_rules(
+                    doc,
+                    gate_endgame_rule(
+                        RuleBlock::show("8. Utility — Tinctures (League Start)")
+                            .with_condition(Condition::class_exact([tincture])),
+                        lvl,
+                    ),
+                    pal.c_low,
+                    pal,
+                    Rarity::Magic,
+                );
             }
         }
         FilterStrictness::Standard => {
-            doc.push(gate_endgame_rule(
-                RuleBlock::show("8. Utility — Quality Flasks (Bauble Recipe, >= 15%)")
-                    .with_condition(Condition::Rarity(CompareOp::Lte, Rarity::Magic))
-                    .with_condition(Condition::class_exact(all_flasks))
-                    .with_condition(Condition::Quality(CompareOp::Gte, 15))
-                    .with_styles(pal.gear_utility.to_actions(false)),
-                lvl,
-            ));
+            push_quiet_rarity_rules(
+                doc,
+                gate_endgame_rule(
+                    RuleBlock::show("8. Utility — Quality Flasks (Bauble Recipe, >= 15%)")
+                        .with_condition(Condition::class_exact(all_flasks))
+                        .with_condition(Condition::Quality(CompareOp::Gte, 15)),
+                    lvl,
+                ),
+                pal.gear_utility,
+                pal,
+                Rarity::Magic,
+            );
         }
         FilterStrictness::Strict | FilterStrictness::Uber => {}
     }

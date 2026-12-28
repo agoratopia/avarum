@@ -1983,13 +1983,7 @@ fn Poe2EndgameSection(
                             {
                                 let active = profile.poe2.clean_crafting_bases == mode;
                                 let pc = p_craft.clone();
-                                let short_label = match mode {
-                                    Poe2CraftingBaseMode::Ilvl80Plus => "80+",
-                                    Poe2CraftingBaseMode::Ilvl81Plus => "81+",
-                                    Poe2CraftingBaseMode::Ilvl82Plus => "82+",
-                                    Poe2CraftingBaseMode::Ilvl82TopOnly => "Top",
-                                    Poe2CraftingBaseMode::Off => "Off",
-                                };
+                                let short_label = mode.label();
                                 rsx! {
                                     button {
                                         r#type: "button",
