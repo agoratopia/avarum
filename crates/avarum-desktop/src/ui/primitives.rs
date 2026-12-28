@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use avarum_core::Game;
 use avarum_core::api::LeagueInfo;
@@ -865,33 +865,53 @@ pub fn FocusNoticeBanner(
     }
 }
 
+/// Minimum delay between arming a corrupt-store reset and accepting a confirm
+/// click so rapid double-clicks or double-Enter presses cannot wipe a store.
+const CORRUPT_RESET_ARM_COOLDOWN: Duration = Duration::from_millis(400);
+
 /// Pure two-step confirmation state for [`CorruptStoreBanner`], guaranteeing a
-/// single click can never wipe a damaged local store file without an explicit
-/// second confirmation click.
+/// single click or rapid double-click can never wipe a damaged local store file
+/// without an explicit second confirmation click after the arming cooldown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CorruptResetConfirm {
     /// Initial resting state showing `Retry` and the reset trigger.
     #[default]
     Idle,
-    /// Armed state showing `Retry`, `Confirm Reset`, and `Cancel`.
-    Armed,
+    /// Armed state carrying the monotonic timestamp when arming occurred.
+    Armed(Instant),
 }
 
 impl CorruptResetConfirm {
     /// Returns `true` when the destructive confirm step is visible.
     #[must_use]
     pub const fn is_armed(self) -> bool {
-        matches!(self, Self::Armed)
+        matches!(self, Self::Armed(_))
     }
 
-    /// Advances the two-step state on a reset or confirm click, returning
-    /// `(next_state, should_reset)`. A first click from `Idle` only arms;
-    /// only a second click from `Armed` returns `should_reset == true`.
+    /// Arms the two-step confirmation without ever resetting.
+    /// Repeated calls while already armed preserve the original arm timestamp.
     #[must_use]
-    pub const fn on_reset_click(self) -> (Self, bool) {
+    pub const fn arm(self, now: Instant) -> Self {
         match self {
-            Self::Idle => (Self::Armed, false),
-            Self::Armed => (Self::Idle, true),
+            Self::Idle => Self::Armed(now),
+            Self::Armed(armed_at) => Self::Armed(armed_at),
+        }
+    }
+
+    /// Attempts to confirm the destructive reset from the explicit confirm button.
+    /// Returns `(next_state, should_reset)`, ignoring clicks inside
+    /// [`CORRUPT_RESET_ARM_COOLDOWN`].
+    #[must_use]
+    pub fn try_confirm(self, now: Instant) -> (Self, bool) {
+        match self {
+            Self::Idle => (Self::Idle, false),
+            Self::Armed(armed_at) => {
+                if now.saturating_duration_since(armed_at) >= CORRUPT_RESET_ARM_COOLDOWN {
+                    (Self::Idle, true)
+                } else {
+                    (Self::Armed(armed_at), false)
+                }
+            }
         }
     }
 
@@ -908,9 +928,9 @@ impl CorruptResetConfirm {
 /// Shared two-step recovery banner for damaged local stores (`Watchlist`,
 /// `Sessions`, `Price Check`, `Ledger`, `Merchant`, `Orders`, `Positions`).
 ///
-/// Clicking the reset button reveals `Cancel` and `Confirm Reset` (with distinct
-/// keys and `Cancel` placed in the trigger slot) so a single accidental click or
-/// rapid double-click/Enter never wipes or quarantines a store file.
+/// Clicking the reset button reveals `Confirm Reset` and `Cancel` (with distinct
+/// keys, `Cancel` kept at the right edge where the trigger sat, and a 400ms
+/// arming cooldown) so accidental double-clicks never wipe a store file.
 #[component]
 pub fn CorruptStoreBanner(
     error: Option<String>,
@@ -958,20 +978,12 @@ pub fn CorruptStoreBanner(
                 }
                 if armed {
                     button {
-                        key: "{cancel_key}",
-                        r#type: "button",
-                        class: "btn-ghost btn-sm",
-                        onclick: move |_| confirm.set(CorruptResetConfirm::Idle),
-                        "Cancel"
-                    }
-                }
-                if armed {
-                    button {
                         key: "{confirm_key}",
                         r#type: "button",
                         class: "btn-steel btn-sm text-danger-text",
                         onclick: move |_| {
-                            let (next, should_reset) = (*confirm.peek()).on_reset_click();
+                            let (next, should_reset) =
+                                (*confirm.peek()).try_confirm(Instant::now());
                             confirm.set(next);
                             if should_reset {
                                 on_reset.call(());
@@ -980,17 +992,23 @@ pub fn CorruptStoreBanner(
                         "{confirm_label}"
                     }
                 }
+                if armed {
+                    button {
+                        key: "{cancel_key}",
+                        r#type: "button",
+                        class: "btn-ghost btn-sm",
+                        onclick: move |_| confirm.set(CorruptResetConfirm::Idle),
+                        "Cancel"
+                    }
+                }
                 if !armed {
                     button {
                         key: "{arm_key}",
                         r#type: "button",
                         class: "btn-ghost btn-sm text-danger-text",
                         onclick: move |_| {
-                            let (next, should_reset) = (*confirm.peek()).on_reset_click();
+                            let next = (*confirm.peek()).arm(Instant::now());
                             confirm.set(next);
-                            if should_reset {
-                                on_reset.call(());
-                            }
                         },
                         "{reset_label}"
                     }
@@ -5439,18 +5457,30 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_reset_confirm_requires_two_steps_and_clears_on_error_resolution() {
+    fn corrupt_reset_confirm_enforces_cooldown_and_clears_on_error_change() {
+        let t0 = Instant::now();
         let state = CorruptResetConfirm::default();
         assert!(!state.is_armed());
-        let (armed, reset_first) = state.on_reset_click();
+        assert_eq!(state.try_confirm(t0), (CorruptResetConfirm::Idle, false));
+
+        // Arming transitions to Armed and repeated arming preserves the original timestamp.
+        let armed = state.arm(t0);
         assert!(armed.is_armed());
-        assert!(!reset_first);
+        assert_eq!(armed.arm(t0 + Duration::from_millis(100)), armed);
+
+        // Error-change syncing preserves identical errors and disarms on change or clear.
         assert!(armed.sync_error(Some("err-a"), Some("err-a")).is_armed());
         assert!(!armed.sync_error(Some("err-a"), Some("err-b")).is_armed());
         assert!(!armed.sync_error(Some("err-a"), None).is_armed());
 
-        let (disarmed, reset_second) = armed.on_reset_click();
+        // Confirm clicks inside the 400ms cooldown are ignored while keeping Armed state.
+        let (still_armed, too_fast) = armed.try_confirm(t0 + Duration::from_millis(399));
+        assert_eq!(still_armed, armed);
+        assert!(!too_fast);
+
+        // Confirm click once cooldown elapses resets and disarms.
+        let (disarmed, confirmed) = armed.try_confirm(t0 + Duration::from_millis(400));
         assert!(!disarmed.is_armed());
-        assert!(reset_second);
+        assert!(confirmed);
     }
 }
