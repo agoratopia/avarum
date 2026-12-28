@@ -18,7 +18,7 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     DEFAULT_EXIT_MS, ItemIcon, PresencePhase, ViewportSignals, activate_modal_focus_guard,
     capture_focus_and_focus_container, deactivate_modal_focus_guard, restore_focus_slot,
-    use_presence, use_presence_list, use_presence_value,
+    use_presence, use_presence_list,
 };
 
 const IN_APP_TTL_TICK_MS: u64 = 100;
@@ -409,8 +409,7 @@ pub fn NotificationHistoryDrawer(
     let mut undo_task = use_signal(|| Option::<Task>::None);
     let is_narrow = try_use_context::<ViewportSignals>().is_some_and(|v| (v.is_narrow_sheet)());
     let presence = use_presence(open, DEFAULT_EXIT_MS);
-    let present_undo =
-        use_presence_value(undo_records().map(|pending| pending.len()), DEFAULT_EXIT_MS);
+    let undo_msg = undo_records().map(|pending| format_cleared_undo_label(pending.len()));
 
     let clear_undo_banner = move || {
         let mut task_sig = undo_task;
@@ -581,57 +580,19 @@ pub fn NotificationHistoryDrawer(
                 }
             }
 
-            if let Some((undo_count, undo_phase)) = present_undo {
-                {
-                    let undo_exiting = undo_phase.is_exiting();
-                    let disabled = exiting || undo_exiting;
-                    rsx! {
-                        div {
-                            class: "banner-slot shrink-0",
-                            style: "--banner-gap: 0px;",
-                            "data-state": undo_phase.data_state(),
-                            aria_hidden: if undo_exiting { Some("true") } else { None },
-                            div { class: "banner-slot-inner",
-                                div {
-                                    class: "banner-reveal flex items-center justify-between gap-2 border-b border-bronze-edge bg-open px-4 py-2 text-xs text-value",
-                                    role: if undo_exiting { None } else { Some("status") },
-                                    aria_live: if undo_exiting { None } else { Some("polite") },
-                                    span { class: "nums",
-                                        "{format_cleared_undo_label(undo_count)}"
-                                    }
-                                    div { class: "flex items-center gap-1.5",
-                                        button {
-                                            r#type: "button",
-                                            disabled,
-                                            class: "btn-bronze btn-sm",
-                                            onclick: move |_| {
-                                                if !disabled {
-                                                    if let Some(saved) = undo_records.write().take() {
-                                                        bus.restore_history(saved);
-                                                        let next = list_swap_seq.peek().wrapping_add(1);
-                                                        list_swap_seq.set(next);
-                                                    }
-                                                    clear_undo_banner();
-                                                }
-                                            },
-                                            "Undo"
-                                        }
-                                        crate::ui::primitives::CloseButton {
-                                            disabled,
-                                            aria_label: "Dismiss undo banner".to_owned(),
-                                            title: Some("Dismiss".to_owned()),
-                                            onclick: move |_| {
-                                                if !disabled {
-                                                    clear_undo_banner();
-                                                }
-                                            },
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            crate::ui::primitives::UndoBanner {
+                message: undo_msg,
+                disabled: exiting,
+                flush: true,
+                on_undo: move |()| {
+                    if let Some(saved) = undo_records.write().take() {
+                        bus.restore_history(saved);
+                        let next = list_swap_seq.peek().wrapping_add(1);
+                        list_swap_seq.set(next);
                     }
-                }
+                    clear_undo_banner();
+                },
+                on_dismiss: move |()| clear_undo_banner(),
             }
 
             // Category filter strip

@@ -3678,7 +3678,7 @@ fn SlotPlanStrip(
 ) -> Element {
     let dim_cls = if dimmed { "refetch-dim" } else { "" };
     rsx! {
-        div { class: "refetch-dim-wrap overflow-hidden flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-[5px] border border-bronze/50 bg-sunken px-4 py-2.5 {dim_cls}",
+        div { class: "refetch-dim-wrap overflow-hidden flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-well border border-bronze/50 bg-sunken px-4 py-2.5 {dim_cls}",
             div { class: "flex flex-wrap items-center gap-6",
                 div { class: "flex flex-col",
                     span { class: "label-sc", "Slot Plan" }
@@ -3914,7 +3914,7 @@ fn BuyNowDetailPane(
             phase,
             stats,
             onclose: on_close,
-            div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+            div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                 div { class: "flex items-center justify-between text-xs",
                     span { class: "label-sc", "Signal" }
                     span { class: "inline-flex items-center gap-1 font-medium {buy_now_kind_tone(play.kind, play.risky)}",
@@ -4152,7 +4152,7 @@ fn InstantDetailPane(
                     hours,
                     is_new,
                 } => rsx! {
-                    div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+                    div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                         div { class: "flex items-center justify-between text-xs",
                             span { class: "label-sc", "Steps" }
                             span { class: "nums text-muted",
@@ -4211,7 +4211,7 @@ fn InstantDetailPane(
                     requirements,
                     ..
                 } => rsx! {
-                    div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+                    div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                         div { class: "flex items-center justify-between text-xs",
                             span { class: "label-sc", "Pass ({format_int(*runs)} runs)" }
                             span { class: "nums text-profit",

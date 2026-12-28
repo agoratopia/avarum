@@ -9,7 +9,8 @@
 use std::time::Duration;
 
 use avarum_core::flips::{
-    FlipEntry, FlipStrategy, TradeDirection, TradeWhisperEvent, cmp_opt_f64_asc, normalize_to_div,
+    FlipEntry, FlipStrategy, ScopeTimeLedger, TradeDirection, TradeWhisperEvent, cmp_opt_f64_asc,
+    normalize_to_div,
 };
 use avarum_core::item_parser::ParsedItem;
 use avarum_core::{Game, Realm};
@@ -24,15 +25,41 @@ use crate::routes::{SavedViewState, SettingsTab, ToolId, ViewMemoryHandle};
 use crate::trade_client::TradeClient;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, EmptyState, FigureSize,
-    LeagueUnavailableState, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir,
-    SortableColHead, Tip, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
-    use_virtual_board,
+    BoardRowAction, BoardSearchInput, BoardSpacerRow, CloseButton, CorruptStoreBanner,
+    DEFAULT_EXIT_MS, EmptyState, FigureSize, LeagueUnavailableState, PriceFigure,
+    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SortDir, SortableColHead, Tip, UndoBanner,
+    cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
 use crate::views::ledger_pane::{FlipDetailPane, NewFlipPane, format_hold_duration};
 use crate::views::merchant::MerchantSection;
 
 const DELETE_UNDO_TTL_MS: u64 = 8_000;
+
+#[derive(Clone, PartialEq)]
+enum LedgerUndoAction {
+    RemovedFlip(Box<FlipEntry>),
+    ResetTimer { hideout_secs: u64, map_secs: u64 },
+}
+
+impl LedgerUndoAction {
+    fn message(&self) -> String {
+        match self {
+            Self::RemovedFlip(entry) => format!("Removed {}", entry.item),
+            Self::ResetTimer {
+                hideout_secs,
+                map_secs,
+            } => format_timer_reset_undo_message(*hideout_secs, *map_secs),
+        }
+    }
+}
+
+fn format_timer_reset_undo_message(hideout_secs: u64, map_secs: u64) -> String {
+    format!(
+        "Reset session timers ({} hideout · {} map)",
+        format_hold_duration(hideout_secs),
+        format_hold_duration(map_secs),
+    )
+}
 
 #[derive(Clone)]
 enum LedgerOpenPane {
@@ -283,9 +310,8 @@ pub fn LedgerView(
     let mut sort_col = use_signal(|| FlipSortCol::Opened);
     let mut sort_dir = use_signal(|| SortDir::Desc);
     let mut pane_mode = use_signal(|| LedgerPaneMode::Closed);
-    let mut confirm_reset = use_signal(|| false);
     let mut action_err = use_signal(|| Option::<String>::None);
-    let mut undo_entry = use_signal(|| Option::<(Game, String, FlipEntry)>::None);
+    let mut undo_action = use_signal(|| Option::<(Game, String, LedgerUndoAction)>::None);
     let mut undo_task = use_signal(|| Option::<Task>::None);
     let mut last_close_seq = use_signal(|| close_detail_seq);
     let vboard = use_virtual_board("ledger-flips-board");
@@ -312,7 +338,7 @@ pub fn LedgerView(
     }));
 
     let cur_tab = active_tab();
-    let (open_pane, scoped_undo) = match league.as_deref() {
+    let (open_pane, scoped_undo_msg) = match league.as_deref() {
         Some(league_name) if cur_tab != LedgerTab::Merchant => {
             let open_pane = match pane_mode() {
                 LedgerPaneMode::NewFlip {
@@ -333,20 +359,19 @@ pub fn LedgerView(
                 }
                 LedgerPaneMode::Closed => None,
             };
-            let scoped_undo = undo_entry()
+            let scoped_undo_msg = undo_action()
                 .filter(|(g, lg, _)| *g == game && lg.as_str() == league_name)
-                .map(|(_, _, e)| e);
-            (open_pane, scoped_undo)
+                .map(|(_, _, act)| act.message());
+            (open_pane, scoped_undo_msg)
         }
         _ => (None, None),
     };
     let present_pane = use_presence_value(open_pane, DEFAULT_EXIT_MS);
-    let present_undo = use_presence_value(scoped_undo, DEFAULT_EXIT_MS);
 
     let Some(league_name) = league else {
         return rsx! {
             div { class: "short-vp-scroll flex h-full min-h-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
-                h1 { class: "font-display text-[28px] leading-[34px] tracking-wider text-title",
+                h1 { class: "title-page",
                     "Ledger"
                 }
                 LeagueUnavailableState {
@@ -361,7 +386,7 @@ pub fn LedgerView(
     if active_tab() == LedgerTab::Merchant {
         let header_tabs = rsx! {
             div { class: "flex items-center gap-3",
-                h1 { class: "font-display text-[28px] leading-[34px] tracking-wider text-title",
+                h1 { class: "title-page",
                     "Ledger"
                 }
                 div { class: "seg", role: "group", aria_label: "Ledger section",
@@ -447,7 +472,7 @@ pub fn LedgerView(
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
                     div { class: "flex items-center gap-3",
-                        h1 { class: "font-display text-[28px] leading-[34px] tracking-wider text-title",
+                        h1 { class: "title-page",
                             "Ledger"
                         }
                         div { class: "seg", role: "group", aria_label: "Ledger section",
@@ -471,7 +496,30 @@ pub fn LedgerView(
                                 onclick: {
                                     let flips = flips_handle.clone();
                                     let lg = league_name.clone();
-                                    move |_| flips.reset_scope_time(game, Realm::Pc, &lg)
+                                    move |_| {
+                                        let prior = flips.reset_scope_time(game, Realm::Pc, &lg);
+                                        if prior.hideout_secs > 0 || prior.map_secs > 0 {
+                                            if let Some(t) = undo_task.write().take() {
+                                                t.cancel();
+                                            }
+                                            undo_action.set(Some((
+                                                game,
+                                                lg.clone(),
+                                                LedgerUndoAction::ResetTimer {
+                                                    hideout_secs: prior.hideout_secs,
+                                                    map_secs: prior.map_secs,
+                                                },
+                                            )));
+                                            let task = spawn(async move {
+                                                tokio::time::sleep(Duration::from_millis(
+                                                    DELETE_UNDO_TTL_MS,
+                                                ))
+                                                .await;
+                                                undo_action.set(None);
+                                            });
+                                            undo_task.set(Some(task));
+                                        }
+                                    }
                                 },
                                 "Reset Timer"
                             }
@@ -490,60 +538,20 @@ pub fn LedgerView(
                 }
 
                 // Load / save / action error banners
-                if let Some(err) = load_err {
-                    div {
-                        class: "flex flex-wrap items-center justify-between gap-2 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
-                        role: "alert",
-                        div { class: "inline-flex items-center gap-1.5",
-                            Glyph { kind: GlyphKind::Warn, size: 13 }
-                            span { "{err}" }
-                        }
-                        div { class: "flex items-center gap-2",
-                            button {
-                                r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                onclick: {
-                                    let flips = flips_handle.clone();
-                                    move |_| {
-                                        confirm_reset.set(false);
-                                        flips.retry_load();
-                                    }
-                                },
-                                "Retry"
-                            }
-                            if confirm_reset() {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-steel btn-sm text-danger-text",
-                                    onclick: {
-                                        let flips = flips_handle.clone();
-                                        move |_| {
-                                            confirm_reset.set(false);
-                                            flips.reset_corrupt_store();
-                                        }
-                                    },
-                                    "Confirm Reset"
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm",
-                                    onclick: move |_| confirm_reset.set(false),
-                                    "Cancel"
-                                }
-                            } else {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm text-danger-text",
-                                    onclick: move |_| confirm_reset.set(true),
-                                    "Reset File"
-                                }
-                            }
+                {
+                    let flips_retry = flips_handle.clone();
+                    let flips_reset = flips_handle.clone();
+                    rsx! {
+                        CorruptStoreBanner {
+                            error: load_err,
+                            on_retry: move |()| flips_retry.retry_load(),
+                            on_reset: move |()| flips_reset.reset_corrupt_store(),
                         }
                     }
                 }
                 if let Some(err) = save_err {
                     div {
-                        class: "flex items-center gap-1.5 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
+                        class: "flex items-center gap-1.5 rounded-well border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
                         role: "alert",
                         Glyph { kind: GlyphKind::Warn, size: 13 }
                         span { "{err}" }
@@ -551,75 +559,58 @@ pub fn LedgerView(
                 }
                 if let Some(err) = action_err() {
                     div {
-                        class: "flex items-center justify-between gap-2 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
+                        class: "flex items-center justify-between gap-2 rounded-well border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
                         role: "alert",
                         div { class: "inline-flex items-center gap-1.5",
                             Glyph { kind: GlyphKind::Warn, size: 13 }
                             span { "{err}" }
                         }
-                        button {
-                            r#type: "button",
-                            class: "close-quiet",
-                            aria_label: "Dismiss error",
+                        CloseButton {
+                            aria_label: "Dismiss error".to_owned(),
+                            title: Some("Dismiss".to_owned()),
                             onclick: move |_| action_err.set(None),
-                            Glyph { kind: GlyphKind::Close, size: 11 }
                         }
                     }
                 }
 
-                // Undo delete bar
-                if let Some((deleted, undo_phase)) = present_undo {
-                    {
-                        let undo_exiting = undo_phase.is_exiting();
-                        let flips = flips_handle.clone();
-                        let restored = deleted.clone();
-                        rsx! {
-                            div {
-                                class: "banner-slot shrink-0",
-                                style: "--banner-gap: 1rem;",
-                                "data-state": undo_phase.data_state(),
-                                aria_hidden: if undo_exiting { Some("true") } else { None },
-                                div { class: "banner-slot-inner",
-                                    div {
-                                        role: if undo_exiting { None } else { Some("status") },
-                                        class: "banner-reveal well flex items-center justify-between gap-3 px-3 py-2 text-xs",
-                                        span { class: "text-body", "Removed {deleted.item}" }
-                                        div { class: "flex items-center gap-2",
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-steel btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(t) = undo_task.write().take() {
-                                                        t.cancel();
-                                                    }
-                                                    flips.restore_flip(restored.clone());
-                                                    undo_entry.set(None);
+                // Undo delete or timer-reset bar
+                {
+                    let flips_undo = flips_handle.clone();
+                    rsx! {
+                        UndoBanner {
+                            message: scoped_undo_msg,
+                            on_undo: move |()| {
+                                if let Some(t) = undo_task.write().take() {
+                                    t.cancel();
+                                }
+                                if let Some((undo_game, undo_lg, act)) = undo_action.write().take() {
+                                    match act {
+                                        LedgerUndoAction::RemovedFlip(entry) => {
+                                            flips_undo.restore_flip(*entry);
+                                        }
+                                        LedgerUndoAction::ResetTimer {
+                                            hideout_secs,
+                                            map_secs,
+                                        } => {
+                                            flips_undo.restore_scope_time(
+                                                undo_game,
+                                                Realm::Pc,
+                                                &undo_lg,
+                                                ScopeTimeLedger {
+                                                    hideout_secs,
+                                                    map_secs,
                                                 },
-                                                "Undo"
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-ghost btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(t) = undo_task.write().take() {
-                                                        t.cancel();
-                                                    }
-                                                    undo_entry.set(None);
-                                                },
-                                                "Dismiss"
-                                            }
+                                            );
                                         }
                                     }
                                 }
-                            }
+                            },
+                            on_dismiss: move |()| {
+                                if let Some(t) = undo_task.write().take() {
+                                    t.cancel();
+                                }
+                                undo_action.set(None);
+                            },
                         }
                     }
                 }
@@ -743,15 +734,13 @@ pub fn LedgerView(
                                             },
                                             "Log"
                                         }
-                                        button {
-                                            r#type: "button",
-                                            class: "close-quiet",
-                                            aria_label: "Dismiss whisper",
+                                        CloseButton {
+                                            aria_label: "Dismiss whisper".to_owned(),
+                                            title: Some("Dismiss".to_owned()),
                                             onclick: {
                                                 let flips = flips_handle.clone();
                                                 move |_| flips.dismiss_whisper(&w_dismiss)
                                             },
-                                            Glyph { kind: GlyphKind::Close, size: 11 }
                                         }
                                     }
                                 }
@@ -1204,10 +1193,14 @@ pub fn LedgerView(
                                     if let Some(t) = undo_task.write().take() {
                                         t.cancel();
                                     }
-                                    undo_entry.set(Some((game, lg_rm.clone(), removed)));
+                                    undo_action.set(Some((
+                                        game,
+                                        lg_rm.clone(),
+                                        LedgerUndoAction::RemovedFlip(Box::new(removed)),
+                                    )));
                                     let task = spawn(async move {
                                         tokio::time::sleep(Duration::from_millis(DELETE_UNDO_TTL_MS)).await;
-                                        undo_entry.set(None);
+                                        undo_action.set(None);
                                     });
                                     undo_task.set(Some(task));
                                 },
@@ -1332,5 +1325,13 @@ mod tests {
         );
         assert_eq!(by_hold_desc[0].id, id2);
         assert_eq!(by_hold_desc[1].id, id1);
+    }
+
+    #[test]
+    fn timer_reset_undo_message_formats_hideout_and_map_durations() {
+        let msg = format_timer_reset_undo_message(3_660, 180);
+        assert!(msg.starts_with("Reset session timers ("));
+        assert!(msg.contains("hideout"));
+        assert!(msg.contains("map"));
     }
 }

@@ -1270,7 +1270,7 @@ pub fn RouterView(
                                 };
 
                             rsx! {
-                                div { class: "shrink-0 rounded-[5px] border border-line-strong bg-elevated px-4 py-3 space-y-2.5 {dim_cls}",
+                                div { class: "shrink-0 rounded-well border border-line-strong bg-elevated px-4 py-3 space-y-2.5 {dim_cls}",
                                     div { class: "flex flex-wrap items-center justify-between gap-4",
                                         // Headline output figure (Glance)
                                         div { class: "flex flex-wrap items-center gap-3 min-w-0",

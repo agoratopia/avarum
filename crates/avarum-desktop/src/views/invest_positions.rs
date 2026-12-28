@@ -29,10 +29,10 @@ use crate::positions::{PositionDraft, PositionsHandle, unit_div_each_str};
 use crate::routes::{MarketNavTarget, ToolId};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    BoardRowAction, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FieldErrorBanner,
+    BoardRowAction, BoardSpacerRow, CorruptStoreBanner, DetailPane, EmptyState, FieldErrorBanner,
     FigureSize, ItemLabel, MarketCrossLinks, PresencePhase, PriceFigure, SignedFigure,
-    SignedPercent, SortDir, SortableColHead, SwitchToggle, Tip, VirtualBoard, WindowStat, cmp_f64,
-    cmp_opt_f64, cmp_str_ci, focus_dom_field, next_sort_state, use_presence_value,
+    SignedPercent, SortDir, SortableColHead, SwitchToggle, Tip, UndoBanner, VirtualBoard,
+    WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, focus_dom_field, next_sort_state,
 };
 use crate::views::ledger_pane::LogFlipAction;
 
@@ -427,7 +427,7 @@ pub fn PositionsSummaryStrip(
     };
 
     rsx! {
-        div { class: "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-[5px] border {border_cls} bg-sunken px-4 py-2.5",
+        div { class: "flex shrink-0 flex-wrap items-center justify-between gap-4 rounded-well border {border_cls} bg-sunken px-4 py-2.5",
             match filter {
                 PositionsFilter::Open => rsx! {
                     div { class: "flex flex-wrap items-center gap-6",
@@ -523,27 +523,11 @@ pub fn PositionsLoadErrorBanner(
     on_start_fresh: EventHandler<()>,
 ) -> Element {
     rsx! {
-        div {
-            role: "alert",
-            class: "flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-[5px] border border-danger-edge bg-sunken px-3.5 py-2.5 text-xs",
-            div { class: "flex items-center gap-2 text-danger-text",
-                Glyph { kind: GlyphKind::Warn, size: 13 }
-                span { "{error}" }
-            }
-            div { class: "flex items-center gap-2",
-                button {
-                    r#type: "button",
-                    class: "btn-steel btn-sm",
-                    onclick: move |_| on_retry.call(()),
-                    "Retry"
-                }
-                button {
-                    r#type: "button",
-                    class: "btn-ghost btn-sm",
-                    onclick: move |_| on_start_fresh.call(()),
-                    "Reset positions"
-                }
-            }
+        CorruptStoreBanner {
+            error: Some(error),
+            reset_label: "Reset Positions".to_owned(),
+            on_retry,
+            on_reset: on_start_fresh,
         }
     }
 }
@@ -599,48 +583,11 @@ pub fn DeletedPositionUndoBar(
     on_undo: EventHandler<()>,
     on_dismiss: EventHandler<()>,
 ) -> Element {
-    let present = use_presence_value(label, DEFAULT_EXIT_MS);
-    let Some((text, phase)) = present else {
-        return rsx! {};
-    };
-    let exiting = phase.is_exiting();
     rsx! {
-        div {
-            class: "banner-slot shrink-0",
-            style: "--banner-gap: 1rem;",
-            "data-state": phase.data_state(),
-            aria_hidden: if exiting { Some("true") } else { None },
-            div { class: "banner-slot-inner",
-                div {
-                    role: if exiting { None } else { Some("status") },
-                    class: "banner-reveal flex items-center justify-between gap-3 rounded-[5px] border border-line bg-sunken px-3.5 py-2 text-xs",
-                    span { class: "text-body", "{text}" }
-                    div { class: "flex items-center gap-2",
-                        button {
-                            r#type: "button",
-                            disabled: exiting,
-                            class: "btn-steel btn-sm",
-                            onclick: move |_| {
-                                if !exiting {
-                                    on_undo.call(());
-                                }
-                            },
-                            "Undo"
-                        }
-                        button {
-                            r#type: "button",
-                            disabled: exiting,
-                            class: "btn-ghost btn-sm",
-                            onclick: move |_| {
-                                if !exiting {
-                                    on_dismiss.call(());
-                                }
-                            },
-                            "Dismiss"
-                        }
-                    }
-                }
-            }
+        UndoBanner {
+            message: label,
+            on_undo,
+            on_dismiss,
         }
     }
 }
@@ -1376,7 +1323,7 @@ pub fn PositionDetailPane(
             onclose: on_close_pane,
 
             // Position metadata & live status well
-            div { class: "space-y-2 rounded-[5px] border border-line bg-sunken p-3",
+            div { class: "space-y-2 rounded-well border border-line bg-sunken p-3",
                 div { class: "flex items-center justify-between text-xs",
                     span { class: "label-sc", "Origin" }
                     span { class: "inline-flex items-center gap-1 font-medium {origin_tone(position.origin)}",
@@ -1424,7 +1371,7 @@ pub fn PositionDetailPane(
             if is_open_pos {
                 // Close position action well
                 form {
-                    class: "space-y-2.5 rounded-[5px] border border-line bg-sunken p-3",
+                    class: "space-y-2.5 rounded-well border border-line bg-sunken p-3",
                     novalidate: true,
                     onsubmit: move |ev| {
                         ev.prevent_default();
@@ -1618,7 +1565,7 @@ pub fn PositionDetailPane(
                     }
                     if edit_open() {
                         form {
-                            class: "space-y-2.5 rounded-[5px] border border-line bg-sunken p-3",
+                            class: "space-y-2.5 rounded-well border border-line bg-sunken p-3",
                             novalidate: true,
                             onsubmit: move |ev| {
                                 ev.prevent_default();

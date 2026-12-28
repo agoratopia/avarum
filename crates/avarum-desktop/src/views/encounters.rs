@@ -689,28 +689,6 @@ pub fn EncountersView(
             div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
                 div { class: "flex flex-wrap items-center gap-3",
                     h1 { class: "title-page", "{ToolId::Encounters.label()}" }
-                    if let Some(ref run) = active_boss_run {
-                        {
-                            let boss_label = board
-                                .as_ref()
-                                .and_then(|b| {
-                                    b.bosses
-                                        .iter()
-                                        .find(|r| r.id == run.detection.primary_encounter_id)
-                                })
-                                .map_or(run.detection.primary_encounter_id, |r| r.name.as_str());
-                            let tracking_text = match run.area_level {
-                                Some(lvl) => format!("Tracking · {boss_label} · L{lvl}"),
-                                None => format!("Tracking · {boss_label}"),
-                            };
-                            rsx! {
-                                span { class: "tag tag-profit shrink-0",
-                                    Glyph { kind: GlyphKind::Encounter, size: 11 }
-                                    "{tracking_text}"
-                                }
-                            }
-                        }
-                    }
                 }
                 div { class: "flex items-center gap-3",
                     if let Some(fresh) = freshness {
@@ -726,6 +704,31 @@ pub fn EncountersView(
                         onclick: move |_| manual_reload.set(manual_reload().wrapping_add(1)),
                         Glyph { kind: GlyphKind::Refresh, size: 13 }
                         span { "Refresh" }
+                    }
+                }
+            }
+
+            if let Some(ref run) = active_boss_run {
+                {
+                    let boss_label = board
+                        .as_ref()
+                        .and_then(|b| {
+                            b.bosses
+                                .iter()
+                                .find(|r| r.id == run.detection.primary_encounter_id)
+                        })
+                        .map_or(run.detection.primary_encounter_id, |r| r.name.as_str());
+                    let tracking_text = match run.area_level {
+                        Some(lvl) => format!("Tracking · {boss_label} · L{lvl}"),
+                        None => format!("Tracking · {boss_label}"),
+                    };
+                    rsx! {
+                        div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                            span { class: "tag tag-profit shrink-0",
+                                Glyph { kind: GlyphKind::Encounter, size: 11 }
+                                "{tracking_text}"
+                            }
+                        }
                     }
                 }
             }

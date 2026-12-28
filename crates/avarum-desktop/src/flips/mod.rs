@@ -342,13 +342,14 @@ impl FlipsHandle {
         });
     }
 
-    /// Resets hideout/map time counters for `(game, realm, league)` and persists.
-    pub fn reset_scope_time(&self, game: Game, realm: Realm, league: &str) {
+    /// Resets hideout/map time counters for `(game, realm, league)` and persists,
+    /// returning the prior counters for Undo support.
+    pub fn reset_scope_time(&self, game: Game, realm: Realm, league: &str) -> ScopeTimeLedger {
         let key = scope_key(game, realm, league);
         let mut time_sig = self.time_by_scope;
-        time_sig.write().remove(&key);
+        let prior = time_sig.write().remove(&key).unwrap_or_default();
         let mut store = self.store;
-        store.write().reset_scope_time(game, realm, league);
+        let _ = store.write().reset_scope_time(game, realm, league);
         {
             let mut dirty = self
                 .dirty_time_scopes
@@ -360,6 +361,44 @@ impl FlipsHandle {
             game,
             realm,
             league: league.to_owned(),
+        });
+        prior
+    }
+
+    /// Restores previously captured hideout/map time counters for `(game, realm, league)` and persists.
+    pub fn restore_scope_time(
+        &self,
+        game: Game,
+        realm: Realm,
+        league: &str,
+        prior: ScopeTimeLedger,
+    ) {
+        if prior.hideout_secs == 0 && prior.map_secs == 0 {
+            return;
+        }
+        let key = scope_key(game, realm, league);
+        let updated = {
+            let mut time_sig = self.time_by_scope;
+            let mut guard = time_sig.write();
+            let entry = guard.entry(key).or_default();
+            entry.hideout_secs = entry.hideout_secs.saturating_add(prior.hideout_secs);
+            entry.map_secs = entry.map_secs.saturating_add(prior.map_secs);
+            *entry
+        };
+        let mut store = self.store;
+        store.write().restore_scope_time(game, realm, league, prior);
+        {
+            let mut dirty = self
+                .dirty_time_scopes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            dirty.remove(&(game, realm, league.to_owned()));
+        }
+        self.enqueue_op(DbWriteOp::UpsertFlipScopeTime {
+            game,
+            realm,
+            league: league.to_owned(),
+            time: updated,
         });
     }
 

@@ -714,17 +714,17 @@ pub fn RarityHeader(
     };
     let (icon_box_cls, icon_px) = if narrow {
         (
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] border border-line-strong bg-sunken p-0.5",
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-0.5",
             28,
         )
     } else if compact {
         (
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-[5px] border border-line-strong bg-sunken p-1",
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-1",
             28,
         )
     } else {
         (
-            "flex h-11 w-11 shrink-0 items-center justify-center rounded-[5px] border border-line-strong bg-sunken p-1",
+            "flex h-11 w-11 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-1",
             36,
         )
     };

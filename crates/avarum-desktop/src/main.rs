@@ -4234,10 +4234,8 @@ mod tests {
         assert!(css.contains(".router-swap-glyph"));
         assert!(css.contains(".wordmark-diamond-buy"));
         assert!(css.contains(".wordmark-diamond-sell"));
-        assert!(css.contains(".btn-bronze::before"));
-        assert!(
-            css.contains(".btn-bronze:hover:not(:disabled):not([data-copied=\"true\"])::before")
-        );
+        assert!(!css.contains(".btn-bronze::before"));
+        assert!(!css.contains("bronze-edge-catch"));
         assert!(css.contains(".overlay-rarity-edge"));
         assert!(css.contains(".remnant-rail-badge"));
         assert!(css.contains(".remnant-badge-best::before"));
@@ -4272,6 +4270,101 @@ mod tests {
         assert!(!css.to_ascii_lowercase().contains("fontin"));
         assert!(!css.contains("Alegreya"));
         assert!(!css.contains("IBM Plex Sans"));
+    }
+
+    #[test]
+    fn interactive_border_tokens_meet_wcag_non_text_contrast() {
+        fn parse_css_color(raw: &str) -> ([f64; 3], f64) {
+            let trimmed = raw.trim().trim_end_matches(';').trim();
+            if let Some(hex) = trimmed.strip_prefix('#') {
+                assert_eq!(hex.len(), 6, "expected 6-digit hex color, got {trimmed}");
+                let r = f64::from(u8::from_str_radix(&hex[0..2], 16).unwrap());
+                let g = f64::from(u8::from_str_radix(&hex[2..4], 16).unwrap());
+                let b = f64::from(u8::from_str_radix(&hex[4..6], 16).unwrap());
+                return ([r, g, b], 1.0);
+            }
+            let inner = trimmed
+                .strip_prefix("rgb(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("expected hex or rgb(...) color, got {trimmed}"));
+            let (rgb_part, alpha_part) = inner
+                .split_once('/')
+                .unwrap_or_else(|| panic!("expected rgb(r g b / a), got {trimmed}"));
+            let chans: Vec<f64> = rgb_part
+                .split_whitespace()
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect();
+            assert_eq!(chans.len(), 3, "expected 3 RGB channels in {trimmed}");
+            let alpha: f64 = alpha_part.trim().parse().unwrap();
+            ([chans[0], chans[1], chans[2]], alpha)
+        }
+
+        fn srgb_to_linear(channel_255: f64) -> f64 {
+            let c = channel_255 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+
+        fn relative_luminance(rgb: [f64; 3]) -> f64 {
+            0.2126 * srgb_to_linear(rgb[0])
+                + 0.7152 * srgb_to_linear(rgb[1])
+                + 0.0722 * srgb_to_linear(rgb[2])
+        }
+
+        fn contrast_over(fg: [f64; 3], alpha: f64, bg: [f64; 3]) -> f64 {
+            let composited = [
+                fg[0] * alpha + bg[0] * (1.0 - alpha),
+                fg[1] * alpha + bg[1] * (1.0 - alpha),
+                fg[2] * alpha + bg[2] * (1.0 - alpha),
+            ];
+            let l1 = relative_luminance(composited);
+            let l2 = relative_luminance(bg);
+            let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+            (hi + 0.05) / (lo + 0.05)
+        }
+
+        let tokens_css = include_str!("../assets/css/tokens.css");
+        let lookup = |name: &str| -> ([f64; 3], f64) {
+            let prefix = format!("{name}:");
+            let line = tokens_css
+                .lines()
+                .find_map(|l| l.trim().strip_prefix(&prefix))
+                .unwrap_or_else(|| panic!("token {name} missing from tokens.css"));
+            let val = line.split("/*").next().unwrap().trim();
+            parse_css_color(val)
+        };
+
+        let surfaces = [
+            ("#121110", [18.0, 17.0, 16.0]),
+            ("#171513", [23.0, 21.0, 19.0]),
+        ];
+        let checked_tokens = [
+            "--hairline-control",
+            "--chip-active-edge",
+            "--bronze-edge",
+            "--bronze-edge-soft",
+            "--bronze-edge-hover",
+            "--metal-steel-edge",
+            "--buy-edge",
+            "--sell-edge",
+            "--new-edge",
+            "--histo-bar",
+            "--histo-bar-crown",
+        ];
+
+        for token in checked_tokens {
+            let (fg, alpha) = lookup(token);
+            for (surface_name, bg) in surfaces {
+                let ratio = contrast_over(fg, alpha, bg);
+                assert!(
+                    ratio >= 3.0,
+                    "{token} contrast on {surface_name} is {ratio:.2}:1 (must be >= 3.00:1)"
+                );
+            }
+        }
     }
 
     #[test]

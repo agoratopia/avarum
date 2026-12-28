@@ -117,9 +117,9 @@
   --trim-bronze-hi: #b48a50;
   --trim-gold: #e7b478;
   --trim-gold-bright: #f2d2a0;
-  --bronze-edge: rgb(231 180 120 / 0.36);
-  --bronze-edge-hover: rgb(231 180 120 / 0.52);
-  --bronze-edge-soft: rgb(231 180 120 / 0.3);
+  --bronze-edge: rgb(231 180 120 / 0.50);
+  --bronze-edge-hover: rgb(231 180 120 / 0.66);
+  --bronze-edge-soft: rgb(231 180 120 / 0.47);
 
   /* Anodized blued-steel active chips & segmented cap (10% accent). */
   --chip-active-fill: #1c2630;
@@ -173,10 +173,10 @@
   /* Meaning (CVD-safe separation): every one also carries a word, sign or glyph. */
   --buy: #7baad4;
   --buy-tint: rgb(123 170 212 / 0.08);
-  --buy-edge: rgb(123 170 212 / 0.24);
+  --buy-edge: rgb(123 170 212 / 0.55);
   --sell: #d99166;
   --sell-tint: rgb(217 145 102 / 0.08);
-  --sell-edge: rgb(217 145 102 / 0.24);
+  --sell-edge: rgb(217 145 102 / 0.56);
   --sell-inlay: rgb(217 145 102 / 0.72);
   --profit: #94c4ea;
   --profit-tint: rgb(123 170 212 / 0.09);
@@ -188,7 +188,7 @@
   --warn-tint: rgb(245 190 65 / 0.1);
   --warn-edge: #826b3b;
   --new: #6eb4ea;
-  --new-edge: #24445e;
+  --new-edge: #40698c;
   --danger: #e5484d;
   --danger-edge: #c93b40;
   --danger-text: #ff9494;
@@ -211,8 +211,8 @@
   --chart-5: #4ec7a0;
   --chart-neutral: #b5ada1;
   --chart-axis: rgb(255 248 236 / 0.36);
-  --histo-bar: rgb(255 248 236 / 0.20);
-  --histo-bar-crown: rgb(255 248 236 / 0.42);
+  --histo-bar: rgb(255 248 236 / 0.35);
+  --histo-bar-crown: rgb(255 248 236 / 0.52);
   --histo-median: #e7b478;
 
   /* Component materials (forged bronze primary, matte forged steel secondary). */
@@ -223,7 +223,7 @@
   --metal-bronze-text: #f4e4c8;
   --metal-steel-fill: #212428;
   --metal-steel-fill-hi: #2a2e34;
-  --metal-steel-edge: rgb(198 214 230 / 0.28);
+  --metal-steel-edge: rgb(198 214 230 / 0.42);
   --metal-steel-text: #e2e8ee;
   --mod-check-bg: #7baad4;
   --mod-check-bg-hi: #94c4ea;

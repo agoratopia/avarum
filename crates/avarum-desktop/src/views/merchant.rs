@@ -19,9 +19,10 @@ use crate::merchant::{
 use crate::trade_client::TradeClient;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, EmptyState, FigureSize,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SortDir, SortableColHead, Tip, cmp_str_ci, next_sort_state,
-    use_debounced_query, use_presence_value, use_virtual_board,
+    BoardRowAction, BoardSearchInput, BoardSpacerRow, CloseButton, CorruptStoreBanner,
+    DEFAULT_EXIT_MS, EmptyState, FigureSize, PriceFigure, SEARCH_DEBOUNCE_MS, SortDir,
+    SortableColHead, Tip, UndoBanner, cmp_str_ci, next_sort_state, use_debounced_query,
+    use_presence_value, use_virtual_board,
 };
 use crate::views::ledger_pane::format_hold_duration;
 use crate::views::merchant_pane::{ImportHistoryPane, MerchantDetailPane, NewMerchantPane};
@@ -213,7 +214,6 @@ pub fn MerchantSection(
     let mut sort_col = use_signal(|| MerchantSortCol::ListedAt);
     let mut sort_dir = use_signal(|| SortDir::Desc);
     let mut pane_mode = use_signal(|| MerchantPaneMode::Closed);
-    let mut confirm_reset = use_signal(|| false);
     let mut action_err = use_signal(|| Option::<String>::None);
     let mut undo_entry = use_signal(|| Option::<(Game, String, MerchantEntry)>::None);
     let mut undo_task = use_signal(|| Option::<Task>::None);
@@ -294,12 +294,9 @@ pub fn MerchantSection(
         ""
     };
 
-    let present_undo = use_presence_value(
-        undo_entry()
-            .filter(|(g, lg, _)| *g == game && *lg == league)
-            .map(|(_, _, e)| e),
-        DEFAULT_EXIT_MS,
-    );
+    let undo_msg = undo_entry()
+        .filter(|(g, lg, _)| *g == game && *lg == league)
+        .map(|(_, _, e)| format!("Removed {}", e.item_name));
 
     rsx! {
         div { class: "flex h-full min-h-0 flex-1 flex-col overflow-hidden min-[1120px]:flex-row {pane_cls}",
@@ -340,60 +337,20 @@ pub fn MerchantSection(
                 }
 
                 // Error banners
-                if let Some(err) = load_err {
-                    div {
-                        class: "flex flex-wrap items-center justify-between gap-2 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
-                        role: "alert",
-                        div { class: "inline-flex items-center gap-1.5",
-                            Glyph { kind: GlyphKind::Warn, size: 13 }
-                            span { "{err}" }
-                        }
-                        div { class: "flex items-center gap-2",
-                            button {
-                                r#type: "button",
-                                class: "btn-ghost btn-sm",
-                                onclick: {
-                                    let mh = merchant.clone();
-                                    move |_| {
-                                        confirm_reset.set(false);
-                                        mh.retry_load();
-                                    }
-                                },
-                                "Retry"
-                            }
-                            if confirm_reset() {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-steel btn-sm text-danger-text",
-                                    onclick: {
-                                        let mh = merchant.clone();
-                                        move |_| {
-                                            confirm_reset.set(false);
-                                            mh.reset_corrupt_store();
-                                        }
-                                    },
-                                    "Confirm Reset"
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm",
-                                    onclick: move |_| confirm_reset.set(false),
-                                    "Cancel"
-                                }
-                            } else {
-                                button {
-                                    r#type: "button",
-                                    class: "btn-ghost btn-sm text-danger-text",
-                                    onclick: move |_| confirm_reset.set(true),
-                                    "Reset File"
-                                }
-                            }
+                {
+                    let mh_retry = merchant.clone();
+                    let mh_reset = merchant.clone();
+                    rsx! {
+                        CorruptStoreBanner {
+                            error: load_err,
+                            on_retry: move |()| mh_retry.retry_load(),
+                            on_reset: move |()| mh_reset.reset_corrupt_store(),
                         }
                     }
                 }
                 if let Some(err) = save_err {
                     div {
-                        class: "flex items-center gap-1.5 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
+                        class: "flex items-center gap-1.5 rounded-well border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
                         role: "alert",
                         Glyph { kind: GlyphKind::Warn, size: 13 }
                         span { "{err}" }
@@ -401,75 +358,40 @@ pub fn MerchantSection(
                 }
                 if let Some(err) = action_err() {
                     div {
-                        class: "flex items-center justify-between gap-2 rounded-sm border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
+                        class: "flex items-center justify-between gap-2 rounded-well border border-danger-edge bg-sunken px-3 py-2 text-xs text-danger-text",
                         role: "alert",
                         div { class: "inline-flex items-center gap-1.5",
                             Glyph { kind: GlyphKind::Warn, size: 13 }
                             span { "{err}" }
                         }
-                        button {
-                            r#type: "button",
-                            class: "btn-close-quiet",
-                            aria_label: "Dismiss error",
+                        CloseButton {
+                            aria_label: "Dismiss error".to_owned(),
+                            title: Some("Dismiss".to_owned()),
                             onclick: move |_| action_err.set(None),
-                            Glyph { kind: GlyphKind::Close, size: 11 }
                         }
                     }
                 }
 
                 // Undo delete bar
-                if let Some((deleted, undo_phase)) = present_undo {
-                    {
-                        let undo_exiting = undo_phase.is_exiting();
-                        let mh = merchant.clone();
-                        let restored = deleted.clone();
-                        rsx! {
-                            div {
-                                class: "banner-slot shrink-0",
-                                style: "--banner-gap: 1rem;",
-                                "data-state": undo_phase.data_state(),
-                                aria_hidden: if undo_exiting { Some("true") } else { None },
-                                div { class: "banner-slot-inner",
-                                    div {
-                                        role: if undo_exiting { None } else { Some("status") },
-                                        class: "banner-reveal well flex items-center justify-between gap-3 px-3 py-2 text-xs",
-                                        span { class: "text-body", "Removed {deleted.item_name}" }
-                                        div { class: "flex items-center gap-2",
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-steel btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(t) = undo_task.write().take() {
-                                                        t.cancel();
-                                                    }
-                                                    mh.restore_entry(restored.clone());
-                                                    undo_entry.set(None);
-                                                },
-                                                "Undo"
-                                            }
-                                            button {
-                                                r#type: "button",
-                                                disabled: undo_exiting,
-                                                class: "btn-ghost btn-sm",
-                                                onclick: move |_| {
-                                                    if undo_exiting {
-                                                        return;
-                                                    }
-                                                    if let Some(t) = undo_task.write().take() {
-                                                        t.cancel();
-                                                    }
-                                                    undo_entry.set(None);
-                                                },
-                                                "Dismiss"
-                                            }
-                                        }
-                                    }
+                {
+                    let mh_undo = merchant.clone();
+                    rsx! {
+                        UndoBanner {
+                            message: undo_msg,
+                            on_undo: move |()| {
+                                if let Some(t) = undo_task.write().take() {
+                                    t.cancel();
                                 }
-                            }
+                                if let Some((_, _, restored)) = undo_entry.write().take() {
+                                    mh_undo.restore_entry(restored);
+                                }
+                            },
+                            on_dismiss: move |()| {
+                                if let Some(t) = undo_task.write().take() {
+                                    t.cancel();
+                                }
+                                undo_entry.set(None);
+                            },
                         }
                     }
                 }
