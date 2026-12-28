@@ -25,6 +25,7 @@ use crate::notifications::{NotificationBus, NotificationPreviewOverrides};
 use crate::remnant_ocr::ScanRegionFraction;
 pub use crate::routes::SettingsTab;
 use crate::routes::{SavedConnectionDraft, ViewMemoryHandle};
+use crate::trade_client::{TradeClient, TradeClientError};
 use crate::ui::config_controls::{ClientLogPathField, HotkeyRecorderField, HudCornerPicker};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::copy_to_clipboard;
@@ -88,13 +89,76 @@ pub enum NotificationTestTrigger {
     },
 }
 
-/// Result of a live server probe triggered from Settings.
+/// Result of a live Avarum API server probe triggered from Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProbeOutcome {
     ok: bool,
     server_version: Option<String>,
     league_count: Option<usize>,
     message: String,
+}
+
+/// Result of a live `POESESSID` session probe directly against `pathofexile.com`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionProbeOutcome {
+    /// `true` when `pathofexile.com` accepted the `POESESSID` cookie.
+    pub ok: bool,
+    /// Plain-sentence user-facing status message.
+    pub message: String,
+}
+
+/// Maps a [`TradeClient::verify_session`] result to a plain-sentence UI outcome.
+#[must_use]
+pub fn classify_session_probe_outcome(
+    result: &Result<(), TradeClientError>,
+) -> SessionProbeOutcome {
+    match result {
+        Ok(()) => SessionProbeOutcome {
+            ok: true,
+            message: "POESESSID is valid on pathofexile.com.".to_owned(),
+        },
+        Err(TradeClientError::SessionRequired) => SessionProbeOutcome {
+            ok: false,
+            message:
+                "pathofexile.com rejected this POESESSID. Copy a fresh cookie from your browser."
+                    .to_owned(),
+        },
+        Err(TradeClientError::RateLimited { wait_secs }) => SessionProbeOutcome {
+            ok: false,
+            message: format!("pathofexile.com rate limit reached. Try again in {wait_secs}s."),
+        },
+        Err(TradeClientError::MissingSession) => SessionProbeOutcome {
+            ok: false,
+            message: "Enter a POESESSID before testing your session.".to_owned(),
+        },
+        Err(TradeClientError::InvalidSessionId(msg)) => SessionProbeOutcome {
+            ok: false,
+            message: msg.clone(),
+        },
+        Err(TradeClientError::Transport(_)) => SessionProbeOutcome {
+            ok: false,
+            message:
+                "Could not reach pathofexile.com. Check your internet connection and try again."
+                    .to_owned(),
+        },
+        Err(other) => SessionProbeOutcome {
+            ok: false,
+            message: other.user_message(),
+        },
+    }
+}
+
+/// Returns `true` when the entered `POESESSID` draft differs from the saved value.
+#[must_use]
+pub fn is_session_draft_dirty(draft: &str, saved: &str) -> bool {
+    draft.trim() != saved.trim()
+}
+
+/// Returns `true` when `draft` contains a non-empty syntactically valid `POESESSID`
+/// eligible for live session verification against `pathofexile.com`.
+#[must_use]
+pub fn can_test_session(draft: &str) -> bool {
+    validate_poe_session_id(draft).is_ok_and(|cleaned| !cleaned.is_empty())
 }
 
 /// Which hotkey input field in Settings is currently recording a key chord.
@@ -487,9 +551,12 @@ pub fn SettingsView(
     let mut synced_conn = use_signal(|| config.price_check.poe_session_id.clone());
     let mut show_session = use_signal(|| false);
     let mut session_error = use_signal(|| Option::<String>::None);
-    let mut testing = use_signal(|| false);
-    let mut probe = use_signal(|| Option::<ProbeOutcome>::None);
-    let mut probe_seq = use_signal(|| 0u64);
+    let mut testing_server = use_signal(|| false);
+    let mut server_probe = use_signal(|| Option::<ProbeOutcome>::None);
+    let mut server_probe_seq = use_signal(|| 0u64);
+    let mut testing_session = use_signal(|| false);
+    let mut session_probe = use_signal(|| Option::<SessionProbeOutcome>::None);
+    let mut session_probe_seq = use_signal(|| 0u64);
 
     // Latest persisted snapshots synced from props + local commits so rapid back-to-back
     // edits compose without losing updates while still honoring external config mutations.
@@ -1069,7 +1136,8 @@ pub fn SettingsView(
     let rem_cur = rem_saved();
     let notif_cur = notif_saved();
 
-    let conn_dirty = pc_session().trim() != pc_cur.poe_session_id.trim();
+    let conn_dirty = is_session_draft_dirty(&pc_session(), &pc_cur.poe_session_id);
+    let session_testable = can_test_session(&pc_session());
 
     let config_path_display = default_config_path().display().to_string();
     let (status_label, status_cls) = connection_state.status_display();
@@ -1081,13 +1149,13 @@ pub fn SettingsView(
 
     let is_auth_paused =
         connection_state.is_auth_paused() || connection_state.is_upgrade_required();
-    let on_test_connection = move |_| {
-        let seq = probe_seq.peek().wrapping_add(1);
-        probe_seq.set(seq);
-        probe.set(None);
+    let on_test_server = move |_| {
+        let seq = server_probe_seq.peek().wrapping_add(1);
+        server_probe_seq.set(seq);
+        server_probe.set(None);
         let should_reconnect = is_auth_paused;
         let reconnect_cb = on_reconnect_sse;
-        testing.set(true);
+        testing_server.set(true);
         spawn(async move {
             let outcome = match ApiClient::new() {
                 Ok(client) => match client.health().await {
@@ -1096,10 +1164,10 @@ pub fn SettingsView(
                             ok: true,
                             server_version: health.version,
                             league_count: Some(leagues.leagues.len()),
-                            message: "Server reachable.".to_owned(),
+                            message: "Avarum server reachable.".to_owned(),
                         },
                         Err(err) => {
-                            tracing::warn!(error = %err, "connection test leagues fetch failed");
+                            tracing::warn!(error = %err, "server test leagues fetch failed");
                             ProbeOutcome {
                                 ok: false,
                                 server_version: health.version,
@@ -1109,7 +1177,7 @@ pub fn SettingsView(
                         }
                     },
                     Err(err) => {
-                        tracing::warn!(error = %err, "connection test health check failed");
+                        tracing::warn!(error = %err, "server test health check failed");
                         ProbeOutcome {
                             ok: false,
                             server_version: None,
@@ -1119,7 +1187,7 @@ pub fn SettingsView(
                     }
                 },
                 Err(err) => {
-                    tracing::warn!(error = %err, "connection test client init failed");
+                    tracing::warn!(error = %err, "server test client init failed");
                     ProbeOutcome {
                         ok: false,
                         server_version: None,
@@ -1128,10 +1196,10 @@ pub fn SettingsView(
                     }
                 }
             };
-            if *probe_seq.peek() == seq {
+            if *server_probe_seq.peek() == seq {
                 let probe_ok = outcome.ok;
-                probe.set(Some(outcome));
-                testing.set(false);
+                server_probe.set(Some(outcome));
+                testing_server.set(false);
                 if probe_ok
                     && should_reconnect
                     && let Some(cb) = reconnect_cb
@@ -1142,10 +1210,39 @@ pub fn SettingsView(
         });
     };
 
+    let on_test_session = move |_| {
+        let draft = pc_session.peek().clone();
+        let validation = validate_connection_fields(&draft);
+        session_error.set(validation.session_error.clone());
+        let Some(cleaned_sess) = validation.poe_session_id else {
+            return;
+        };
+        if cleaned_sess.is_empty() {
+            session_probe.set(Some(classify_session_probe_outcome(&Err(
+                TradeClientError::MissingSession,
+            ))));
+            return;
+        }
+        let seq = session_probe_seq.peek().wrapping_add(1);
+        session_probe_seq.set(seq);
+        session_probe.set(None);
+        testing_session.set(true);
+        spawn(async move {
+            let outcome = match TradeClient::new(&cleaned_sess) {
+                Ok(client) => classify_session_probe_outcome(&client.verify_session().await),
+                Err(err) => classify_session_probe_outcome(&Err(err)),
+            };
+            if *session_probe_seq.peek() == seq {
+                session_probe.set(Some(outcome));
+                testing_session.set(false);
+            }
+        });
+    };
+
     let config_for_save = config.clone();
     let on_connection_submit = move |ev: FormEvent| {
         ev.prevent_default();
-        if *testing.peek() || !can_save_connection(conn_dirty, needs_explicit_save) {
+        if *testing_session.peek() || !can_save_connection(conn_dirty, needs_explicit_save) {
             return;
         }
         let validation = validate_connection_fields(&pc_session());
@@ -1159,10 +1256,6 @@ pub fn SettingsView(
         let Some(cleaned_sess) = validation.poe_session_id else {
             return;
         };
-
-        let seq = probe_seq.peek().wrapping_add(1);
-        probe_seq.set(seq);
-        probe.set(None);
 
         pc_session.set(cleaned_sess.clone());
 
@@ -1192,7 +1285,8 @@ pub fn SettingsView(
         .as_ref()
         .is_some_and(NotificationBus::is_repositioning_hud);
 
-    let present_probe = use_presence_value(probe(), DEFAULT_EXIT_MS);
+    let present_server_probe = use_presence_value(server_probe(), DEFAULT_EXIT_MS);
+    let present_session_probe = use_presence_value(session_probe(), DEFAULT_EXIT_MS);
     let current_tab = active_tab();
 
     rsx! {
@@ -1287,22 +1381,40 @@ pub fn SettingsView(
                                                 "Connection & Trade Session"
                                             }
                                             if conn_dirty || needs_explicit_save {
-                                                span { class: "label-sc text-xs text-warn", "Unsaved" }
+                                                span {
+                                                    id: "settings-session-unsaved",
+                                                    class: "inline-flex items-center gap-1.5 rounded-xs border border-warn-edge bg-warn-tint px-2 py-0.5 text-xs font-medium text-warn",
+                                                    role: "status",
+                                                    Glyph { kind: GlyphKind::Warn, size: 12 }
+                                                    span {
+                                                        if conn_dirty { "Unsaved draft" } else { "Save required" }
+                                                    }
+                                                }
+                                            } else {
+                                                span { class: "label-sc text-faint", "Manual save" }
                                             }
                                         }
 
                                         div { class: "space-y-4 p-4",
                                             div { class: "space-y-1.5",
-                                                div { class: "inline-flex items-center gap-1.5",
-                                                    label {
-                                                        r#for: "settings-poesessid",
-                                                        class: "label-sc cursor-pointer",
-                                                        "POESESSID"
+                                                div { class: "flex flex-wrap items-center justify-between gap-2",
+                                                    div { class: "inline-flex items-center gap-1.5",
+                                                        label {
+                                                            r#for: "settings-poesessid",
+                                                            class: "label-sc cursor-pointer",
+                                                            "POESESSID"
+                                                        }
+                                                        Tip {
+                                                            label: "About POESESSID".to_owned(),
+                                                            icon: Some(GlyphKind::Info),
+                                                            detail: "Optional browser session cookie sent directly to pathofexile.com to raise trade rate limits; encrypted locally and never sent to the Avarum server.".to_owned(),
+                                                        }
                                                     }
-                                                    Tip {
-                                                        label: "About POESESSID".to_owned(),
-                                                        icon: Some(GlyphKind::Info),
-                                                        detail: "Optional browser session cookie sent directly to pathofexile.com to raise trade rate limits; never sent to the Avarum server.".to_owned(),
+                                                    span {
+                                                        id: "settings-poesessid-privacy",
+                                                        class: "inline-flex items-center gap-1 text-xs text-muted",
+                                                        Glyph { kind: GlyphKind::Lock, size: 12, class: "text-faint".to_owned() }
+                                                        span { "Local only · sent only to pathofexile.com" }
                                                     }
                                                 }
                                                 div { class: "flex gap-2",
@@ -1317,7 +1429,11 @@ pub fn SettingsView(
                                                             "field flex-1 font-mono text-sm"
                                                         },
                                                         aria_invalid: session_error().is_some().to_string(),
-                                                        aria_describedby: if session_error().is_some() { Some("settings-poesessid-err") } else { None },
+                                                        aria_describedby: if session_error().is_some() {
+                                                            Some("settings-poesessid-privacy settings-poesessid-err")
+                                                        } else {
+                                                            Some("settings-poesessid-privacy")
+                                                        },
                                                         placeholder: "Optional trade session cookie",
                                                         value: "{pc_session}",
                                                         oninput: {
@@ -1326,6 +1442,10 @@ pub fn SettingsView(
                                                                 pc_session.set(ev.value());
                                                                 persist_conn_draft();
                                                                 session_error.set(None);
+                                                                let seq = session_probe_seq.peek().wrapping_add(1);
+                                                                session_probe_seq.set(seq);
+                                                                testing_session.set(false);
+                                                                session_probe.set(None);
                                                             }
                                                         },
                                                     }
@@ -1354,13 +1474,13 @@ pub fn SettingsView(
                                                         button {
                                                             r#type: "submit",
                                                             class: "btn-bronze",
-                                                            disabled: testing() || !can_save_idle,
-                                                            title: if testing() {
-                                                                Some("Testing connection…")
+                                                            disabled: testing_session() || !can_save_idle,
+                                                            title: if testing_session() {
+                                                                Some("Testing POESESSID against pathofexile.com...")
                                                             } else if needs_explicit_save && !conn_dirty {
                                                                 Some("Save to replace the unreadable config file")
                                                             } else if can_save_idle {
-                                                                None
+                                                                Some("Encrypt and save POESESSID locally")
                                                             } else {
                                                                 Some("No unsaved changes")
                                                             },
@@ -1369,15 +1489,81 @@ pub fn SettingsView(
                                                     }
                                                 }
                                                 button {
+                                                    id: "settings-test-session",
                                                     r#type: "button",
                                                     class: "btn-steel",
-                                                    disabled: testing(),
-                                                    onclick: on_test_connection,
-                                                    if testing() { "Testing…" } else { "Test Connection" }
+                                                    disabled: testing_session() || !session_testable,
+                                                    title: if testing_session() {
+                                                        Some("Testing POESESSID against pathofexile.com...")
+                                                    } else if pc_session().trim().is_empty() {
+                                                        Some("Enter a POESESSID to test your session")
+                                                    } else if session_testable {
+                                                        Some("Verify this POESESSID directly against pathofexile.com")
+                                                    } else {
+                                                        Some("Fix invalid POESESSID characters before testing")
+                                                    },
+                                                    onclick: on_test_session,
+                                                    if testing_session() { "Testing Session..." } else { "Test Session" }
+                                                }
+                                                button {
+                                                    id: "settings-test-server",
+                                                    r#type: "button",
+                                                    class: "btn-steel",
+                                                    disabled: testing_server(),
+                                                    title: Some("Check Avarum API server health and league list (does not test POESESSID)"),
+                                                    onclick: on_test_server,
+                                                    if testing_server() { "Testing Server..." } else { "Test Server" }
                                                 }
                                             }
 
-                                            if let Some((res, probe_phase)) = present_probe {
+                                            if let Some((res, sess_phase)) = present_session_probe {
+                                                div {
+                                                    class: "banner-slot",
+                                                    style: "--banner-gap: 1rem;",
+                                                    "data-state": sess_phase.data_state(),
+                                                    aria_hidden: if sess_phase.is_exiting() { Some("true") } else { None },
+                                                    div { class: "banner-slot-inner",
+                                                        div {
+                                                            role: if sess_phase.is_exiting() {
+                                                                None
+                                                            } else if res.ok {
+                                                                Some("status")
+                                                            } else {
+                                                                Some("alert")
+                                                            },
+                                                            aria_live: if sess_phase.is_exiting() { None } else { Some("polite") },
+                                                            class: if res.ok {
+                                                                "banner-reveal flex flex-wrap items-center justify-between gap-3 rounded-sm border border-bronze-edge bg-open px-3.5 py-2.5 text-sm text-value"
+                                                            } else {
+                                                                "banner-reveal flex items-center gap-2.5 rounded-sm border border-danger-edge bg-sunken px-3.5 py-2.5 text-sm text-danger-text"
+                                                            },
+                                                            div { class: "flex items-center gap-2",
+                                                                Glyph {
+                                                                    kind: if res.ok { GlyphKind::Check } else { GlyphKind::Warn },
+                                                                    size: 15,
+                                                                    class: if res.ok { "text-profit".to_owned() } else { "text-danger-text".to_owned() },
+                                                                }
+                                                                span { "{res.message}" }
+                                                            }
+                                                            if res.ok
+                                                                && can_save_connection(
+                                                                    conn_dirty,
+                                                                    needs_explicit_save,
+                                                                )
+                                                            {
+                                                                button {
+                                                                    r#type: "submit",
+                                                                    class: "btn-bronze btn-sm shrink-0",
+                                                                    disabled: testing_session() || sess_phase.is_exiting(),
+                                                                    "Save Session"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if let Some((res, probe_phase)) = present_server_probe {
                                                 div {
                                                     class: "banner-slot",
                                                     style: "--banner-gap: 1rem;",
@@ -1406,27 +1592,12 @@ pub fn SettingsView(
                                                                 }
                                                                 span { "{res.message}" }
                                                             }
-                                                            div { class: "flex items-center gap-2.5",
-                                                                if let Some(count) = res.league_count {
-                                                                    span { class: "nums text-xs text-muted",
-                                                                        if let Some(ver) = res.server_version {
-                                                                            "v{ver} · {count} leagues"
-                                                                        } else {
-                                                                            "{count} leagues"
-                                                                        }
-                                                                    }
-                                                                }
-                                                                if res.ok
-                                                                    && can_save_connection(
-                                                                        conn_dirty,
-                                                                        needs_explicit_save,
-                                                                    )
-                                                                {
-                                                                    button {
-                                                                        r#type: "submit",
-                                                                        class: "btn-bronze btn-sm shrink-0",
-                                                                        disabled: testing() || probe_phase.is_exiting(),
-                                                                        "Save Session"
+                                                            if let Some(count) = res.league_count {
+                                                                span { class: "nums text-xs text-muted",
+                                                                    if let Some(ver) = res.server_version {
+                                                                        "v{ver} · {count} leagues"
+                                                                    } else {
+                                                                        "{count} leagues"
                                                                     }
                                                                 }
                                                             }
@@ -1498,6 +1669,7 @@ pub fn SettingsView(
                                                     h2 { class: "title-pane",
                                                         "Application"
                                                     }
+                                                    span { class: "label-sc text-faint", "Auto-saves" }
                                                 }
                                                 div { class: "settings-row",
                                                     label {
@@ -1608,13 +1780,16 @@ pub fn SettingsView(
                                                             }
                                                         }
                                                     }
-                                                    SwitchToggle {
-                                                        id: Some("settings-client-log-enabled".to_owned()),
-                                                        label: String::new(),
-                                                        aria_label: Some("Enable opt-in client log watcher".to_owned()),
-                                                        checked: log_enabled,
-                                                        title: Some("Opt in to read local PoE client logs for Sessions map counting, Filter area-level nudges, and notification batching".to_owned()),
-                                                        onchange: move |v| commit_client_log(&|c| c.enabled = v),
+                                                    div { class: "flex shrink-0 items-center gap-3",
+                                                        span { class: "label-sc text-faint", "Auto-saves" }
+                                                        SwitchToggle {
+                                                            id: Some("settings-client-log-enabled".to_owned()),
+                                                            label: String::new(),
+                                                            aria_label: Some("Enable opt-in client log watcher".to_owned()),
+                                                            checked: log_enabled,
+                                                            title: Some("Opt in to read local PoE client logs for Sessions map counting, Filter area-level nudges, and notification batching".to_owned()),
+                                                            onchange: move |v| commit_client_log(&|c| c.enabled = v),
+                                                        }
                                                     }
                                                 }
 
@@ -3584,6 +3759,51 @@ mod tests {
         assert!(can_save_connection(false, true));
         // Dirty form -> enabled.
         assert!(can_save_connection(true, false));
+    }
+
+    #[test]
+    fn session_draft_helpers_detect_unsaved_changes_and_testability() {
+        assert!(!is_session_draft_dirty("", ""));
+        assert!(!is_session_draft_dirty("  abc123  ", "abc123"));
+        assert!(is_session_draft_dirty("new-session", "old-session"));
+        assert!(is_session_draft_dirty("new-session", ""));
+        assert!(is_session_draft_dirty("", "old-session"));
+
+        assert!(!can_test_session(""));
+        assert!(!can_test_session("   "));
+        assert!(!can_test_session("bad cookie with spaces"));
+        assert!(!can_test_session("abc; injected=1"));
+        assert!(can_test_session("0123456789abcdef"));
+        assert!(can_test_session("  0123456789abcdef  "));
+    }
+
+    #[test]
+    fn classify_session_probe_outcome_maps_all_trade_client_results() {
+        let ok = classify_session_probe_outcome(&Ok(()));
+        assert!(ok.ok);
+        assert!(ok.message.contains("pathofexile.com"));
+        assert!(ok.message.contains("POESESSID"));
+
+        let rejected = classify_session_probe_outcome(&Err(TradeClientError::SessionRequired));
+        assert!(!rejected.ok);
+        assert!(rejected.message.contains("pathofexile.com"));
+        assert!(rejected.message.contains("POESESSID"));
+
+        let limited =
+            classify_session_probe_outcome(&Err(TradeClientError::RateLimited { wait_secs: 30 }));
+        assert!(!limited.ok);
+        assert!(limited.message.contains("30s"));
+
+        let missing = classify_session_probe_outcome(&Err(TradeClientError::MissingSession));
+        assert!(!missing.ok);
+        assert!(missing.message.contains("POESESSID"));
+
+        let transport = classify_session_probe_outcome(&Err(TradeClientError::Transport(
+            "dns error".to_owned(),
+        )));
+        assert!(!transport.ok);
+        assert!(transport.message.contains("pathofexile.com"));
+        assert!(!transport.message.contains("dns error"));
     }
 
     #[test]

@@ -260,16 +260,18 @@ impl FilterSyncHandle {
     /// Runs a validated local compile + atomic disk write for `profile`.
     ///
     /// - When `bypass_local_board` is `false` and the cached board matches
-    ///   `(profile.game, pinned_league)`, recompiles immediately without an HTTP round-trip.
-    /// - When `invalidate_http_cache` is `true` (manual `Sync & Apply`), invalidates
+    ///   `(profile.game, effective_league)`, recompiles immediately without an HTTP round-trip.
+    /// - When `invalidate_http_cache` is `true` (manual Re-sync Economy), invalidates
     ///   the HTTP `ETag` cache before fetching.
     /// - If a `UserEdit` write was in flight and gets superseded by a `BackgroundSse`
     ///   refresh, `UserEdit` priority is preserved so the reload prompt is never dropped.
+    #[allow(clippy::too_many_arguments)]
     pub fn trigger_sync(
         &self,
         client: Option<ApiClient>,
         leagues: &[LeagueInfo],
         profile: FilterProfile,
+        active_league: Option<&str>,
         trigger: FilterSyncTrigger,
         bypass_local_board: bool,
         invalidate_http_cache: bool,
@@ -296,7 +298,8 @@ impl FilterSyncHandle {
         let mut status_sig = self.status_sig(game);
         let mut syncing_sig = self.syncing_sig(game);
 
-        let Some(pinned_league) = resolve_pinned_filter_league(leagues, &profile) else {
+        let Some(pinned_league) = resolve_pinned_filter_league(leagues, &profile, active_league)
+        else {
             syncing_sig.set(false);
             return;
         };
@@ -418,17 +421,26 @@ pub fn use_filter_sync_controller(
     let auto_sync_enabled = cfg().loot_filter_auto_sync;
     for (game, rev_sig) in [(Game::Poe1, poe1_rev), (Game::Poe2, poe2_rev)] {
         let client_clone = api_client.cloned();
+        let remembered_league = cfg().remembered_league(game).map(str::to_owned);
         let mut last_rev = use_signal(|| 0u64);
         let mut prev_auto_sync = use_signal(|| auto_sync_enabled);
         use_effect(use_reactive(
             &(
                 client_clone,
                 leagues(),
+                remembered_league,
                 rev_sig(),
                 auto_sync_enabled,
                 first_run_onboarding,
             ),
-            move |(cur_client, cur_leagues, rev, auto_sync, in_first_run)| {
+            move |(
+                cur_client,
+                cur_leagues,
+                cur_remembered_league,
+                rev,
+                auto_sync,
+                in_first_run,
+            )| {
                 let was_auto_sync = *prev_auto_sync.peek();
                 if was_auto_sync != auto_sync {
                     prev_auto_sync.set(auto_sync);
@@ -454,7 +466,11 @@ pub fn use_filter_sync_controller(
                     last_rev.set(rev);
                 }
                 let profile = cfg.peek().filter_profile(game);
-                let target_league = resolve_pinned_filter_league(&cur_leagues, &profile);
+                let target_league = resolve_pinned_filter_league(
+                    &cur_leagues,
+                    &profile,
+                    cur_remembered_league.as_deref(),
+                );
                 let has_matching_board = handle.board_sig(game).peek().as_ref().is_some_and(|b| {
                     b.game == game && Some(b.league.as_str()) == target_league.as_deref()
                 });
@@ -465,6 +481,7 @@ pub fn use_filter_sync_controller(
                         Some(client),
                         &cur_leagues,
                         profile,
+                        cur_remembered_league.as_deref(),
                         FilterSyncTrigger::BackgroundSse,
                         rev_changed,
                         false,
@@ -536,15 +553,19 @@ pub fn resolve_validated_filter_path(profile: &FilterProfile) -> Result<PathBuf,
     Ok(default_filter_dir(profile.game).join(FILTER_FILENAME))
 }
 
-/// Resolves the pinned filter league for `profile`, completely decoupled from
-/// whichever league the user is currently browsing on Exchange or other boards.
+/// Resolves the effective filter league for `profile`.
 ///
-/// Prefers `profile.pinned_league` when configured and available (or when offline),
-/// otherwise defaults to the active softcore challenge league for `profile.game`.
+/// - When `profile.pinned_league` is configured and available (or when offline),
+///   uses the explicit pinned league regardless of `active_league`.
+/// - When `profile.pinned_league` is unset (`None` or blank), follows the active
+///   `TitleBar` league (`active_league`) when available, falling back to the game's
+///   default softcore challenge league via [`pick_default_league`] only if no
+///   active league is set.
 #[must_use]
 pub fn resolve_pinned_filter_league(
     leagues: &[LeagueInfo],
     profile: &FilterProfile,
+    active_league: Option<&str>,
 ) -> Option<String> {
     let pinned = profile
         .pinned_league
@@ -561,8 +582,39 @@ pub fn resolve_pinned_filter_league(
         return Some(name.to_owned());
     }
 
-    // Default strictly to the active softcore challenge league (never remembered_league).
-    pick_default_league(leagues, profile.game, None).or_else(|| pinned.map(str::to_owned))
+    let active = active_league.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(name) = active
+        && leagues.is_empty()
+    {
+        return Some(name.to_owned());
+    }
+
+    pick_default_league(leagues, profile.game, active).or_else(|| pinned.map(str::to_owned))
+}
+
+/// Returns `true` when `profile` has an explicit pinned league whose resolved
+/// league differs from the active `TitleBar` league.
+#[must_use]
+pub fn is_pinned_league_mismatch(
+    profile: &FilterProfile,
+    resolved_league: Option<&str>,
+    active_league: Option<&str>,
+) -> bool {
+    let has_pin = profile
+        .pinned_league
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !has_pin {
+        return false;
+    }
+    match (
+        resolved_league.map(str::trim).filter(|s| !s.is_empty()),
+        active_league.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(resolved), Some(active)) => resolved != active,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -839,34 +891,78 @@ mod tests {
         ];
 
         let mut profile = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Standard);
+        // Unpinned profile without an active league falls back to the challenge default.
         assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile).as_deref(),
+            resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
             Some("Settlers")
         );
 
+        // Unpinned profile follows the active TitleBar league when present.
+        assert_eq!(
+            resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
+            Some("Standard")
+        );
+        assert_eq!(
+            resolve_pinned_filter_league(&leagues, &profile, Some("Hardcore Settlers")).as_deref(),
+            Some("Hardcore Settlers")
+        );
+        // Unpinned offline preserves the active TitleBar league.
+        assert_eq!(
+            resolve_pinned_filter_league(&[], &profile, Some("Standard")).as_deref(),
+            Some("Standard")
+        );
+        // Unpinned profile is never a pinned mismatch.
+        assert!(!is_pinned_league_mismatch(
+            &profile,
+            Some("Standard"),
+            Some("Settlers")
+        ));
+
+        // Explicit pin overrides the active TitleBar league and reports mismatch when different.
         profile.pinned_league = Some("Hardcore Settlers".to_owned());
+        let resolved_pin = resolve_pinned_filter_league(&leagues, &profile, Some("Settlers"));
+        assert_eq!(resolved_pin.as_deref(), Some("Hardcore Settlers"));
+        assert!(is_pinned_league_mismatch(
+            &profile,
+            resolved_pin.as_deref(),
+            Some("Settlers")
+        ));
+        assert!(!is_pinned_league_mismatch(
+            &profile,
+            resolved_pin.as_deref(),
+            Some("Hardcore Settlers")
+        ));
+
+        // Offline (empty league list) keeps pinned league over active league.
         assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile).as_deref(),
+            resolve_pinned_filter_league(&[], &profile, Some("Settlers")).as_deref(),
             Some("Hardcore Settlers")
         );
 
-        // Offline (empty league list) keeps pinned league.
-        assert_eq!(
-            resolve_pinned_filter_league(&[], &profile).as_deref(),
-            Some("Hardcore Settlers")
-        );
-
-        // Ended/unknown pin falls back to active challenge league.
+        // Ended/unknown pin falls back to active TitleBar league, or challenge default when unset.
         profile.pinned_league = Some("OldEndedLeague".to_owned());
         assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile).as_deref(),
+            resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
+            Some("Standard")
+        );
+        assert_eq!(
+            resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
             Some("Settlers")
         );
+        assert!(!is_pinned_league_mismatch(
+            &profile,
+            Some("Standard"),
+            Some("Standard")
+        ));
 
-        // Whitespace-only pin treated as unset.
+        // Whitespace-only pin treated as unset and follows active TitleBar league.
         profile.pinned_league = Some("   ".to_owned());
         assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile).as_deref(),
+            resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
+            Some("Standard")
+        );
+        assert_eq!(
+            resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
             Some("Settlers")
         );
     }
