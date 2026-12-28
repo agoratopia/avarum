@@ -4988,6 +4988,97 @@
   }
 }
 
+@layer components {
+  /* Full-canvas step-by-step onboarding wizard */
+  .onboarding-stepper {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .onboarding-step-btn {
+    display: inline-flex;
+    flex: 1 1 0%;
+    min-width: 112px;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hairline-control);
+    background: var(--bg-raised);
+    box-shadow: inset 0 1px 0 var(--specular);
+    color: var(--text-muted);
+    font-family: var(--face-num);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    cursor: pointer;
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .onboarding-step-btn:hover {
+    border-color: var(--bronze-edge-hover);
+    background: var(--bg-hover);
+    color: var(--text-value);
+  }
+
+  .onboarding-step-btn:active {
+    background: var(--bg-sunken);
+    border-color: var(--line-strong);
+    box-shadow: none;
+  }
+
+  .onboarding-step-btn.onboarding-step-active {
+    border-color: var(--trim-bronze-hi);
+    background: var(--bg-open);
+    box-shadow: inset 0 1px 0 var(--specular-bronze);
+    color: var(--trim-gold);
+  }
+
+  .onboarding-step-btn.onboarding-step-active:active {
+    background: var(--metal-bronze-fill-active);
+    border-color: var(--trim-bronze);
+    box-shadow: none;
+  }
+
+  .onboarding-step-btn.onboarding-step-done {
+    border-color: var(--hairline-control);
+    color: var(--text-body);
+  }
+
+  .onboarding-step-index {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-sunken);
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+
+  .onboarding-step-active .onboarding-step-index {
+    border-color: var(--trim-bronze-hi);
+    color: var(--trim-gold);
+  }
+
+  .onboarding-step-done .onboarding-step-index {
+    border-color: var(--profit-edge);
+  }
+
+  .onboarding-controls-disabled {
+    opacity: 0.62;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chart-crosshair,
   .profile-slot-backdrop,
@@ -5099,6 +5190,11 @@
     transition:
       opacity var(--dur-fast) var(--ease-out),
       visibility 0s linear 0ms;
+  }
+
+  .onboarding-step-btn,
+  .onboarding-controls-disabled {
+    transition: none;
   }
 }
 

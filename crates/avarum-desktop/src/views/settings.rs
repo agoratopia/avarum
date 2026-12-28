@@ -25,6 +25,7 @@ use crate::notifications::{NotificationBus, NotificationPreviewOverrides};
 use crate::remnant_ocr::ScanRegionFraction;
 pub use crate::routes::SettingsTab;
 use crate::routes::{SavedConnectionDraft, ViewMemoryHandle};
+use crate::ui::config_controls::{ClientLogPathField, HotkeyRecorderField, HudCornerPicker};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::copy_to_clipboard;
 use crate::ui::primitives::{
@@ -445,6 +446,7 @@ pub fn SettingsView(
     #[props(default = None)] on_tab_change: Option<EventHandler<SettingsTab>>,
     #[props(default = None)] on_reconnect_sse: Option<EventHandler<()>>,
     #[props(default = None)] on_open_regex: Option<EventHandler<()>>,
+    #[props(default = None)] on_open_onboarding: Option<EventHandler<()>>,
     onsave: EventHandler<AppConfig>,
     onsave_price_check: EventHandler<PriceCheckConfig>,
     onsave_notifications: EventHandler<NotificationConfig>,
@@ -546,7 +548,6 @@ pub fn SettingsView(
     let mut poe2_log_error = use_signal(|| Option::<String>::None);
 
     let recording_field = use_signal(|| Option::<RecordingField>::None);
-    let mut skip_blur_field = use_signal(|| Option::<RecordingField>::None);
     let mut hotkey_error = use_signal(|| Option::<String>::None);
     let mut hideout_hotkey_error = use_signal(|| Option::<String>::None);
     let mut tolerance_error = use_signal(|| Option::<String>::None);
@@ -673,11 +674,7 @@ pub fn SettingsView(
 
     let set_recording = move |next: Option<RecordingField>, revert_prev: bool| {
         let mut rec = recording_field;
-        let mut skip = skip_blur_field;
         let prev = *rec.peek();
-        if prev.is_some() && next.is_some() && prev != next {
-            skip.set(prev);
-        }
         if revert_prev
             && let Some(prev_field) = prev
             && next != Some(prev_field)
@@ -1203,8 +1200,19 @@ pub fn SettingsView(
             // Sticky header & horizontal tab bar
             div { class: "shrink-0 border-b border-line bg-canvas px-6 pt-5",
                 div { class: "mx-auto max-w-[980px] space-y-2.5",
-                    h1 { class: "title-page",
-                        "Settings"
+                    div { class: "flex flex-wrap items-center justify-between gap-3",
+                        h1 { class: "title-page",
+                            "Settings"
+                        }
+                        if let Some(open_wizard) = on_open_onboarding {
+                            button {
+                                id: "settings-run-setup-wizard",
+                                r#type: "button",
+                                class: "btn-ghost btn-sm",
+                                onclick: move |_| open_wizard.call(()),
+                                "Run Setup Wizard"
+                            }
+                        }
                     }
                     div {
                         class: "settings-tablist -mb-px flex items-center gap-1 overflow-x-auto",
@@ -1582,20 +1590,6 @@ pub fn SettingsView(
                                         let log_summary = client_log_state.status_summary();
                                         let poe2_st = client_log_state.for_game(Game::Poe2).clone();
                                         let poe1_st = client_log_state.for_game(Game::Poe1).clone();
-                                        let poe2_placeholder = poe2_st
-                                            .resolved_path
-                                            .as_ref()
-                                            .map_or_else(
-                                                || "Auto-detect LatestClient.txt".to_owned(),
-                                                |p| p.display().to_string(),
-                                            );
-                                        let poe1_placeholder = poe1_st
-                                            .resolved_path
-                                            .as_ref()
-                                            .map_or_else(
-                                                || "Auto-detect Client.txt".to_owned(),
-                                                |p| p.display().to_string(),
-                                            );
                                         rsx! {
                                             div { id: "settings-client-log-card", class: "panel-card overflow-hidden",
                                                 div { class: "flex items-center justify-between gap-3 border-b border-line px-4 py-3",
@@ -1649,152 +1643,58 @@ pub fn SettingsView(
                                                 }
 
                                                 div { class: "space-y-3 border-t border-line px-4 py-3",
-                                                    div { class: "space-y-1",
-                                                        div { class: "flex items-center justify-between gap-2",
-                                                            label {
-                                                                r#for: "settings-client-log-poe2",
-                                                                class: "label-sc shrink-0",
-                                                                title: "Optional path override for PoE 2 LatestClient.txt (leave blank to auto-detect)",
-                                                                "PoE 2 Log"
-                                                            }
-                                                            if let Some(err) = poe2_log_error() {
-                                                                span {
-                                                                    class: "min-w-0 truncate text-xs text-danger-text",
-                                                                    title: "{err}",
-                                                                    "{err}"
-                                                                }
-                                                            } else if log_enabled {
-                                                                if let Some(ref err) = poe2_st.error {
-                                                                    span {
-                                                                        class: "min-w-0 truncate text-xs text-danger-text",
-                                                                        title: "{err}",
-                                                                        "{err}"
-                                                                    }
-                                                                } else if let Some(ref p) = poe2_st.resolved_path {
-                                                                    span {
-                                                                        class: "text-xs text-profit",
-                                                                        title: "{p.display()}",
-                                                                        "Watching"
-                                                                    }
-                                                                } else {
-                                                                    span {
-                                                                        class: "text-xs text-muted",
-                                                                        title: "No standard PoE 2 LatestClient.txt found; enter path manually",
-                                                                        "Not found"
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        div { class: "flex items-center gap-2",
-                                                            input {
-                                                                id: "settings-client-log-poe2",
-                                                                r#type: "text",
-                                                                class: "field flex-1 font-mono text-xs",
-                                                                disabled: !log_enabled,
-                                                                placeholder: "{poe2_placeholder}",
-                                                                value: "{poe2_log_draft}",
-                                                                oninput: move |ev| {
-                                                                    poe2_log_error.set(None);
-                                                                    poe2_log_draft.set(ev.value());
-                                                                },
-                                                                onblur: move |_| {
-                                                                    commit_log_override(Game::Poe2, poe2_log_draft, poe2_log_error);
-                                                                },
-                                                                onkeydown: move |ev| {
-                                                                    if ev.key() == Key::Enter {
-                                                                        ev.prevent_default();
-                                                                        commit_log_override(Game::Poe2, poe2_log_draft, poe2_log_error);
-                                                                    }
-                                                                },
-                                                            }
-                                                            if !poe2_log_draft().trim().is_empty() {
-                                                                button {
-                                                                    r#type: "button",
-                                                                    class: "btn-ghost btn-sm shrink-0",
-                                                                    disabled: !log_enabled,
-                                                                    onclick: move |_| {
-                                                                        poe2_log_error.set(None);
-                                                                        poe2_log_draft.set(String::new());
-                                                                        commit_client_log(&|c| c.set_path_override(Game::Poe2, ""));
-                                                                    },
-                                                                    "Auto"
-                                                                }
-                                                            }
-                                                        }
+                                                    ClientLogPathField {
+                                                        id: "settings-client-log-poe2".to_owned(),
+                                                        label: "PoE 2 Log".to_owned(),
+                                                        label_title: "Optional path override for PoE 2 LatestClient.txt (leave blank to auto-detect)".to_owned(),
+                                                        default_placeholder: "Auto-detect LatestClient.txt".to_owned(),
+                                                        not_found_title: "No standard PoE 2 LatestClient.txt found; enter path manually".to_owned(),
+                                                        disabled: !log_enabled,
+                                                        draft: poe2_log_draft(),
+                                                        detected_path: poe2_st.resolved_path.clone(),
+                                                        watcher_error: poe2_st.error.clone(),
+                                                        validation_error: poe2_log_error(),
+                                                        show_status: log_enabled,
+                                                        detected_status_label: "Watching".to_owned(),
+                                                        on_input: move |val| {
+                                                            poe2_log_error.set(None);
+                                                            poe2_log_draft.set(val);
+                                                        },
+                                                        on_commit: move |()| {
+                                                            commit_log_override(Game::Poe2, poe2_log_draft, poe2_log_error);
+                                                        },
+                                                        on_reset_auto: move |()| {
+                                                            poe2_log_error.set(None);
+                                                            poe2_log_draft.set(String::new());
+                                                            commit_client_log(&|c| c.set_path_override(Game::Poe2, ""));
+                                                        },
                                                     }
 
-                                                    div { class: "space-y-1",
-                                                        div { class: "flex items-center justify-between gap-2",
-                                                            label {
-                                                                r#for: "settings-client-log-poe1",
-                                                                class: "label-sc shrink-0",
-                                                                title: "Optional path override for PoE 1 Client.txt (leave blank to auto-detect)",
-                                                                "PoE 1 Log"
-                                                            }
-                                                            if let Some(err) = poe1_log_error() {
-                                                                span {
-                                                                    class: "min-w-0 truncate text-xs text-danger-text",
-                                                                    title: "{err}",
-                                                                    "{err}"
-                                                                }
-                                                            } else if log_enabled {
-                                                                if let Some(ref err) = poe1_st.error {
-                                                                    span {
-                                                                        class: "min-w-0 truncate text-xs text-danger-text",
-                                                                        title: "{err}",
-                                                                        "{err}"
-                                                                    }
-                                                                } else if let Some(ref p) = poe1_st.resolved_path {
-                                                                    span {
-                                                                        class: "text-xs text-profit",
-                                                                        title: "{p.display()}",
-                                                                        "Watching"
-                                                                    }
-                                                                } else {
-                                                                    span {
-                                                                        class: "text-xs text-muted",
-                                                                        title: "No standard PoE 1 Client.txt found; enter path manually",
-                                                                        "Not found"
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        div { class: "flex items-center gap-2",
-                                                            input {
-                                                                id: "settings-client-log-poe1",
-                                                                r#type: "text",
-                                                                class: "field flex-1 font-mono text-xs",
-                                                                disabled: !log_enabled,
-                                                                placeholder: "{poe1_placeholder}",
-                                                                value: "{poe1_log_draft}",
-                                                                oninput: move |ev| {
-                                                                    poe1_log_error.set(None);
-                                                                    poe1_log_draft.set(ev.value());
-                                                                },
-                                                                onblur: move |_| {
-                                                                    commit_log_override(Game::Poe1, poe1_log_draft, poe1_log_error);
-                                                                },
-                                                                onkeydown: move |ev| {
-                                                                    if ev.key() == Key::Enter {
-                                                                        ev.prevent_default();
-                                                                        commit_log_override(Game::Poe1, poe1_log_draft, poe1_log_error);
-                                                                    }
-                                                                },
-                                                            }
-                                                            if !poe1_log_draft().trim().is_empty() {
-                                                                button {
-                                                                    r#type: "button",
-                                                                    class: "btn-ghost btn-sm shrink-0",
-                                                                    disabled: !log_enabled,
-                                                                    onclick: move |_| {
-                                                                        poe1_log_error.set(None);
-                                                                        poe1_log_draft.set(String::new());
-                                                                        commit_client_log(&|c| c.set_path_override(Game::Poe1, ""));
-                                                                    },
-                                                                    "Auto"
-                                                                }
-                                                            }
-                                                        }
+                                                    ClientLogPathField {
+                                                        id: "settings-client-log-poe1".to_owned(),
+                                                        label: "PoE 1 Log".to_owned(),
+                                                        label_title: "Optional path override for PoE 1 Client.txt (leave blank to auto-detect)".to_owned(),
+                                                        default_placeholder: "Auto-detect Client.txt".to_owned(),
+                                                        not_found_title: "No standard PoE 1 Client.txt found; enter path manually".to_owned(),
+                                                        disabled: !log_enabled,
+                                                        draft: poe1_log_draft(),
+                                                        detected_path: poe1_st.resolved_path.clone(),
+                                                        watcher_error: poe1_st.error.clone(),
+                                                        validation_error: poe1_log_error(),
+                                                        show_status: log_enabled,
+                                                        detected_status_label: "Watching".to_owned(),
+                                                        on_input: move |val| {
+                                                            poe1_log_error.set(None);
+                                                            poe1_log_draft.set(val);
+                                                        },
+                                                        on_commit: move |()| {
+                                                            commit_log_override(Game::Poe1, poe1_log_draft, poe1_log_error);
+                                                        },
+                                                        on_reset_auto: move |()| {
+                                                            poe1_log_error.set(None);
+                                                            poe1_log_draft.set(String::new());
+                                                            commit_client_log(&|c| c.set_path_override(Game::Poe1, ""));
+                                                        },
                                                     }
                                                 }
                                             }
@@ -1883,249 +1783,69 @@ pub fn SettingsView(
                                             }
                                         }
 
-                                        // Price Check Hotkey row
-                                        div { class: "border-b border-hairline-row",
-                                            div { class: "settings-row border-b-0",
-                                                label {
-                                                    r#for: "settings-pc-hotkey",
-                                                    class: "font-nums text-[13px] text-value",
-                                                    "Price Check Hotkey"
+                                        HotkeyRecorderField {
+                                            id: "settings-pc-hotkey".to_owned(),
+                                            label: "Price Check Hotkey".to_owned(),
+                                            value: pc_hotkey(),
+                                            saved_value: pc_saved().hotkey,
+                                            placeholder: "Ctrl+D".to_owned(),
+                                            recording: recording_pc,
+                                            any_recording: recording_field().is_some(),
+                                            error: hotkey_error(),
+                                            on_input: move |val| {
+                                                pc_hotkey.set(val);
+                                                hotkey_error.set(None);
+                                            },
+                                            on_commit: move |raw: String| commit_pc_hotkey_chord(&raw),
+                                            on_revert: move |()| revert_hotkey_draft(RecordingField::PriceCheck),
+                                            on_toggle_record: move |start: bool| {
+                                                let next = start.then_some(RecordingField::PriceCheck);
+                                                set_recording(next, true);
+                                                hotkey_error.set(None);
+                                            },
+                                            on_cancel_record: move |()| {
+                                                if *recording_field.peek()
+                                                    == Some(RecordingField::PriceCheck)
+                                                {
+                                                    set_recording(None, true);
                                                 }
-                                                div { class: "flex items-center gap-2",
-                                                    input {
-                                                        id: "settings-pc-hotkey",
-                                                        r#type: "text",
-                                                        class: if hotkey_error().is_some() {
-                                                            "field field-error w-[136px] text-center font-mono text-sm"
-                                                        } else if recording_pc {
-                                                            "field border-bronze-hi bg-open w-[136px] text-center font-mono text-sm"
-                                                        } else {
-                                                            "field w-[136px] text-center font-mono text-sm"
-                                                        },
-                                                        aria_invalid: hotkey_error().is_some().to_string(),
-                                                        aria_describedby: if hotkey_error().is_some() { Some("settings-pc-hotkey-err") } else { None },
-                                                        readonly: recording_pc,
-                                                        placeholder: if recording_pc { "Press chord…" } else { "Ctrl+D" },
-                                                        value: if recording_pc { String::new() } else { pc_hotkey() },
-                                                        oninput: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::PriceCheck) {
-                                                                skip_blur_field.set(None);
-                                                                pc_hotkey.set(ev.value());
-                                                                hotkey_error.set(None);
-                                                            }
-                                                        },
-                                                        onblur: move |_| {
-                                                            if *skip_blur_field.peek() == Some(RecordingField::PriceCheck) {
-                                                                skip_blur_field.set(None);
-                                                                return;
-                                                            }
-                                                            if *recording_field.peek() == Some(RecordingField::PriceCheck) {
-                                                                set_recording(None, true);
-                                                            } else {
-                                                                let raw = pc_hotkey.peek().clone();
-                                                                commit_pc_hotkey_chord(&raw);
-                                                            }
-                                                        },
-                                                        onkeydown: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::PriceCheck) {
-                                                                if ev.key() == Key::Enter {
-                                                                    ev.prevent_default();
-                                                                    let raw = pc_hotkey.peek().clone();
-                                                                    commit_pc_hotkey_chord(&raw);
-                                                                } else if ev.key() == Key::Escape
-                                                                    && (pc_hotkey.peek().as_str() != pc_saved.peek().hotkey.as_str()
-                                                                        || hotkey_error.peek().is_some())
-                                                                {
-                                                                    ev.prevent_default();
-                                                                    ev.stop_propagation();
-                                                                    revert_hotkey_draft(RecordingField::PriceCheck);
-                                                                }
-                                                                return;
-                                                            }
-                                                            if ev.key() == Key::Tab {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            ev.prevent_default();
-                                                            ev.stop_propagation();
-                                                            if ev.key() == Key::Escape {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            match classify_recorded_hotkey(ev.modifiers(), ev.code()) {
-                                                                Ok(Some(chord)) => {
-                                                                    set_recording(None, false);
-                                                                    commit_pc_hotkey_chord(&chord);
-                                                                }
-                                                                Ok(None) => {}
-                                                                Err(err) => {
-                                                                    hotkey_error.set(Some(err));
-                                                                }
-                                                            }
-                                                        },
-                                                    }
-                                                    button {
-                                                        r#type: "button",
-                                                        class: if recording_pc {
-                                                            "btn-bronze btn-sm shrink-0"
-                                                        } else {
-                                                            "btn-ghost btn-sm shrink-0"
-                                                        },
-                                                        aria_pressed: recording_pc.to_string(),
-                                                        title: "Record hotkey chord (Esc to cancel)",
-                                                        onmousedown: move |ev| {
-                                                            if recording_field.peek().is_some() {
-                                                                ev.prevent_default();
-                                                            }
-                                                        },
-                                                        onclick: move |_| {
-                                                            let next = (*recording_field.peek() != Some(RecordingField::PriceCheck))
-                                                                .then_some(RecordingField::PriceCheck);
-                                                            set_recording(next, true);
-                                                            hotkey_error.set(None);
-                                                            if next.is_some() {
-                                                                let _ = document::eval(
-                                                                    "document.getElementById('settings-pc-hotkey')?.focus();",
-                                                                );
-                                                            }
-                                                        },
-                                                        if recording_pc { "Cancel" } else { "Record" }
-                                                    }
-                                                }
-                                            }
-                                            FieldErrorBanner {
-                                                id: Some("settings-pc-hotkey-err".to_owned()),
-                                                error: hotkey_error(),
-                                                wrapper_class: Some("px-4 pb-2.5".to_owned()),
-                                            }
+                                            },
+                                            on_record_error: move |err| hotkey_error.set(Some(err)),
                                         }
 
-                                        // Hideout Hotkey row
-                                        div { class: "border-b border-hairline-row",
-                                            div { class: "settings-row border-b-0",
-                                                label {
-                                                    r#for: "settings-hideout-hotkey",
-                                                    class: "font-nums text-[13px] text-value",
-                                                    title: "Send /hideout in Path of Exile (leave blank to disable)",
-                                                    "Hideout Hotkey"
+                                        HotkeyRecorderField {
+                                            id: "settings-hideout-hotkey".to_owned(),
+                                            label: "Hideout Hotkey".to_owned(),
+                                            title: Some("Send /hideout in Path of Exile (leave blank to disable)".to_owned()),
+                                            value: pc_hideout_hotkey(),
+                                            saved_value: pc_saved().hideout_hotkey,
+                                            placeholder: "Off".to_owned(),
+                                            recording: recording_hideout,
+                                            any_recording: recording_field().is_some(),
+                                            allow_clear: true,
+                                            clear_title: Some("Disable hideout hotkey".to_owned()),
+                                            record_title: Some("Record hideout hotkey chord (Esc to cancel)".to_owned()),
+                                            error: hideout_hotkey_error(),
+                                            on_input: move |val| {
+                                                pc_hideout_hotkey.set(val);
+                                                hideout_hotkey_error.set(None);
+                                            },
+                                            on_commit: move |raw: String| commit_hideout_hotkey_chord(&raw),
+                                            on_revert: move |()| revert_hotkey_draft(RecordingField::Hideout),
+                                            on_toggle_record: move |start: bool| {
+                                                let next = start.then_some(RecordingField::Hideout);
+                                                set_recording(next, true);
+                                                hideout_hotkey_error.set(None);
+                                            },
+                                            on_cancel_record: move |()| {
+                                                if *recording_field.peek()
+                                                    == Some(RecordingField::Hideout)
+                                                {
+                                                    set_recording(None, true);
                                                 }
-                                                div { class: "flex items-center gap-2",
-                                                    input {
-                                                        id: "settings-hideout-hotkey",
-                                                        r#type: "text",
-                                                        class: if hideout_hotkey_error().is_some() {
-                                                            "field field-error w-[136px] text-center font-mono text-sm"
-                                                        } else if recording_hideout {
-                                                            "field border-bronze-hi bg-open w-[136px] text-center font-mono text-sm"
-                                                        } else {
-                                                            "field w-[136px] text-center font-mono text-sm"
-                                                        },
-                                                        aria_invalid: hideout_hotkey_error().is_some().to_string(),
-                                                        aria_describedby: if hideout_hotkey_error().is_some() { Some("settings-hideout-hotkey-err") } else { None },
-                                                        readonly: recording_hideout,
-                                                        placeholder: if recording_hideout { "Press chord…" } else { "Off" },
-                                                        value: if recording_hideout { String::new() } else { pc_hideout_hotkey() },
-                                                        oninput: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::Hideout) {
-                                                                skip_blur_field.set(None);
-                                                                pc_hideout_hotkey.set(ev.value());
-                                                                hideout_hotkey_error.set(None);
-                                                            }
-                                                        },
-                                                        onblur: move |_| {
-                                                            if *skip_blur_field.peek() == Some(RecordingField::Hideout) {
-                                                                skip_blur_field.set(None);
-                                                                return;
-                                                            }
-                                                            if *recording_field.peek() == Some(RecordingField::Hideout) {
-                                                                set_recording(None, true);
-                                                            } else {
-                                                                let raw = pc_hideout_hotkey.peek().clone();
-                                                                commit_hideout_hotkey_chord(&raw);
-                                                            }
-                                                        },
-                                                        onkeydown: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::Hideout) {
-                                                                if ev.key() == Key::Enter {
-                                                                    ev.prevent_default();
-                                                                    let raw = pc_hideout_hotkey.peek().clone();
-                                                                    commit_hideout_hotkey_chord(&raw);
-                                                                } else if ev.key() == Key::Escape
-                                                                    && (pc_hideout_hotkey.peek().as_str()
-                                                                        != pc_saved.peek().hideout_hotkey.as_str()
-                                                                        || hideout_hotkey_error.peek().is_some())
-                                                                {
-                                                                    ev.prevent_default();
-                                                                    ev.stop_propagation();
-                                                                    revert_hotkey_draft(RecordingField::Hideout);
-                                                                }
-                                                                return;
-                                                            }
-                                                            if ev.key() == Key::Tab {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            ev.prevent_default();
-                                                            ev.stop_propagation();
-                                                            if ev.key() == Key::Escape {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            match classify_recorded_hotkey(ev.modifiers(), ev.code()) {
-                                                                Ok(Some(chord)) => {
-                                                                    set_recording(None, false);
-                                                                    commit_hideout_hotkey_chord(&chord);
-                                                                }
-                                                                Ok(None) => {}
-                                                                Err(err) => {
-                                                                    hideout_hotkey_error.set(Some(err));
-                                                                }
-                                                            }
-                                                        },
-                                                    }
-                                                    button {
-                                                        r#type: "button",
-                                                        class: if recording_hideout {
-                                                            "btn-bronze btn-sm shrink-0"
-                                                        } else {
-                                                            "btn-ghost btn-sm shrink-0"
-                                                        },
-                                                        aria_pressed: recording_hideout.to_string(),
-                                                        title: "Record hideout hotkey chord (Esc to cancel)",
-                                                        onmousedown: move |ev| {
-                                                            if recording_field.peek().is_some() {
-                                                                ev.prevent_default();
-                                                            }
-                                                        },
-                                                        onclick: move |_| {
-                                                            let next = (*recording_field.peek() != Some(RecordingField::Hideout))
-                                                                .then_some(RecordingField::Hideout);
-                                                            set_recording(next, true);
-                                                            hideout_hotkey_error.set(None);
-                                                            if next.is_some() {
-                                                                let _ = document::eval(
-                                                                    "document.getElementById('settings-hideout-hotkey')?.focus();",
-                                                                );
-                                                            }
-                                                        },
-                                                        if recording_hideout { "Cancel" } else { "Record" }
-                                                    }
-                                                    if !recording_hideout && !pc_hideout_hotkey().trim().is_empty() {
-                                                        button {
-                                                            r#type: "button",
-                                                            class: "btn-ghost btn-sm shrink-0",
-                                                            title: "Disable hideout hotkey",
-                                                            onclick: move |_| commit_hideout_hotkey_chord(""),
-                                                            "Clear"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            FieldErrorBanner {
-                                                id: Some("settings-hideout-hotkey-err".to_owned()),
-                                                error: hideout_hotkey_error(),
-                                                wrapper_class: Some("px-4 pb-2.5".to_owned()),
-                                            }
+                                            },
+                                            on_record_error: move |err| hideout_hotkey_error.set(Some(err)),
+                                            on_clear: Some(EventHandler::new(move |()| commit_hideout_hotkey_chord(""))),
                                         }
 
                                         // Placement row
@@ -2289,122 +2009,36 @@ pub fn SettingsView(
                                             }
                                         }
 
-                                        // Remnant Hotkey row
-                                        div { class: "border-b border-hairline-row",
-                                            div { class: "settings-row border-b-0",
-                                                label {
-                                                    r#for: "settings-remnant-hotkey",
-                                                    class: "font-nums text-[13px] text-value",
-                                                    title: "Capture and rank open PoE 2 Remnant rewards via Windows OCR",
-                                                    "Remnant Hotkey"
+                                        HotkeyRecorderField {
+                                            id: "settings-remnant-hotkey".to_owned(),
+                                            label: "Remnant Hotkey".to_owned(),
+                                            title: Some("Capture and rank open PoE 2 Remnant rewards via Windows OCR".to_owned()),
+                                            value: rem_hotkey(),
+                                            saved_value: rem_saved().hotkey,
+                                            placeholder: "Alt+R".to_owned(),
+                                            recording: recording_remnant,
+                                            any_recording: recording_field().is_some(),
+                                            record_title: Some("Record Remnant hotkey chord (Esc to cancel)".to_owned()),
+                                            error: rem_hotkey_error(),
+                                            on_input: move |val| {
+                                                rem_hotkey.set(val);
+                                                rem_hotkey_error.set(None);
+                                            },
+                                            on_commit: move |raw: String| commit_rem_hotkey_chord(&raw),
+                                            on_revert: move |()| revert_hotkey_draft(RecordingField::Remnant),
+                                            on_toggle_record: move |start: bool| {
+                                                let next = start.then_some(RecordingField::Remnant);
+                                                set_recording(next, true);
+                                                rem_hotkey_error.set(None);
+                                            },
+                                            on_cancel_record: move |()| {
+                                                if *recording_field.peek()
+                                                    == Some(RecordingField::Remnant)
+                                                {
+                                                    set_recording(None, true);
                                                 }
-                                                div { class: "flex items-center gap-2",
-                                                    input {
-                                                        id: "settings-remnant-hotkey",
-                                                        r#type: "text",
-                                                        class: if rem_hotkey_error().is_some() {
-                                                            "field field-error w-[136px] text-center font-mono text-sm"
-                                                        } else if recording_remnant {
-                                                            "field border-bronze-hi bg-open w-[136px] text-center font-mono text-sm"
-                                                        } else {
-                                                            "field w-[136px] text-center font-mono text-sm"
-                                                        },
-                                                        aria_invalid: rem_hotkey_error().is_some().to_string(),
-                                                        aria_describedby: if rem_hotkey_error().is_some() { Some("settings-remnant-hotkey-err") } else { None },
-                                                        readonly: recording_remnant,
-                                                        placeholder: if recording_remnant { "Press chord…" } else { "Alt+R" },
-                                                        value: if recording_remnant { String::new() } else { rem_hotkey() },
-                                                        oninput: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::Remnant) {
-                                                                skip_blur_field.set(None);
-                                                                rem_hotkey.set(ev.value());
-                                                                rem_hotkey_error.set(None);
-                                                            }
-                                                        },
-                                                        onblur: move |_| {
-                                                            if *skip_blur_field.peek() == Some(RecordingField::Remnant) {
-                                                                skip_blur_field.set(None);
-                                                                return;
-                                                            }
-                                                            if *recording_field.peek() == Some(RecordingField::Remnant) {
-                                                                set_recording(None, true);
-                                                            } else {
-                                                                let raw = rem_hotkey.peek().clone();
-                                                                commit_rem_hotkey_chord(&raw);
-                                                            }
-                                                        },
-                                                        onkeydown: move |ev| {
-                                                            if *recording_field.peek() != Some(RecordingField::Remnant) {
-                                                                if ev.key() == Key::Enter {
-                                                                    ev.prevent_default();
-                                                                    let raw = rem_hotkey.peek().clone();
-                                                                    commit_rem_hotkey_chord(&raw);
-                                                                } else if ev.key() == Key::Escape
-                                                                    && (rem_hotkey.peek().as_str() != rem_saved.peek().hotkey.as_str()
-                                                                        || rem_hotkey_error.peek().is_some())
-                                                                {
-                                                                    ev.prevent_default();
-                                                                    ev.stop_propagation();
-                                                                    revert_hotkey_draft(RecordingField::Remnant);
-                                                                }
-                                                                return;
-                                                            }
-                                                            if ev.key() == Key::Tab {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            ev.prevent_default();
-                                                            ev.stop_propagation();
-                                                            if ev.key() == Key::Escape {
-                                                                set_recording(None, true);
-                                                                return;
-                                                            }
-                                                            match classify_recorded_hotkey(ev.modifiers(), ev.code()) {
-                                                                Ok(Some(chord)) => {
-                                                                    set_recording(None, false);
-                                                                    commit_rem_hotkey_chord(&chord);
-                                                                }
-                                                                Ok(None) => {}
-                                                                Err(err) => {
-                                                                    rem_hotkey_error.set(Some(err));
-                                                                }
-                                                            }
-                                                        },
-                                                    }
-                                                    button {
-                                                        r#type: "button",
-                                                        class: if recording_remnant {
-                                                            "btn-bronze btn-sm shrink-0"
-                                                        } else {
-                                                            "btn-ghost btn-sm shrink-0"
-                                                        },
-                                                        aria_pressed: recording_remnant.to_string(),
-                                                        title: "Record Remnant hotkey chord (Esc to cancel)",
-                                                        onmousedown: move |ev| {
-                                                            if recording_field.peek().is_some() {
-                                                                ev.prevent_default();
-                                                            }
-                                                        },
-                                                        onclick: move |_| {
-                                                            let next = (*recording_field.peek() != Some(RecordingField::Remnant))
-                                                                .then_some(RecordingField::Remnant);
-                                                            set_recording(next, true);
-                                                            rem_hotkey_error.set(None);
-                                                            if next.is_some() {
-                                                                let _ = document::eval(
-                                                                    "document.getElementById('settings-remnant-hotkey')?.focus();",
-                                                                );
-                                                            }
-                                                        },
-                                                        if recording_remnant { "Cancel" } else { "Record" }
-                                                    }
-                                                }
-                                            }
-                                            FieldErrorBanner {
-                                                id: Some("settings-remnant-hotkey-err".to_owned()),
-                                                error: rem_hotkey_error(),
-                                                wrapper_class: Some("px-4 pb-2.5".to_owned()),
-                                            }
+                                            },
+                                            on_record_error: move |err| rem_hotkey_error.set(Some(err)),
                                         }
 
                                         // Custom Scan Region row
@@ -3607,44 +3241,13 @@ pub fn SettingsView(
                                                 }
                                             }
                                         }
-                                        div {
-                                            class: "hud-monitor",
-                                            role: "group",
-                                            aria_label: "HUD screen position",
-                                            for (idx, slot) in HudCorner::GRID_SLOTS.into_iter().enumerate() {
-                                                if let Some(corner) = slot {
-                                                    button {
-                                                        key: "{idx}",
-                                                        r#type: "button",
-                                                        class: "hud-slot",
-                                                        aria_pressed: (notif_cur.hud_custom_position.is_none() && notif_cur.hud_corner == corner).to_string(),
-                                                        aria_label: "{corner.label()}",
-                                                        title: "{corner.label()}",
-                                                        onclick: move |_| commit_notif(&|n| {
-                                                            n.hud_corner = corner;
-                                                            n.hud_custom_position = None;
-                                                        }),
-                                                        "{hud_corner_short_label(corner)}"
-                                                    }
-                                                } else {
-                                                    div {
-                                                        key: "{idx}",
-                                                        class: "hud-spacer",
-                                                        "aria-hidden": "true",
-                                                        "·"
-                                                    }
-                                                }
-                                            }
-                                            if let Some(ref custom) = notif_cur.hud_custom_position {
-                                                div {
-                                                    class: "hud-custom-layer",
-                                                    "aria-hidden": "true",
-                                                    style: "{hud_custom_marker_style(custom)}",
-                                                    span { class: "hud-custom-track",
-                                                        span { class: "hud-custom-marker" }
-                                                    }
-                                                }
-                                            }
+                                        HudCornerPicker {
+                                            selected: notif_cur.hud_corner,
+                                            custom_position: notif_cur.hud_custom_position.clone(),
+                                            on_select: move |corner| commit_notif(&|n| {
+                                                n.hud_corner = corner;
+                                                n.hud_custom_position = None;
+                                            }),
                                         }
                                         div { class: "flex items-center gap-2",
                                             button {

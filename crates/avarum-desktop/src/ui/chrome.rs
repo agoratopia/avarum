@@ -288,6 +288,7 @@ pub fn TitleBar(
     #[props(default = false)] notif_dnd: bool,
     #[props(default = None)] on_toggle_notifications: Option<EventHandler<()>>,
     #[props(default = None)] on_close: Option<EventHandler<()>>,
+    #[props(default = false)] onboarding_mode: bool,
 ) -> Element {
     let desktop = use_window();
     let mut last_drag_down = use_signal(|| Option::<(Instant, (f64, f64))>::None);
@@ -314,69 +315,79 @@ pub fn TitleBar(
                 class: "flex h-full shrink-0 items-center gap-1 pl-2 sm:gap-1.5 sm:pl-3",
                 onmousedown: move |ev| ev.stop_propagation(),
 
-                // Mobile drawer toggle (< md)
-                button {
-                    id: "mobile-nav-toggle",
-                    r#type: "button",
-                    class: "titlebar-action md:hidden",
-                    title: if mobile_menu_open { "Close navigation" } else { "Open navigation" },
-                    aria_label: if mobile_menu_open { "Close navigation" } else { "Open navigation" },
-                    aria_expanded: mobile_menu_open.to_string(),
-                    onclick: move |_| on_toggle_sidebar_mobile.call(()),
-                    Glyph { kind: GlyphKind::Menu, size: 14 }
-                }
+                if onboarding_mode {
+                    div { class: "titlebar-brand pointer-events-none",
+                        WordmarkDiamonds {}
+                        span { class: "titlebar-brand-text font-display text-[15px] leading-none tracking-wider",
+                            "Avarum"
+                        }
+                    }
+                } else {
+                    // Mobile drawer toggle (< md)
+                    button {
+                        id: "mobile-nav-toggle",
+                        r#type: "button",
+                        class: "titlebar-action md:hidden",
+                        title: if mobile_menu_open { "Close navigation" } else { "Open navigation" },
+                        aria_label: if mobile_menu_open { "Close navigation" } else { "Open navigation" },
+                        aria_expanded: mobile_menu_open.to_string(),
+                        onclick: move |_| on_toggle_sidebar_mobile.call(()),
+                        Glyph { kind: GlyphKind::Menu, size: 14 }
+                    }
 
-                // Desktop sidebar collapse toggle (>= md)
-                button {
-                    r#type: "button",
-                    class: "titlebar-action hidden md:inline-flex",
-                    title: if collapsed { "Expand sidebar" } else { "Collapse sidebar" },
-                    aria_label: if collapsed { "Expand sidebar" } else { "Collapse sidebar" },
-                    aria_expanded: (!collapsed).to_string(),
-                    onclick: move |_| on_toggle_sidebar_desktop.call(()),
-                    Glyph { kind: GlyphKind::Menu, size: 14 }
-                }
-
-                // Back / Forward tool history navigation
-                div {
-                    class: "flex items-center gap-0.5",
-                    role: "group",
-                    aria_label: "Navigation history",
+                    // Desktop sidebar collapse toggle (>= md)
                     button {
                         r#type: "button",
-                        class: "titlebar-action",
-                        disabled: !can_back,
-                        title: "Back (Alt+Left)",
-                        aria_label: "Back",
-                        onclick: move |_| on_back.call(()),
-                        Glyph { kind: GlyphKind::ChevronLeft, size: 14 }
+                        class: "titlebar-action hidden md:inline-flex",
+                        title: if collapsed { "Expand sidebar" } else { "Collapse sidebar" },
+                        aria_label: if collapsed { "Expand sidebar" } else { "Collapse sidebar" },
+                        aria_expanded: (!collapsed).to_string(),
+                        onclick: move |_| on_toggle_sidebar_desktop.call(()),
+                        Glyph { kind: GlyphKind::Menu, size: 14 }
                     }
+
+                    // Back / Forward tool history navigation
+                    div {
+                        class: "flex items-center gap-0.5",
+                        role: "group",
+                        aria_label: "Navigation history",
+                        button {
+                            r#type: "button",
+                            class: "titlebar-action",
+                            disabled: !can_back,
+                            title: "Back (Alt+Left)",
+                            aria_label: "Back",
+                            onclick: move |_| on_back.call(()),
+                            Glyph { kind: GlyphKind::ChevronLeft, size: 14 }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "titlebar-action",
+                            disabled: !can_forward,
+                            title: "Forward (Alt+Right)",
+                            aria_label: "Forward",
+                            onclick: move |_| on_forward.call(()),
+                            Glyph { kind: GlyphKind::ChevronRight, size: 14 }
+                        }
+                    }
+
+                    // Wordmark (home -> Invest; shows emblem-only at md 768-1023px so TitleBar never clips)
                     button {
                         r#type: "button",
-                        class: "titlebar-action",
-                        disabled: !can_forward,
-                        title: "Forward (Alt+Right)",
-                        aria_label: "Forward",
-                        onclick: move |_| on_forward.call(()),
-                        Glyph { kind: GlyphKind::ChevronRight, size: 14 }
-                    }
-                }
-
-                // Wordmark (home -> Invest; shows emblem-only at md 768-1023px so TitleBar never clips)
-                button {
-                    r#type: "button",
-                    class: "titlebar-brand",
-                    title: "Avarum — Invest",
-                    aria_label: "Go to Invest",
-                    onclick: move |_| on_home.call(()),
-                    WordmarkDiamonds {}
-                    span { class: "titlebar-brand-text hidden font-display text-[15px] leading-none tracking-wider sm:inline md:hidden lg:inline",
-                        "Avarum"
+                        class: "titlebar-brand",
+                        title: "Avarum — Invest",
+                        aria_label: "Go to Invest",
+                        onclick: move |_| on_home.call(()),
+                        WordmarkDiamonds {}
+                        span { class: "titlebar-brand-text hidden font-display text-[15px] leading-none tracking-wider sm:inline md:hidden lg:inline",
+                            "Avarum"
+                        }
                     }
                 }
             }
 
             // Interactive desktop global context (>= md): Game switcher + League picker
+            if !onboarding_mode {
             div {
                 class: "hidden h-full shrink-0 items-center gap-2 pl-2 md:flex",
                 onmousedown: move |ev| ev.stop_propagation(),
@@ -450,6 +461,7 @@ pub fn TitleBar(
                     }
                 }
             }
+            }
 
             // Center drag region + quiet read-only context below md (< 768px)
             div {
@@ -470,15 +482,17 @@ pub fn TitleBar(
                     }
                 },
 
-                div {
-                    class: "pointer-events-none hidden min-w-0 flex-1 items-center gap-2 min-[480px]:flex md:hidden",
-                    span { class: "h-3.5 w-px shrink-0 bg-line-strong", "aria-hidden": "true" }
-                    span { class: "label-sc shrink-0",
-                        "{game.label()}"
-                    }
-                    if let Some(ref lg) = league {
-                        span { class: "shrink-0 text-faint", "aria-hidden": "true", "·" }
-                        span { class: "nums truncate text-xs text-body", "{lg}" }
+                if !onboarding_mode {
+                    div {
+                        class: "pointer-events-none hidden min-w-0 flex-1 items-center gap-2 min-[480px]:flex md:hidden",
+                        span { class: "h-3.5 w-px shrink-0 bg-line-strong", "aria-hidden": "true" }
+                        span { class: "label-sc shrink-0",
+                            "{game.label()}"
+                        }
+                        if let Some(ref lg) = league {
+                            span { class: "shrink-0 text-faint", "aria-hidden": "true", "·" }
+                            span { class: "nums truncate text-xs text-body", "{lg}" }
+                        }
                     }
                 }
             }
@@ -488,6 +502,7 @@ pub fn TitleBar(
                 class: "flex h-full shrink-0 items-center",
                 onmousedown: move |ev| ev.stop_propagation(),
 
+                if !onboarding_mode {
                 button {
                     r#type: "button",
                     class: "titlebar-status font-nums mr-0.5 inline-flex px-1.5 sm:mr-1 sm:px-2 {conn_cls} hover:text-value",
@@ -496,8 +511,9 @@ pub fn TitleBar(
                     onclick: move |_| on_open_settings.call(()),
                     "{conn_label}"
                 }
+                }
 
-                if let Some(cb) = on_toggle_quick_switcher {
+                if !onboarding_mode && let Some(cb) = on_toggle_quick_switcher {
                     button {
                         r#type: "button",
                         class: "titlebar-jump mr-1",
@@ -516,7 +532,7 @@ pub fn TitleBar(
                     }
                 }
 
-                if let Some(cb) = on_toggle_notifications {
+                if !onboarding_mode && let Some(cb) = on_toggle_notifications {
                     {
                         let bell_cls = if notif_dnd {
                             "titlebar-action mr-1 text-faint"

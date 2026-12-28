@@ -79,6 +79,8 @@ pub enum QuickSwitcherAction {
     SwitchLeague(String),
     /// Navigate to Price Check and focus a specific local ledger entry.
     FocusPriceEntry(u64),
+    /// Open the step-by-step setup wizard manually.
+    OpenOnboarding,
 }
 
 /// One searchable entry in the quick-switcher index.
@@ -385,6 +387,22 @@ fn append_tool_items(
             keywords: format!("{} {}", tab.key(), settings_tab_keywords(tab)),
         });
     }
+
+    items.push(QuickSwitcherItem {
+        id: "action:setup-wizard".to_owned(),
+        section: QuickSwitcherSection::Tools,
+        title: "Setup Wizard".to_owned(),
+        subtitle: None,
+        meta: Some("Settings".to_owned()),
+        price: None,
+        rarity: None,
+        icon_file: None,
+        starred: false,
+        glyph: tool_glyph(ToolId::Settings),
+        is_current: false,
+        action: QuickSwitcherAction::OpenOnboarding,
+        keywords: "onboarding setup wizard first run configure toggles".to_owned(),
+    });
 }
 
 fn append_game_items(items: &mut Vec<QuickSwitcherItem>, active_game: Game) {
@@ -1821,6 +1839,17 @@ Item Level: 84";
         assert_eq!(
             positions.get(0).map(|i| &i.action),
             Some(&QuickSwitcherAction::OpenInvestTab(InvestTab::Positions))
+        );
+
+        let setup = filter_quick_switcher_items(&index, "setup wizard");
+        assert_eq!(
+            setup.get(0).map(|i| &i.action),
+            Some(&QuickSwitcherAction::OpenOnboarding)
+        );
+        let onboard = filter_quick_switcher_items(&index, "onboarding");
+        assert_eq!(
+            onboard.get(0).map(|i| &i.action),
+            Some(&QuickSwitcherAction::OpenOnboarding)
         );
     }
 }

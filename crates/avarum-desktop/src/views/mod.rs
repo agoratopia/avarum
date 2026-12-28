@@ -24,6 +24,7 @@ pub mod links;
 pub mod loops;
 pub mod merchant;
 pub mod merchant_pane;
+pub mod onboarding;
 pub mod poe2_corruption;
 pub mod price_check;
 pub mod regex_builder;

@@ -113,6 +113,7 @@ use crate::views::invest::InvestView;
 use crate::views::ledger::LedgerView;
 use crate::views::links::LinksView;
 use crate::views::loops::LoopsView;
+use crate::views::onboarding::{OnboardingMode, OnboardingView, pending_onboarding_steps};
 use crate::views::poe2_corruption::Poe2CorruptionView;
 use crate::views::price_check::PriceCheckView;
 use crate::views::regex_builder::RegexBuilderView;
@@ -504,7 +505,15 @@ fn App() -> Element {
 
     let cfg = use_signal(move || initial_cfg);
     let has_cleared_creds = cleared_creds_msg.is_some();
-    let auto_persist_blocked = use_signal(|| load_err.is_some() || has_cleared_creds);
+    let has_startup_recovery = load_err.is_some() || has_cleared_creds;
+    let mut onboarding_mode = use_signal(move || {
+        if has_startup_recovery {
+            return None;
+        }
+        let pending = pending_onboarding_steps(&cfg.peek().onboarding_state());
+        (!pending.is_empty()).then_some(OnboardingMode::FirstRun { steps: pending })
+    });
+    let auto_persist_blocked = use_signal(|| has_startup_recovery);
     let mut active_tool = use_signal(move || start_tool);
     let active_settings_tab = use_signal(|| SettingsTab::Connection);
     let active_invest_tab = use_signal(|| InvestTab::Faustus);
@@ -759,7 +768,7 @@ fn App() -> Element {
             "#,
         );
         while let Ok(true) = eval.recv::<bool>().await {
-            if !*hotkey_recording.peek() {
+            if !*hotkey_recording.peek() && onboarding_mode.peek().is_none() {
                 if !*quick_switcher_open.peek() {
                     sidebar_open_mobile.set(false);
                     notif_drawer_open.set(false);
@@ -2335,7 +2344,8 @@ fn App() -> Element {
                         return;
                     }
                     close_detail_seq.set(close_detail_seq().wrapping_add(1));
-                } else if ev.modifiers().alt()
+                } else if onboarding_mode.peek().is_none()
+                    && ev.modifiers().alt()
                     && !ev.modifiers().ctrl()
                     && !ev.modifiers().shift()
                     && !ev.modifiers().meta()
@@ -2446,8 +2456,75 @@ fn App() -> Element {
                 on_close: Some(EventHandler::new(move |()| {
                     overlay_ctrl.handle_main_close();
                 })),
+                onboarding_mode: onboarding_mode().is_some(),
             }
 
+            if let Some(ob_mode) = onboarding_mode() {
+                OnboardingView {
+                    config: current_cfg.clone(),
+                    mode: ob_mode,
+                    connected: api_client.is_some(),
+                    leagues_loading: leagues_loading(),
+                    leagues: league_list.clone(),
+                    client_log_state: (client_log.state)(),
+                    poe1_filter_status: filter_ctrl.status(Game::Poe1),
+                    poe1_filter_syncing: filter_ctrl.syncing(Game::Poe1),
+                    poe2_filter_status: filter_ctrl.status(Game::Poe2),
+                    poe2_filter_syncing: filter_ctrl.syncing(Game::Poe2),
+                    on_save_config: {
+                        let notif_ob = notif_sender.clone();
+                        move |next| {
+                            let _ = persist_cfg(
+                                config_path,
+                                cfg,
+                                auto_persist_blocked,
+                                &notif_ob,
+                                &next,
+                                false,
+                            );
+                        }
+                    },
+                    on_sync_filter: {
+                        let client_sync = api_client.clone();
+                        let leagues_sync = league_list.clone();
+                        let notif_sync = notif_sender.clone();
+                        move |next_profile: avarum_core::filter_profile::FilterProfile| {
+                            let mut next = cfg.peek().clone();
+                            if next.filter_profile(next_profile.game) != next_profile {
+                                next.set_filter_profile(next_profile.clone());
+                                let _ = persist_cfg(
+                                    config_path,
+                                    cfg,
+                                    auto_persist_blocked,
+                                    &notif_sync,
+                                    &next,
+                                    false,
+                                );
+                            }
+                            filter_ctrl.trigger_sync(
+                                client_sync.clone(),
+                                &leagues_sync,
+                                next_profile,
+                                FilterSyncTrigger::UserEdit,
+                                true,
+                                true,
+                            );
+                        }
+                    },
+                    on_recording_hotkey: move |recording| {
+                        hotkey_recording.set(recording);
+                        let _ = dioxus::document::eval(&format!(
+                            "window.__poeHotkeyRecording = {};",
+                            if recording { "true" } else { "false" }
+                        ));
+                    },
+                    on_finish: move |()| {
+                        hotkey_recording.set(false);
+                        onboarding_mode.set(None);
+                        bump(workspace_focus_seq);
+                    },
+                }
+            } else {
             div { class: "relative flex min-h-0 flex-1 overflow-hidden",
                 if mobile_drawer_mounted {
                     div {
@@ -3278,6 +3355,12 @@ fn App() -> Element {
                                         act.set(next_tab);
                                     },
                                     on_reconnect_sse: move |()| bump(sse_retry_rev),
+                                    on_open_onboarding: Some(EventHandler::new(move |()| {
+                                        quick_switcher_open.set(false);
+                                        notif_drawer_open.set(false);
+                                        sidebar_open_mobile.set(false);
+                                        onboarding_mode.set(Some(OnboardingMode::ManualRerun));
+                                    })),
                                     on_open_regex: move |()| open_tool(ToolId::RegexBuilder),
                                     onsave: {
                                         let notif_save = notif_sender.clone();
@@ -3724,6 +3807,11 @@ fn App() -> Element {
                                 sidebar_open_mobile.set(false);
                                 notif_drawer_open.set(false);
                             }
+                            QuickSwitcherAction::OpenOnboarding => {
+                                sidebar_open_mobile.set(false);
+                                notif_drawer_open.set(false);
+                                onboarding_mode.set(Some(OnboardingMode::ManualRerun));
+                            }
                         }
                     }
                 },
@@ -3743,6 +3831,7 @@ fn App() -> Element {
                     }
                 },
                 on_close: move |()| notif_drawer_open.set(false),
+            }
             }
 
             div {
