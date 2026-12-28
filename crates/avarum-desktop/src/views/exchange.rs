@@ -681,26 +681,6 @@ pub fn ExchangeView(
         ""
     };
 
-    let exchange_view_tabs = rsx! {
-        SegmentedTablist {
-            id_prefix: "exchange-view".to_owned(),
-            aria_label: "Exchange view".to_owned(),
-            tabs: vec![
-                TabItem::new("board", "Board"),
-                TabItem::new("playbook", "Playbook"),
-            ],
-            active_key: match active_tab() {
-                ExchangeTab::Board => "board",
-                ExchangeTab::Playbook => "playbook",
-            }
-            .to_owned(),
-            on_select: move |key: String| match key.as_str() {
-                "playbook" => active_tab.set(ExchangeTab::Playbook),
-                _ => active_tab.set(ExchangeTab::Board),
-            },
-        }
-    };
-
     rsx! {
         div { class: "flex h-full min-h-0 flex-1 flex-col overflow-hidden min-[1120px]:flex-row {pane_cls}",
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
@@ -729,6 +709,27 @@ pub fn ExchangeView(
                     }
                 }
 
+                // Persistent view tablist mounted above the Board / Playbook split
+                div { class: "flex shrink-0 flex-wrap items-center gap-3",
+                    SegmentedTablist {
+                        id_prefix: "exchange-view".to_owned(),
+                        aria_label: "Exchange view".to_owned(),
+                        tabs: vec![
+                            TabItem::new("board", "Board"),
+                            TabItem::new("playbook", "Playbook"),
+                        ],
+                        active_key: match active_tab() {
+                            ExchangeTab::Board => "board",
+                            ExchangeTab::Playbook => "playbook",
+                        }
+                        .to_owned(),
+                        on_select: move |key: String| match key.as_str() {
+                            "playbook" => active_tab.set(ExchangeTab::Playbook),
+                            _ => active_tab.set(ExchangeTab::Board),
+                        },
+                    }
+                }
+
                 if active_tab() == ExchangeTab::Playbook {
                     ExchangePlaybookPanel {
                         client: client.clone(),
@@ -737,7 +738,6 @@ pub fn ExchangeView(
                         board_rev,
                         manual_reload: manual_reload(),
                         close_detail_seq,
-                        tab_strip: exchange_view_tabs,
                         on_open_market_chart: move |mid| {
                             active_tab.set(ExchangeTab::Board);
                             select_market_from_user(Some(mid));
@@ -752,7 +752,6 @@ pub fn ExchangeView(
                 } else {
                 // Toolbar
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                    {exchange_view_tabs}
                     BoardSearchInput {
                         id: "exchange-search".to_owned(),
                         value: search.draft_value(),

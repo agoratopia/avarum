@@ -1439,16 +1439,35 @@ pub fn deactivate_modal_focus_guard(container_id: &str) {
 /// Anchors a `position: fixed` popover `#panel_id` below `#trigger_id` (or flipped
 /// above / clamped upward on short viewports so `top + maxHeight <= innerHeight - pad`
 /// always holds), keeps it positioned across window resizes, and moves focus into the panel.
-pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
+/// Positions a viewport-fixed popover (`panel_id`) relative to `trigger_id`,
+/// keeping it inside the desktop viewport and focusing its preferred or first
+/// interactive child on the next animation frame.
+///
+/// When `align_left` is `true`, aligns `panel_id`'s left edge to `trigger_id`'s
+/// left edge (clamped to `[12px, vw - width - 12px]`); otherwise aligns right
+/// edges for right-side toolbar triggers. When `initial_focus_id` is `Some`,
+/// focuses that descendant element if present before falling back to the first
+/// focusable child or `panel_id`.
+pub fn position_fixed_popover_aligned(
+    trigger_id: &str,
+    panel_id: &str,
+    align_left: bool,
+    initial_focus_id: Option<&str>,
+) {
     let trig_json = serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".to_owned());
     let panel_json = serde_json::to_string(panel_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let focus_json = initial_focus_id
+        .and_then(|id| serde_json::to_string(id).ok())
+        .unwrap_or_else(|| "null".to_owned());
+    let align_left_js = if align_left { "true" } else { "false" };
     let _ = dioxus::document::eval(&format!(
-        r#"(function(trigId, panelId) {{
+        r#"(function(trigId, panelId, alignLeft, focusId) {{
             var place = function() {{
                 var panel = document.getElementById(panelId);
                 if (!panel) return;
                 if (window.innerWidth < 768) {{
                     panel.style.top = '';
+                    panel.style.left = '';
                     panel.style.right = '';
                     panel.style.maxHeight = '';
                     return;
@@ -1475,11 +1494,19 @@ pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
                     var actualH = Math.min(maxH, panel.scrollHeight || maxH);
                     top = Math.max(pad, Math.floor(r.top - 6 - actualH));
                 }}
-                var right = Math.max(pad, Math.round(vw - r.right));
-                var maxRight = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
-                if (right > maxRight) right = maxRight;
                 panel.style.top = top + 'px';
-                panel.style.right = right + 'px';
+                if (alignLeft) {{
+                    var maxLeft = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
+                    var left = Math.max(pad, Math.min(Math.round(r.left), maxLeft));
+                    panel.style.left = left + 'px';
+                    panel.style.right = 'auto';
+                }} else {{
+                    var right = Math.max(pad, Math.round(vw - r.right));
+                    var maxRight = Math.max(pad, Math.floor(vw - panel.offsetWidth - pad));
+                    if (right > maxRight) right = maxRight;
+                    panel.style.left = 'auto';
+                    panel.style.right = right + 'px';
+                }}
                 panel.style.maxHeight = maxH + 'px';
             }};
             window.__poePopoverResize = window.__poePopoverResize || {{}};
@@ -1492,6 +1519,11 @@ pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
                 place();
                 var panel = document.getElementById(panelId);
                 if (!panel) return;
+                var preferred = focusId ? document.getElementById(focusId) : null;
+                if (preferred && panel.contains(preferred) && typeof preferred.focus === 'function') {{
+                    preferred.focus({{ preventScroll: true }});
+                    return;
+                }}
                 var sel = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
                 var first = panel.querySelector(sel);
                 if (first && typeof first.focus === 'function') {{
@@ -1500,8 +1532,26 @@ pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
                     panel.focus({{ preventScroll: true }});
                 }}
             }});
-        }})({trig_json}, {panel_json});"#
+        }})({trig_json}, {panel_json}, {align_left_js}, {focus_json});"#
     ));
+}
+
+/// Detaches any active resize listener registered for `panel_id` by
+/// [`position_fixed_popover_aligned`].
+pub fn cleanup_fixed_popover(panel_id: &str) {
+    let panel_json = serde_json::to_string(panel_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let _ = dioxus::document::eval(&format!(
+        r"(function(panelId) {{
+            if (window.__poePopoverResize && window.__poePopoverResize[panelId]) {{
+                window.__poePopoverResize[panelId]();
+                delete window.__poePopoverResize[panelId];
+            }}
+        }})({panel_json});"
+    ));
+}
+
+pub fn position_fixed_popover(trigger_id: &str, panel_id: &str) {
+    position_fixed_popover_aligned(trigger_id, panel_id, false, None);
 }
 
 /// Computes the target row index for keyboard arrow/Home/End navigation across

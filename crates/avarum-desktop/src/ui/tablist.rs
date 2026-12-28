@@ -13,7 +13,8 @@ use dioxus::prelude::*;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     DEFAULT_EXIT_MS, activate_modal_focus_guard, capture_focus_and_focus_container,
-    deactivate_modal_focus_guard, position_fixed_popover, restore_focus_slot, use_presence,
+    cleanup_fixed_popover, deactivate_modal_focus_guard, position_fixed_popover_aligned,
+    restore_focus_slot, use_presence,
 };
 
 /// Directional keyboard actions supported by horizontal tablists and vertical menus.
@@ -107,6 +108,8 @@ pub struct TabItem {
     pub label: String,
     /// Optional leading inline glyph rendered before `label`.
     pub icon: Option<GlyphKind>,
+    /// Optional extra utility class appended to this tab button.
+    pub extra_class: Option<String>,
 }
 
 impl TabItem {
@@ -117,6 +120,7 @@ impl TabItem {
             key: key.into(),
             label: label.into(),
             icon: None,
+            extra_class: None,
         }
     }
 
@@ -124,6 +128,13 @@ impl TabItem {
     #[must_use]
     pub const fn with_icon(mut self, icon: GlyphKind) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Appends an extra CSS class string to this tab button.
+    #[must_use]
+    pub fn with_class(mut self, extra_class: impl Into<String>) -> Self {
+        self.extra_class = Some(extra_class.into());
         self
     }
 }
@@ -164,17 +175,20 @@ pub fn SegmentedTablist(
                     let is_active = item.key == active_key;
                     let is_focusable = is_active || (!has_active_match && idx == 0);
                     let dom_id = tab_dom_id(&id_prefix, &item.key);
-                    let btn_cls = if tab_class.is_empty() {
-                        if item.icon.is_some() {
-                            "seg-btn gap-1.5".to_owned()
-                        } else {
-                            "seg-btn".to_owned()
-                        }
-                    } else if item.icon.is_some() {
-                        format!("seg-btn gap-1.5 {tab_class}")
-                    } else {
-                        format!("seg-btn {tab_class}")
-                    };
+                    let mut btn_cls = String::from("seg-btn");
+                    if item.icon.is_some() {
+                        btn_cls.push_str(" gap-1.5");
+                    }
+                    if !tab_class.is_empty() {
+                        btn_cls.push(' ');
+                        btn_cls.push_str(&tab_class);
+                    }
+                    if let Some(extra) = item.extra_class.as_deref()
+                        && !extra.is_empty()
+                    {
+                        btn_cls.push(' ');
+                        btn_cls.push_str(extra);
+                    }
                     let key_for_click = item.key.clone();
                     let keys_for_nav = tab_keys.clone();
                     let prefix_for_nav = id_prefix.clone();
@@ -249,35 +263,6 @@ pub fn GroupedTabSelector(
     let mut was_open = use_signal(|| false);
     let phase = use_presence(open(), DEFAULT_EXIT_MS);
 
-    let trigger_id = format!("{id_prefix}-trigger");
-    let panel_id = format!("{id_prefix}-menu");
-
-    let trigger_for_effect = trigger_id.clone();
-    let panel_for_effect = panel_id.clone();
-    use_effect(move || {
-        let is_open = open();
-        let prev = *was_open.peek();
-        if is_open != prev {
-            was_open.set(is_open);
-            if is_open {
-                capture_focus_and_focus_container(&panel_for_effect, &panel_for_effect);
-                activate_modal_focus_guard(&panel_for_effect);
-                position_fixed_popover(&trigger_for_effect, &panel_for_effect);
-            } else {
-                deactivate_modal_focus_guard(&panel_for_effect);
-                restore_focus_slot(&panel_for_effect, &panel_for_effect);
-            }
-        }
-    });
-
-    let panel_for_drop = panel_id.clone();
-    use_drop(move || {
-        if *was_open.peek() {
-            deactivate_modal_focus_guard(&panel_for_drop);
-            restore_focus_slot(&panel_for_drop, &panel_for_drop);
-        }
-    });
-
     let mut flat_keys: Vec<String> = Vec::new();
     let mut active_group_heading = String::new();
     let mut active_item_label = String::new();
@@ -301,8 +286,56 @@ pub fn GroupedTabSelector(
         active_item_label.clone_from(&first_item.label);
     }
 
+    let preferred_opt_id = flat_keys
+        .get(active_flat_idx)
+        .or_else(|| flat_keys.first())
+        .map(|k| tab_dom_id(&id_prefix, k));
+    let mut preferred_opt_sig = use_signal(|| preferred_opt_id.clone());
+    if *preferred_opt_sig.peek() != preferred_opt_id {
+        preferred_opt_sig.set(preferred_opt_id);
+    }
+
+    let trigger_id = format!("{id_prefix}-trigger");
+    let panel_id = format!("{id_prefix}-menu");
+
+    let trigger_for_effect = trigger_id.clone();
+    let panel_for_effect = panel_id.clone();
+    use_effect(move || {
+        let is_open = open();
+        let prev = *was_open.peek();
+        if is_open != prev {
+            was_open.set(is_open);
+            if is_open {
+                let focus_target = preferred_opt_sig.peek().clone();
+                capture_focus_and_focus_container(&panel_for_effect, &panel_for_effect);
+                activate_modal_focus_guard(&panel_for_effect);
+                position_fixed_popover_aligned(
+                    &trigger_for_effect,
+                    &panel_for_effect,
+                    true,
+                    focus_target.as_deref(),
+                );
+            } else {
+                cleanup_fixed_popover(&panel_for_effect);
+                deactivate_modal_focus_guard(&panel_for_effect);
+                restore_focus_slot(&panel_for_effect, &panel_for_effect);
+            }
+        }
+    });
+
+    let panel_for_drop = panel_id.clone();
+    use_drop(move || {
+        if *was_open.peek() {
+            cleanup_fixed_popover(&panel_for_drop);
+            deactivate_modal_focus_guard(&panel_for_drop);
+            restore_focus_slot(&panel_for_drop, &panel_for_drop);
+        }
+    });
+
     let flat_keys_for_trigger = flat_keys.clone();
     let active_for_trigger = active_key.clone();
+    let flat_keys_for_panel = flat_keys.clone();
+    let prefix_for_panel = id_prefix.clone();
 
     rsx! {
         div {
@@ -317,7 +350,7 @@ pub fn GroupedTabSelector(
                 r#type: "button",
                 class: "btn-ghost btn-sm flex items-center gap-2",
                 aria_label: "{aria_label}: {active_group_heading} / {active_item_label}",
-                aria_haspopup: "listbox",
+                aria_haspopup: "dialog",
                 aria_expanded: open().to_string(),
                 aria_controls: "{panel_id}",
                 onclick: move |_| open.toggle(),
@@ -385,6 +418,18 @@ pub fn GroupedTabSelector(
                                 ev.prevent_default();
                                 ev.stop_propagation();
                                 open.set(false);
+                                return;
+                            }
+                            if !ev.modifiers().is_empty() {
+                                return;
+                            }
+                            if let Some(nav) = vertical_menu_nav_key(&ev.key())
+                                && let Some(target_idx) =
+                                    next_tablist_index(active_flat_idx, flat_keys_for_panel.len(), nav)
+                                && let Some(target_key) = flat_keys_for_panel.get(target_idx)
+                            {
+                                ev.prevent_default();
+                                focus_tab_element(&tab_dom_id(&prefix_for_panel, target_key));
                             }
                         },
                         div {
@@ -392,58 +437,70 @@ pub fn GroupedTabSelector(
                             aria_label: "{aria_label}",
                             class: "space-y-2",
                             for (g_idx, group) in groups.iter().enumerate() {
-                                div {
-                                    key: "{group.heading}",
-                                    class: if g_idx > 0 {
-                                        "space-y-0.5 border-t border-line pt-2"
-                                    } else {
-                                        "space-y-0.5"
-                                    },
-                                    div { class: "label-sc px-2.5 pb-0.5 text-faint", "{group.heading}" }
-                                    for item in &group.items {
-                                        {
-                                            let opt_idx = running_idx;
-                                            running_idx += 1;
-                                            let selected = item.key == active_key;
-                                            let opt_id = tab_dom_id(&id_prefix, &item.key);
-                                            let key_click = item.key.clone();
-                                            let keys_nav = flat_keys.clone();
-                                            let prefix_nav = id_prefix.clone();
-                                            rsx! {
-                                                button {
-                                                    key: "{item.key}",
-                                                    id: "{opt_id}",
-                                                    r#type: "button",
-                                                    role: "option",
-                                                    aria_selected: selected.to_string(),
-                                                    class: if selected {
-                                                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs bg-open px-2.5 py-1.5 text-left text-xs font-medium text-value transition-colors duration-fast"
-                                                    } else {
-                                                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs px-2.5 py-1.5 text-left text-xs font-medium text-body transition-colors duration-fast hover:bg-hover"
-                                                    },
-                                                    onclick: move |_| {
-                                                        open.set(false);
-                                                        on_select.call(key_click.clone());
-                                                    },
-                                                    onkeydown: move |ev| {
-                                                        if !ev.modifiers().is_empty() {
-                                                            return;
-                                                        }
-                                                        if let Some(nav) = vertical_menu_nav_key(&ev.key())
-                                                            && let Some(target_idx) =
-                                                                next_tablist_index(opt_idx, keys_nav.len(), nav)
-                                                            && let Some(target_key) = keys_nav.get(target_idx)
-                                                        {
-                                                            ev.prevent_default();
-                                                            focus_tab_element(&tab_dom_id(&prefix_nav, target_key));
-                                                        }
-                                                    },
-                                                    span { class: "truncate", "{item.label}" }
-                                                    if selected {
-                                                        Glyph {
-                                                            kind: GlyphKind::Check,
-                                                            size: 13,
-                                                            class: "shrink-0 text-bronze-hi".to_owned(),
+                                {
+                                    let heading_id = format!("{id_prefix}-group-{g_idx}");
+                                    rsx! {
+                                        div {
+                                            key: "{group.heading}",
+                                            role: "group",
+                                            aria_labelledby: "{heading_id}",
+                                            class: if g_idx > 0 {
+                                                "space-y-0.5 border-t border-line pt-2"
+                                            } else {
+                                                "space-y-0.5"
+                                            },
+                                            div {
+                                                id: "{heading_id}",
+                                                class: "label-sc px-2.5 pb-0.5 text-faint",
+                                                "{group.heading}"
+                                            }
+                                            for item in &group.items {
+                                                {
+                                                    let opt_idx = running_idx;
+                                                    running_idx += 1;
+                                                    let selected = item.key == active_key;
+                                                    let opt_id = tab_dom_id(&id_prefix, &item.key);
+                                                    let key_click = item.key.clone();
+                                                    let keys_nav = flat_keys.clone();
+                                                    let prefix_nav = id_prefix.clone();
+                                                    rsx! {
+                                                        button {
+                                                            key: "{item.key}",
+                                                            id: "{opt_id}",
+                                                            r#type: "button",
+                                                            role: "option",
+                                                            aria_selected: selected.to_string(),
+                                                            class: if selected {
+                                                                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs bg-open px-2.5 py-1.5 text-left text-xs font-medium text-value transition-colors duration-fast"
+                                                            } else {
+                                                                "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs px-2.5 py-1.5 text-left text-xs font-medium text-body transition-colors duration-fast hover:bg-hover"
+                                                            },
+                                                            onclick: move |_| {
+                                                                open.set(false);
+                                                                on_select.call(key_click.clone());
+                                                            },
+                                                            onkeydown: move |ev| {
+                                                                if !ev.modifiers().is_empty() {
+                                                                    return;
+                                                                }
+                                                                if let Some(nav) = vertical_menu_nav_key(&ev.key())
+                                                                    && let Some(target_idx) =
+                                                                        next_tablist_index(opt_idx, keys_nav.len(), nav)
+                                                                    && let Some(target_key) = keys_nav.get(target_idx)
+                                                                {
+                                                                    ev.prevent_default();
+                                                                    ev.stop_propagation();
+                                                                    focus_tab_element(&tab_dom_id(&prefix_nav, target_key));
+                                                                }
+                                                            },
+                                                            span { class: "truncate", "{item.label}" }
+                                                            if selected {
+                                                                Glyph {
+                                                                    kind: GlyphKind::Check,
+                                                                    size: 13,
+                                                                    class: "shrink-0 text-bronze-hi".to_owned(),
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

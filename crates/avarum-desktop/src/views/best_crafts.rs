@@ -802,6 +802,7 @@ pub fn BestCraftsView(
             last_game_seen.set(cur_game);
             selected_venues.set(Vec::new());
             selected_providers.set(Vec::new());
+            mechanic_filter_query.set(String::new());
             selected_id.set(None);
             vboard.reset();
             if cur_game == Game::Poe2

@@ -140,6 +140,9 @@ fn spreads_figure_snapshot(board: &SpreadsBoard) -> HashMap<String, String> {
     map
 }
 
+/// Filters and sorts direct single-market spread row indices, matching
+/// `avarum_core::spreads::sort_rows` ranking buckets and secondary tie-breakers
+/// while supporting bidirectional (`Desc` / `Asc`) column sorting.
 fn filter_and_sort_direct_indices(
     rows: &[SpreadRow],
     needle: &str,
@@ -163,31 +166,72 @@ fn filter_and_sort_direct_indices(
         let b_row = &rows[ib];
         let a_blocked = a.unexecutable || a.gold_capped_out;
         let b_blocked = b_row.unexecutable || b_row.gold_capped_out;
+        let order_sp_a = if a.buy > 0.0 {
+            a.sell / a.buy - 1.0
+        } else {
+            a.spread
+        };
+        let order_sp_b = if b_row.buy > 0.0 {
+            b_row.sell / b_row.buy - 1.0
+        } else {
+            b_row.spread
+        };
         a_blocked
             .cmp(&b_blocked)
             .then_with(|| a.thin.cmp(&b_row.thin))
             .then_with(|| match sort {
-                SpreadSort::Margin => cmp_opt_f64(a.daily, b_row.daily, sort_dir),
-                SpreadSort::Spread => {
-                    let a_sp = if a.buy > 0.0 {
-                        a.sell / a.buy - 1.0
-                    } else {
-                        a.spread
-                    };
-                    let b_sp = if b_row.buy > 0.0 {
-                        b_row.sell / b_row.buy - 1.0
-                    } else {
-                        b_row.spread
-                    };
-                    cmp_f64(a_sp, b_sp, sort_dir)
-                }
-                SpreadSort::Gold => cmp_opt_f64(
-                    a.gold.profit_per_10k_gold,
-                    b_row.gold.profit_per_10k_gold,
-                    sort_dir,
-                ),
+                SpreadSort::Margin => a
+                    .margin
+                    .is_none()
+                    .cmp(&b_row.margin.is_none())
+                    .then_with(|| {
+                        cmp_f64(a.daily.unwrap_or(0.0), b_row.daily.unwrap_or(0.0), sort_dir)
+                    })
+                    .then_with(|| order_sp_b.total_cmp(&order_sp_a))
+                    .then_with(|| a.market.item.cmp(&b_row.market.item)),
+                SpreadSort::Spread => cmp_f64(order_sp_a, order_sp_b, sort_dir)
+                    .then_with(|| a.market.item.cmp(&b_row.market.item)),
+                SpreadSort::Gold => a
+                    .gold
+                    .profit_per_10k_gold
+                    .is_none()
+                    .cmp(&b_row.gold.profit_per_10k_gold.is_none())
+                    .then_with(|| {
+                        cmp_opt_f64(
+                            a.gold.profit_per_10k_gold,
+                            b_row.gold.profit_per_10k_gold,
+                            sort_dir,
+                        )
+                    })
+                    .then_with(|| {
+                        b_row
+                            .daily
+                            .unwrap_or(0.0)
+                            .total_cmp(&a.daily.unwrap_or(0.0))
+                    })
+                    .then_with(|| order_sp_b.total_cmp(&order_sp_a))
+                    .then_with(|| a.market.item.cmp(&b_row.market.item)),
                 SpreadSort::ProfitPerHour => {
-                    cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
+                    let a_pos = a.est_profit_per_hour.is_some_and(|v| v > 0.0);
+                    let b_pos = b_row.est_profit_per_hour.is_some_and(|v| v > 0.0);
+                    b_pos
+                        .cmp(&a_pos)
+                        .then_with(|| {
+                            a.est_profit_per_hour
+                                .is_none()
+                                .cmp(&b_row.est_profit_per_hour.is_none())
+                        })
+                        .then_with(|| {
+                            cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
+                        })
+                        .then_with(|| {
+                            b_row
+                                .daily
+                                .unwrap_or(0.0)
+                                .total_cmp(&a.daily.unwrap_or(0.0))
+                        })
+                        .then_with(|| order_sp_b.total_cmp(&order_sp_a))
+                        .then_with(|| a.market.item.cmp(&b_row.market.item))
                 }
             })
             .then_with(|| a.market.id.cmp(&b_row.market.id))
@@ -195,6 +239,9 @@ fn filter_and_sort_direct_indices(
     indices
 }
 
+/// Filters and sorts cross-quote spread row indices, matching
+/// `avarum_core::spreads::sort_cross_rows_by` ranking buckets and secondary
+/// tie-breakers while supporting bidirectional (`Desc` / `Asc`) column sorting.
 fn filter_and_sort_cross_indices(
     rows: &[CrossSpreadRow],
     needle: &str,
@@ -221,23 +268,75 @@ fn filter_and_sort_cross_indices(
             .then_with(|| a.thin.cmp(&b_row.thin))
             .then_with(|| match sort {
                 SpreadSort::Margin => {
-                    let eff_a = a
-                        .margin
-                        .map(|m| m * f64::from(u32::try_from(a.held).unwrap_or(u32::MAX)) / 24.0);
-                    let eff_b = b_row.margin.map(|m| {
-                        m * f64::from(u32::try_from(b_row.held).unwrap_or(u32::MAX)) / 24.0
-                    });
-                    cmp_opt_f64(eff_a, eff_b, sort_dir)
-                        .then_with(|| cmp_opt_f64(a.margin, b_row.margin, sort_dir))
+                    let eff_a = a.margin.unwrap_or(0.0)
+                        * f64::from(u32::try_from(a.held).unwrap_or(u32::MAX))
+                        / 24.0;
+                    let eff_b = b_row.margin.unwrap_or(0.0)
+                        * f64::from(u32::try_from(b_row.held).unwrap_or(u32::MAX))
+                        / 24.0;
+                    a.margin
+                        .is_none()
+                        .cmp(&b_row.margin.is_none())
+                        .then_with(|| cmp_f64(eff_a, eff_b, sort_dir))
+                        .then_with(|| {
+                            cmp_f64(
+                                a.margin.unwrap_or(0.0),
+                                b_row.margin.unwrap_or(0.0),
+                                sort_dir,
+                            )
+                        })
+                        .then_with(|| b_row.spread.total_cmp(&a.spread))
+                        .then_with(|| a.item.cmp(&b_row.item))
                 }
-                SpreadSort::Spread => cmp_f64(a.spread, b_row.spread, sort_dir),
-                SpreadSort::Gold => cmp_opt_f64(
-                    a.gold.profit_per_10k_gold,
-                    b_row.gold.profit_per_10k_gold,
-                    sort_dir,
-                ),
+                SpreadSort::Spread => cmp_f64(a.spread, b_row.spread, sort_dir)
+                    .then_with(|| {
+                        b_row
+                            .margin
+                            .unwrap_or(0.0)
+                            .total_cmp(&a.margin.unwrap_or(0.0))
+                    })
+                    .then_with(|| a.item.cmp(&b_row.item)),
+                SpreadSort::Gold => a
+                    .gold
+                    .profit_per_10k_gold
+                    .is_none()
+                    .cmp(&b_row.gold.profit_per_10k_gold.is_none())
+                    .then_with(|| {
+                        cmp_opt_f64(
+                            a.gold.profit_per_10k_gold,
+                            b_row.gold.profit_per_10k_gold,
+                            sort_dir,
+                        )
+                    })
+                    .then_with(|| {
+                        b_row
+                            .margin
+                            .unwrap_or(0.0)
+                            .total_cmp(&a.margin.unwrap_or(0.0))
+                    })
+                    .then_with(|| b_row.spread.total_cmp(&a.spread))
+                    .then_with(|| a.item.cmp(&b_row.item)),
                 SpreadSort::ProfitPerHour => {
-                    cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
+                    let a_pos = a.est_profit_per_hour.is_some_and(|v| v > 0.0);
+                    let b_pos = b_row.est_profit_per_hour.is_some_and(|v| v > 0.0);
+                    b_pos
+                        .cmp(&a_pos)
+                        .then_with(|| {
+                            a.est_profit_per_hour
+                                .is_none()
+                                .cmp(&b_row.est_profit_per_hour.is_none())
+                        })
+                        .then_with(|| {
+                            cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
+                        })
+                        .then_with(|| {
+                            b_row
+                                .margin
+                                .unwrap_or(0.0)
+                                .total_cmp(&a.margin.unwrap_or(0.0))
+                        })
+                        .then_with(|| b_row.spread.total_cmp(&a.spread))
+                        .then_with(|| a.item.cmp(&b_row.item))
                 }
             })
             .then_with(|| a.id.cmp(&b_row.id))
@@ -970,7 +1069,6 @@ pub fn SpreadsView(
                                             label: "Profit / 10k Gold".to_owned(),
                                             active: cur_sort == SpreadSort::Gold,
                                             sort_dir: cur_sort_dir,
-                                            detail_col: cur_sort != SpreadSort::Gold,
                                             tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
@@ -988,7 +1086,6 @@ pub fn SpreadsView(
                                             label: "Est. Profit / hr".to_owned(),
                                             active: cur_sort == SpreadSort::ProfitPerHour,
                                             sort_dir: cur_sort_dir,
-                                            detail_col: cur_sort != SpreadSort::ProfitPerHour,
                                             tip: market_jargon_tip("Est. Profit / hr").map(str::to_owned),
                                             onclick: move |()| {
                                                 let (col, dir) = next_sort_state(
@@ -1056,16 +1153,8 @@ pub fn SpreadsView(
                                             let p10k_gen = diff_snap.gen_for(&view_key, &figure_key(&row_key, "p10k"));
                                             let pph_gen = diff_snap.gen_for(&view_key, &figure_key(&row_key, "pph"));
                                             let daily_gen = diff_snap.gen_for(&view_key, &figure_key(&row_key, "daily"));
-                                            let p10k_col_cls = if cur_sort == SpreadSort::Gold {
-                                                "text-right"
-                                            } else {
-                                                "board-detail text-right"
-                                            };
-                                            let pph_col_cls = if cur_sort == SpreadSort::ProfitPerHour {
-                                                "text-right"
-                                            } else {
-                                                "board-detail text-right"
-                                            };
+                                            let p10k_col_cls = "text-right";
+                                            let pph_col_cls = "text-right";
 
                                             rsx! {
                                                 tr {
@@ -1311,7 +1400,6 @@ pub fn SpreadsView(
                                         label: "Profit / 10k Gold".to_owned(),
                                         active: cur_sort == SpreadSort::Gold,
                                         sort_dir: cur_sort_dir,
-                                        detail_col: cur_sort != SpreadSort::Gold,
                                         tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
@@ -1329,7 +1417,6 @@ pub fn SpreadsView(
                                         label: "Est. Profit / hr".to_owned(),
                                         active: cur_sort == SpreadSort::ProfitPerHour,
                                         sort_dir: cur_sort_dir,
-                                        detail_col: cur_sort != SpreadSort::ProfitPerHour,
                                         tip: market_jargon_tip("Est. Profit / hr").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
@@ -1389,16 +1476,8 @@ pub fn SpreadsView(
                                         let pph_gen = diff_snap.gen_for(&view_key, &figure_key(&row_key, "pph"));
                                         let pass_gen = diff_snap.gen_for(&view_key, &figure_key(&row_key, "pass"));
                                         let is_muted = row.thin || row.unexecutable || row.gold_capped_out;
-                                        let p10k_col_cls = if cur_sort == SpreadSort::Gold {
-                                            "text-right"
-                                        } else {
-                                            "board-detail text-right"
-                                        };
-                                        let pph_col_cls = if cur_sort == SpreadSort::ProfitPerHour {
-                                            "text-right"
-                                        } else {
-                                            "board-detail text-right"
-                                        };
+                                        let p10k_col_cls = "text-right";
+                                        let pph_col_cls = "text-right";
 
                                         rsx! {
                                             tr {
@@ -2075,5 +2154,43 @@ mod tests {
             filter_and_sort_direct_indices(&rows, "", false, SpreadSort::Gold, SortDir::Asc),
             vec![0, 2, 1, 3]
         );
+    }
+
+    #[test]
+    fn direct_spreads_desc_matches_core_sort_rows_buckets_and_tie_breakers() {
+        let mut no_margin = sample_direct_row(10, "Zeroed", (10.0, 14.0), None, None, false);
+        no_margin.margin = None;
+        no_margin.est_profit_per_hour = Some(-1.0);
+
+        let mut tie_low_sp =
+            sample_direct_row(11, "Bravo", (10.0, 11.0), Some(5.0), Some(2.0), false);
+        tie_low_sp.est_profit_per_hour = Some(0.0);
+
+        let mut tie_high_sp =
+            sample_direct_row(12, "Alpha", (10.0, 15.0), Some(5.0), Some(2.0), false);
+        tie_high_sp.est_profit_per_hour = Some(1.5);
+
+        let mut tie_same_sp =
+            sample_direct_row(13, "Alpha", (10.0, 15.0), Some(5.0), Some(2.0), false);
+        tie_same_sp.est_profit_per_hour = Some(1.5);
+
+        let rows = vec![no_margin, tie_low_sp, tie_same_sp, tie_high_sp];
+
+        for sort in [
+            SpreadSort::Margin,
+            SpreadSort::Spread,
+            SpreadSort::Gold,
+            SpreadSort::ProfitPerHour,
+        ] {
+            let mut expected_rows = rows.clone();
+            avarum_core::spreads::sort_rows(&mut expected_rows, sort);
+            let expected_ids: Vec<i64> = expected_rows.iter().map(|r| r.market.id).collect();
+            let actual_ids: Vec<i64> =
+                filter_and_sort_direct_indices(&rows, "", false, sort, SortDir::Desc)
+                    .into_iter()
+                    .map(|idx| rows[idx].market.id)
+                    .collect();
+            assert_eq!(actual_ids, expected_ids, "mismatch for {sort:?}");
+        }
     }
 }

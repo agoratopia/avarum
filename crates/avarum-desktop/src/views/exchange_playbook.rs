@@ -142,7 +142,6 @@ pub fn ExchangePlaybookPanel(
     board_rev: u64,
     manual_reload: u64,
     close_detail_seq: u64,
-    tab_strip: Element,
     on_open_market_chart: EventHandler<i64>,
     on_retry_leagues: EventHandler<()>,
     on_open_settings: EventHandler<()>,
@@ -288,7 +287,6 @@ pub fn ExchangePlaybookPanel(
             div { class: "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden space-y-4",
                 // Playbook toolbar
                 div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                    {tab_strip}
                     BoardSearchInput {
                         id: "playbook-search".to_owned(),
                         value: search.draft_value(),

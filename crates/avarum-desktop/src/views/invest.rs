@@ -1640,13 +1640,13 @@ pub fn InvestView(
                         aria_label: "Investment horizon".to_owned(),
                         tabs: InvestTab::ALL
                             .into_iter()
-                            .map(|t| TabItem::new(t.label().to_ascii_lowercase(), t.label()))
+                            .map(|t| TabItem::new(t.key(), t.label()))
                             .collect(),
-                        active_key: cur_tab.label().to_ascii_lowercase(),
+                        active_key: cur_tab.key().to_owned(),
                         on_select: move |key: String| {
                             if let Some(t) = InvestTab::ALL
                                 .into_iter()
-                                .find(|candidate| candidate.label().eq_ignore_ascii_case(&key))
+                                .find(|candidate| candidate.key() == key)
                                 && *tab.peek() != t
                             {
                                 tab.set(t);

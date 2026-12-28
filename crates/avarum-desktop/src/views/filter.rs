@@ -38,6 +38,7 @@ use crate::ui::primitives::{
     focus_dom_field, market_jargon_tip, position_fixed_popover, restore_focus_slot,
     use_collapsible_presence, use_debounced_query, use_presence,
 };
+use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::filter_simulator::FilterDropSimulator;
 
 /// Validates an optional custom loot filter output folder override.
@@ -1018,12 +1019,10 @@ pub fn FilterView(
                 // Split-pane workbench: Settings Tabs (left) + Sticky Live Drop Simulator (right)
                 div { class: "grid grid-cols-1 items-start gap-4 xl:grid-cols-12",
                     div { class: "flex flex-col gap-3 xl:col-span-7",
-                        div {
-                            class: "seg w-full",
-                            role: "group",
-                            aria_label: "Loot filter sections",
-                            for tab in FilterWorkbenchTab::ALL {
-                                {
+                        {
+                            let filter_tabs: Vec<TabItem> = FilterWorkbenchTab::ALL
+                                .into_iter()
+                                .map(|tab| {
                                     let selected = current_tab == tab;
                                     let leveling_on = tab == FilterWorkbenchTab::Leveling
                                         && profile.leveling.enabled;
@@ -1032,20 +1031,31 @@ pub fn FilterView(
                                     } else {
                                         tab.label()
                                     };
-                                    let tab_class = if leveling_on && !selected {
-                                        "seg-btn flex-1 text-bronze-hi"
+                                    let item =
+                                        TabItem::new(tab.label().to_ascii_lowercase(), tab_label);
+                                    if leveling_on && !selected {
+                                        item.with_class("text-bronze-hi")
                                     } else {
-                                        "seg-btn flex-1"
-                                    };
-                                    rsx! {
-                                        button {
-                                            r#type: "button",
-                                            class: "{tab_class}",
-                                            aria_pressed: selected.to_string(),
-                                            onclick: move |_| active_tab.set(tab),
-                                            "{tab_label}"
-                                        }
+                                        item
                                     }
+                                })
+                                .collect();
+                            rsx! {
+                                SegmentedTablist {
+                                    id_prefix: "filter-sections".to_owned(),
+                                    aria_label: "Loot filter sections".to_owned(),
+                                    class: "w-full".to_owned(),
+                                    tab_class: "flex-1".to_owned(),
+                                    tabs: filter_tabs,
+                                    active_key: current_tab.label().to_ascii_lowercase(),
+                                    on_select: move |key: String| {
+                                        if let Some(tab) = FilterWorkbenchTab::ALL
+                                            .into_iter()
+                                            .find(|t| t.label().eq_ignore_ascii_case(&key))
+                                        {
+                                            active_tab.set(tab);
+                                        }
+                                    },
                                 }
                             }
                         }
