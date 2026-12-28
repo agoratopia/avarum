@@ -1094,7 +1094,7 @@ fn FilterHeaderBar(
                         rsx! {
                             button {
                                 r#type: "button",
-                                class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-bronze-hi",
+                                class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
                                 title: "{nudge.tooltip}",
                                 onclick: move |_| on_nudge_click.call(target),
                                 Glyph { kind: GlyphKind::Warn, size: 12 }
@@ -1338,7 +1338,7 @@ fn CoreSetupStrip(
                         aria_modal: "true",
                         aria_label: "Colour theme",
                         tabindex: "-1",
-                        class: "filters-popover filters-popover-fixed w-[264px] overflow-y-auto p-1.5 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-bronze-hi",
+                        class: "filters-popover filters-popover-fixed w-[264px] overflow-y-auto p-1.5 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
                         "data-state": theme_phase.data_state(),
                         aria_hidden: if theme_phase.is_exiting() { Some("true") } else { None },
                         "inert": theme_phase.is_exiting().then_some(""),
@@ -1620,9 +1620,9 @@ fn ThresholdField(
             label { r#for: "{id}", class: "label-sc", "{label}" }
             div {
                 class: if has_error {
-                    "field field-error flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-bronze-hi"
+                    "field field-error flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-focus"
                 } else {
-                    "field flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-bronze-hi"
+                    "field flex items-center gap-2 focus-within:outline-2 focus-within:outline-offset-[1px] focus-within:outline-focus"
                 },
                 input {
                     id: "{id}",

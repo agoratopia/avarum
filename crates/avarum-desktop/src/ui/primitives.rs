@@ -3829,7 +3829,7 @@ pub fn DetailPaneShell(
             aside {
                 id: "{pane_id}",
                 "data-state": "{state_attr}",
-                class: "pane-enter shadow-panel fixed inset-x-0 bottom-0 z-[var(--z-drawer)] flex max-h-[85dvh] w-full shrink-0 flex-col overflow-hidden rounded-t-[14px] border-t border-line-strong bg-raised focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi min-[1120px]:static min-[1120px]:z-auto min-[1120px]:h-full min-[1120px]:max-h-none min-[1120px]:w-[390px] min-[1120px]:rounded-none min-[1120px]:border-t-0 min-[1120px]:border-l min-[1120px]:shadow-none xl:w-[480px]",
+                class: "pane-enter detail-pane-docked fixed inset-x-0 bottom-0 z-[var(--z-drawer)] flex max-h-[85dvh] w-full shrink-0 flex-col overflow-hidden rounded-t-[14px] focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus min-[1120px]:static min-[1120px]:z-auto min-[1120px]:h-full min-[1120px]:max-h-none min-[1120px]:w-[390px] min-[1120px]:rounded-none xl:w-[480px]",
                 role: if exiting { None } else if is_modal { Some("dialog") } else { Some("region") },
                 aria_modal: if !exiting && is_modal { Some("true") } else { None },
                 aria_hidden: if exiting { Some("true") } else { None },
@@ -3992,7 +3992,7 @@ pub fn DetailPane(
                     },
                     div { class: "window-head shrink-0 rounded-t-[14px] px-5 py-4 min-[1120px]:rounded-none",
                         div { class: "flex items-start justify-between gap-3",
-                            h2 { class: "min-w-0 flex-1 title-pane break-words",
+                            h2 { class: "min-w-0 flex-1 title-detail break-words",
                                 "{title}"
                             }
                             CloseButton {

@@ -131,29 +131,19 @@ use crate::watchlist::{WatchlistControllerArgs, use_watchlist_controller};
 const RAW_TAILWIND_CSS: &str = include_str!("../assets/css/tailwind.css");
 const EMBEDDED_FONTS: &[(&str, &str, &[u8])] = &[
     (
-        "../fonts/AlegreyaSC-Regular.woff2",
-        "font/woff2",
-        include_bytes!("../assets/fonts/AlegreyaSC-Regular.woff2"),
+        "../fonts/MarcellusSC-Regular.ttf",
+        "font/ttf",
+        include_bytes!("../assets/fonts/MarcellusSC-Regular.ttf"),
     ),
     (
-        "../fonts/Alegreya-Roman.woff2",
+        "../fonts/instrument-sans-latin-ext.woff2",
         "font/woff2",
-        include_bytes!("../assets/fonts/Alegreya-Roman.woff2"),
+        include_bytes!("../assets/fonts/instrument-sans-latin-ext.woff2"),
     ),
     (
-        "../fonts/Alegreya-Italic.woff2",
+        "../fonts/instrument-sans-latin.woff2",
         "font/woff2",
-        include_bytes!("../assets/fonts/Alegreya-Italic.woff2"),
-    ),
-    (
-        "../fonts/IBMPlexSans-Regular.woff2",
-        "font/woff2",
-        include_bytes!("../assets/fonts/IBMPlexSans-Regular.woff2"),
-    ),
-    (
-        "../fonts/IBMPlexSans-Medium.woff2",
-        "font/woff2",
-        include_bytes!("../assets/fonts/IBMPlexSans-Medium.woff2"),
+        include_bytes!("../assets/fonts/instrument-sans-latin.woff2"),
     ),
     (
         "../fonts/IBMPlexMono-Regular.woff2",
@@ -161,11 +151,11 @@ const EMBEDDED_FONTS: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/fonts/IBMPlexMono-Regular.woff2"),
     ),
 ];
-/// Minimal IBM Plex Sans subset for auxiliary overlays (`hud.rs`, `comp_drawer.rs`)
+/// Minimal Instrument Sans subset for auxiliary overlays (`hud.rs`, `comp_drawer.rs`)
 /// that never render display serif headings or monospace raw-chips.
 const AUXILIARY_OVERLAY_FONT_PATHS: &[&str] = &[
-    "../fonts/IBMPlexSans-Regular.woff2",
-    "../fonts/IBMPlexSans-Medium.woff2",
+    "../fonts/instrument-sans-latin-ext.woff2",
+    "../fonts/instrument-sans-latin.woff2",
 ];
 static CACHED_STYLESHEET: OnceLock<String> = OnceLock::new();
 static CACHED_AUXILIARY_STYLESHEET: OnceLock<String> = OnceLock::new();
@@ -241,9 +231,9 @@ fn inline_fonts_in_css(css: &str, fonts: &[(&str, &str, &[u8])]) -> String {
     out
 }
 
-/// Builds the self-contained Tailwind CSS stylesheet with Alegreya and IBM Plex
-/// font files inlined as base64 data URIs and SIL OFL 1.1 copyright headers
-/// preserved after Tailwind comment stripping.
+/// Builds the self-contained Tailwind CSS stylesheet with Marcellus SC,
+/// Instrument Sans, and IBM Plex Mono font files inlined as base64 data URIs
+/// and SIL OFL 1.1 copyright headers preserved after Tailwind comment stripping.
 fn embedded_stylesheet() -> String {
     let inlined = inline_fonts_in_css(RAW_TAILWIND_CSS, EMBEDDED_FONTS);
     format!(
@@ -253,7 +243,7 @@ fn embedded_stylesheet() -> String {
 }
 
 /// Builds a slimmer stylesheet for auxiliary overlays (`hud.rs`, `comp_drawer.rs`)
-/// containing only the IBM Plex Sans font faces they render.
+/// containing only the Instrument Sans font faces they render.
 fn embedded_auxiliary_stylesheet() -> String {
     let subset: Vec<(&str, &str, &[u8])> = EMBEDDED_FONTS
         .iter()
@@ -2513,9 +2503,9 @@ fn App() -> Element {
                         None
                     },
                     class: if mobile_drawer_mounted {
-                        "sidebar-shell mobile-drawer-enter shadow-panel absolute inset-y-0 left-0 z-[var(--z-global-drawer)] flex shrink-0 flex-col overflow-hidden border-r border-line-strong bg-raised focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi md:static md:z-auto md:shadow-none"
+                        "sidebar-shell mobile-drawer-enter shadow-panel absolute inset-y-0 left-0 z-[var(--z-global-drawer)] flex shrink-0 flex-col overflow-hidden focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus md:static md:z-auto"
                     } else {
-                        "sidebar-shell hidden shrink-0 flex-col overflow-hidden border-r border-line-strong bg-raised md:flex"
+                        "sidebar-shell hidden shrink-0 flex-col overflow-hidden md:flex"
                     },
                     aria_label: "Primary navigation",
 
@@ -2762,7 +2752,7 @@ fn App() -> Element {
                 main {
                     id: "main-workspace",
                     tabindex: "-1",
-                    class: "flex min-w-0 flex-1 flex-col overflow-hidden focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                    class: "flex min-w-0 flex-1 flex-col overflow-hidden focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                     "data-active-view": "{active_view_key}",
                     {
                         let remembered_base_budget =
@@ -3603,7 +3593,7 @@ fn App() -> Element {
                     }
 
                     // Mandatory GGG non-affiliation + shipped font attribution footer
-                    footer { class: "font-body flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-6 py-2 text-xs text-muted",
+                    footer { class: "app-footer font-body flex shrink-0 flex-wrap items-center justify-between gap-2 px-6 py-2 text-xs text-muted",
                         span { "{crate::views::about_licenses::GGG_NON_AFFILIATION_NOTICE}" }
                         button {
                             r#type: "button",
@@ -3613,7 +3603,7 @@ fn App() -> Element {
                                 let open_settings_tab = open_settings_tab.clone();
                                 move |_| open_settings_tab(SettingsTab::About)
                             },
-                            "Alegreya by Huerta Tipográfica · IBM Plex · Licenses"
+                            "Marcellus SC · Instrument Sans · IBM Plex Mono · Licenses"
                         }
                     }
                 }
@@ -4249,35 +4239,41 @@ mod tests {
         assert!(!css.contains(".price-copy-btn"));
         assert!(!css.contains(".close-disc"));
         assert_eq!(css.matches("data:font/otf;base64,").count(), 0);
-        assert_eq!(css.matches("data:font/woff2;base64,").count(), 6);
+        assert_eq!(css.matches("data:font/ttf;base64,").count(), 1);
+        assert_eq!(css.matches("data:font/woff2;base64,").count(), 3);
         assert!(!css.contains("../fonts/"));
         assert!(!css.to_ascii_lowercase().contains("</style"));
     }
 
     #[test]
-    fn embedded_stylesheet_uses_bundled_alegreya_and_no_fontin() {
+    fn embedded_stylesheet_uses_bundled_marcellus_instrument_and_no_fontin() {
         let css = embedded_stylesheet();
-        assert!(css.contains("font-family: \"Alegreya SC\""));
-        assert!(css.contains("font-family: \"Alegreya\""));
-        assert!(css.contains("--face-display: \"Alegreya SC\", \"Alegreya\""));
-        assert!(css.contains("--face-body: \"Alegreya\", \"IBM Plex Sans\""));
+        assert!(css.contains("font-family: \"Marcellus SC\""));
+        assert!(css.contains("font-family: \"Instrument Sans\""));
+        assert!(css.contains("--face-display: \"Marcellus SC\", Georgia, serif"));
+        assert!(css.contains("--face-body: \"Instrument Sans\", system-ui, sans-serif"));
+        assert!(css.contains("--face-num: \"Instrument Sans\", system-ui, sans-serif"));
+        assert!(css.contains("--profit: #94c4ea"));
+        assert!(css.contains("--profit-edge: #4a6682"));
         assert!(css.contains("SIL Open Font License 1.1"));
-        assert!(css.contains("The Alegreya Project Authors"));
+        assert!(css.contains("Brian J. Bonislawsky DBA Astigmatic"));
+        assert!(css.contains("The Instrument Sans Project Authors"));
         assert!(css.contains("IBM Corp. with Reserved Font Name \"Plex\""));
         assert!(!css.to_ascii_lowercase().contains("fontin"));
+        assert!(!css.contains("Alegreya"));
+        assert!(!css.contains("IBM Plex Sans"));
     }
 
     #[test]
-    fn embedded_auxiliary_stylesheet_inlines_only_plex_sans_subset() {
+    fn embedded_auxiliary_stylesheet_inlines_only_instrument_sans_subset() {
         let full = embedded_stylesheet();
         let aux = embedded_auxiliary_stylesheet();
         assert_eq!(aux.matches("@font-face").count(), 2);
         assert_eq!(aux.matches("data:font/woff2;base64,").count(), 2);
         assert!(aux.contains("SIL Open Font License 1.1"));
-        assert!(aux.contains("IBM Corp. with Reserved Font Name \"Plex\""));
+        assert!(aux.contains("The Instrument Sans Project Authors"));
         assert!(!aux.to_ascii_lowercase().contains("fontin"));
-        assert!(!aux.contains("font-family: \"Alegreya\""));
-        assert!(!aux.contains("font-family: \"Alegreya SC\""));
+        assert!(!aux.contains("font-family: \"Marcellus SC\""));
         assert!(!aux.contains("font-family: \"IBM Plex Mono\""));
         assert!(!aux.contains("../fonts/"));
         assert!(aux.len() < full.len());

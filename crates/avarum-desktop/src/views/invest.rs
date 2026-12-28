@@ -1741,7 +1741,7 @@ pub fn InvestView(
                                 aria_modal: "true",
                                 aria_label: "Faustus filters",
                                 tabindex: "-1",
-                                class: "filters-popover filters-popover-fixed w-[min(420px,calc(100vw-24px))] overflow-y-auto px-4 py-3 space-y-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-bronze-hi",
+                                class: "filters-popover filters-popover-fixed w-[min(420px,calc(100vw-24px))] overflow-y-auto px-4 py-3 space-y-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
                                 "data-state": faustus_filters_phase.data_state(),
                                 aria_hidden: if faustus_filters_phase.is_exiting() { Some("true") } else { None },
                                 "inert": faustus_filters_phase.is_exiting().then_some(""),

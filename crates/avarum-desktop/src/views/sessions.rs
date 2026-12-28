@@ -1052,7 +1052,7 @@ pub fn SessionsView(
                                                                     button {
                                                                         id: "sess-row-{row_idx}",
                                                                         r#type: "button",
-                                                                        class: "flex w-full cursor-pointer flex-col rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                                        class: "flex w-full cursor-pointer flex-col rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                                         aria_pressed: is_open.to_string(),
                                                                         onclick: move |ev| {
                                                                             ev.stop_propagation();
@@ -1296,7 +1296,7 @@ pub fn SessionsView(
                                                                     button {
                                                                         id: "strat-row-{row_idx}",
                                                                         r#type: "button",
-                                                                        class: "row-primary w-full cursor-pointer rounded-xs text-left font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                                        class: "row-primary w-full cursor-pointer rounded-xs text-left font-medium focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                                         onclick: move |ev| {
                                                                             ev.stop_propagation();
                                                                             search.set(drill_btn.clone());
@@ -1472,7 +1472,7 @@ pub fn SessionsView(
                                                                     button {
                                                                         id: "preset-row-{row_idx}",
                                                                         r#type: "button",
-                                                                        class: "flex w-full cursor-pointer flex-col rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                                                                        class: "flex w-full cursor-pointer flex-col rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                                                                         aria_pressed: is_open.to_string(),
                                                                         onclick: move |ev| {
                                                                             ev.stop_propagation();

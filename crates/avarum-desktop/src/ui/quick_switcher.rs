@@ -966,7 +966,7 @@ fn QuickSwitcherPanel(
                 aria_modal: if exiting { None } else { Some("true") },
                 aria_label: "Quick switcher",
                 "data-state": "{state_attr}",
-                class: "quick-switcher-dialog flex w-full max-w-[540px] flex-col overflow-hidden focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi",
+                class: "quick-switcher-dialog flex w-full max-w-[540px] flex-col overflow-hidden focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus",
                 onclick: move |ev| ev.stop_propagation(),
                 onkeydown: move |ev| {
                     if !exiting && ev.key() == Key::Escape {

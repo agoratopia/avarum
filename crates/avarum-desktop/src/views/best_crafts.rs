@@ -1196,7 +1196,7 @@ pub fn BestCraftsView(
                                 aria_modal: "true",
                                 aria_label: "Filters",
                                 tabindex: "-1",
-                                class: "filters-popover filters-popover-fixed w-[min(560px,calc(100vw-24px))] overflow-y-auto px-4 py-3 space-y-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-bronze-hi",
+                                class: "filters-popover filters-popover-fixed w-[min(560px,calc(100vw-24px))] overflow-y-auto px-4 py-3 space-y-3 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
                                     "data-state": filters_phase.data_state(),
                                     aria_hidden: if filters_phase.is_exiting() { Some("true") } else { None },
                                     "inert": filters_phase.is_exiting().then_some(""),
@@ -2081,8 +2081,8 @@ fn CraftDetailPane(
                     div { class: "rule-taper" }
                 }
 
-                // Glance figure
-                div { class: "flex items-baseline justify-between gap-3 py-1",
+                // Glance figure (open editorial ledger band)
+                div { class: "glance-band flex items-baseline justify-between gap-3",
                     div { class: "space-y-0.5",
                         span { class: "label-sc block", "Profit / Craft" }
                         if let Some(div_str) = div_equiv {

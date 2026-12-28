@@ -66,7 +66,7 @@ Full third-party licenses and copyright notices are in
 
 Avarum uses unique base data derived from Path of Building Community (MIT),
 market and game metadata from poe.ninja, RePoE, and `repoe-fork/dat-export`,
-and bundled Alegreya / IBM Plex fonts (SIL OFL 1.1).
+and bundled Marcellus SC, Instrument Sans, and IBM Plex Mono fonts (SIL OFL 1.1).
 
 ## License
 

@@ -471,9 +471,9 @@ pub fn NotificationHistoryDrawer(
     let cur_swap = list_swap_seq();
 
     let panel_cls = if is_narrow {
-        "pane-enter fixed inset-x-0 bottom-0 z-[var(--z-global-drawer)] flex max-h-[82dvh] flex-col rounded-t-[14px] border-t border-line-strong bg-raised shadow-panel focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi"
+        "pane-enter fixed inset-x-0 bottom-0 z-[var(--z-global-drawer)] flex max-h-[82dvh] flex-col rounded-t-[14px] border-t border-line-strong bg-raised shadow-panel focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
     } else {
-        "pane-enter fixed top-9 right-0 bottom-0 z-[var(--z-global-drawer)] flex w-[400px] max-w-[92vw] flex-col border-l border-line-strong bg-raised shadow-panel focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-bronze-hi"
+        "pane-enter fixed top-9 right-0 bottom-0 z-[var(--z-global-drawer)] flex w-[400px] max-w-[92vw] flex-col border-l border-line-strong bg-raised shadow-panel focus:outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
     };
 
     rsx! {

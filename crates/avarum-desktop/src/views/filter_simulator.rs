@@ -1065,7 +1065,7 @@ fn GroundDropPlate(
                 r#type: "button",
                 role: "option",
                 aria_selected: selected.to_string(),
-                class: "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-xs border border-dashed border-line-strong bg-raised/60 px-2.5 py-1 text-xs text-faint opacity-75 transition-opacity duration-fast hover:opacity-100 focus-visible:outline-2 focus-visible:outline-bronze-hi {ring_class}",
+                class: "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-xs border border-dashed border-line-strong bg-raised/60 px-2.5 py-1 text-xs text-faint opacity-75 transition-opacity duration-fast hover:opacity-100 focus-visible:outline-2 focus-visible:outline-focus {ring_class}",
                 title: "Hidden by filter",
                 onclick: move |_| onclick.call(()),
                 span { class: "truncate line-through", "{display}" }
@@ -1124,7 +1124,7 @@ fn GroundDropPlate(
             r#type: "button",
             role: "option",
             aria_selected: selected.to_string(),
-            class: "inline-flex max-w-full cursor-pointer items-center gap-1.5 px-2.5 py-1 font-display tracking-[0.04em] transition-opacity duration-fast hover:opacity-95 focus-visible:outline-2 focus-visible:outline-bronze-hi {ring_class}",
+            class: "inline-flex max-w-full cursor-pointer items-center gap-1.5 px-2.5 py-1 font-display tracking-[0.04em] transition-opacity duration-fast hover:opacity-95 focus-visible:outline-2 focus-visible:outline-focus {ring_class}",
             style: "background-color: {bg}; color: {text_hex}; border: {border_css}; font-size: {font_px}; line-height: 1.25;",
             onclick: move |_| onclick.call(()),
             {plate_inner}

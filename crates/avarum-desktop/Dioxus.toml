@@ -9,6 +9,7 @@ identifier = "io.avarum.desktop"
 publisher = "agoratopia"
 icon = ["assets/icon.ico", "assets/icon.png"]
 resources = [
-  "assets/fonts/Alegreya-LICENSE.txt",
+  "assets/fonts/Marcellus-LICENSE.txt",
+  "assets/fonts/InstrumentSans-LICENSE.txt",
   "assets/fonts/IBMPlex-LICENSE.txt",
 ]

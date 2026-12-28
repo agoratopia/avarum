@@ -4,7 +4,7 @@
 //! Uses flat OKLCH charcoal
 //! surface (`--bg-base`), `1px` translucent warm-white hairline border, native
 //! Windows DWM shadow, non-focusable (`WS_EX_NOACTIVATE`) window so players can
-//! click runes beside the rail without focus fighting, and IBM Plex Sans tabular
+//! click runes beside the rail without focus fighting, and Instrument Sans tabular
 //! price badges vertically aligned to each in-game row's OCR bounding box.
 
 use std::cell::Cell;
