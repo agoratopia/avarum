@@ -7,6 +7,7 @@ use avarum_core::push::{
     normalize_ntfy_base_url, normalize_ntfy_token, normalize_ntfy_topic,
 };
 use avarum_core::regex_builder::{MapRollFilters, build_map_rolling_regex};
+use dioxus::core::Task;
 use dioxus::prelude::*;
 
 use crate::api::{ApiClient, ConnectionState};
@@ -134,6 +135,22 @@ pub fn classify_session_probe_outcome(
         Err(TradeClientError::InvalidSessionId(msg)) => SessionProbeOutcome {
             ok: false,
             message: msg.clone(),
+        },
+        Err(TradeClientError::HttpStatus { status: 429, .. }) => SessionProbeOutcome {
+            ok: false,
+            message: "pathofexile.com rate limit reached. Wait a moment and try again.".to_owned(),
+        },
+        Err(TradeClientError::HttpStatus {
+            status: 500..=599, ..
+        }) => SessionProbeOutcome {
+            ok: false,
+            message: "pathofexile.com is temporarily unavailable. Try again shortly.".to_owned(),
+        },
+        Err(TradeClientError::HttpStatus { .. }) => SessionProbeOutcome {
+            ok: false,
+            message:
+                "pathofexile.com could not verify this POESESSID right now. Try again shortly."
+                    .to_owned(),
         },
         Err(TradeClientError::Transport(_)) => SessionProbeOutcome {
             ok: false,
@@ -554,9 +571,13 @@ pub fn SettingsView(
     let mut testing_server = use_signal(|| false);
     let mut server_probe = use_signal(|| Option::<ProbeOutcome>::None);
     let mut server_probe_seq = use_signal(|| 0u64);
+    let mut server_probe_task = use_signal(|| Option::<Task>::None);
     let mut testing_session = use_signal(|| false);
     let mut session_probe = use_signal(|| Option::<SessionProbeOutcome>::None);
     let mut session_probe_seq = use_signal(|| 0u64);
+    let mut session_probe_task = use_signal(|| Option::<Task>::None);
+    // Persistent trade client preserves session_bucket rate-limit cooldowns across clicks.
+    let session_trade_client = use_hook(|| TradeClient::new(""));
 
     // Latest persisted snapshots synced from props + local commits so rapid back-to-back
     // edits compose without losing updates while still honoring external config mutations.
@@ -627,6 +648,14 @@ pub fn SettingsView(
     if *synced_conn.peek() != cur_persisted_conn {
         pc_session.set(cur_persisted_conn.clone());
         synced_conn.set(cur_persisted_conn);
+        if let Some(prev) = session_probe_task.write().take() {
+            prev.cancel();
+        }
+        let seq = session_probe_seq.peek().wrapping_add(1);
+        session_probe_seq.set(seq);
+        testing_session.set(false);
+        session_probe.set(None);
+        session_error.set(None);
         if pc_session.peek().trim() == config.price_check.poe_session_id.trim()
             && let Some(ref mem) = view_mem
         {
@@ -757,6 +786,12 @@ pub fn SettingsView(
     let notif_bus_for_drop = notif_bus;
     use_drop(move || {
         on_recording_hotkey.call(false);
+        if let Some(prev) = server_probe_task.write().take() {
+            prev.cancel();
+        }
+        if let Some(prev) = session_probe_task.write().take() {
+            prev.cancel();
+        }
         if let Some(bus) = notif_bus_for_drop {
             bus.set_hud_reposition_mode(false);
         }
@@ -1150,13 +1185,16 @@ pub fn SettingsView(
     let is_auth_paused =
         connection_state.is_auth_paused() || connection_state.is_upgrade_required();
     let on_test_server = move |_| {
+        if let Some(prev) = server_probe_task.write().take() {
+            prev.cancel();
+        }
         let seq = server_probe_seq.peek().wrapping_add(1);
         server_probe_seq.set(seq);
         server_probe.set(None);
         let should_reconnect = is_auth_paused;
         let reconnect_cb = on_reconnect_sse;
         testing_server.set(true);
-        spawn(async move {
+        let task = spawn(async move {
             let outcome = match ApiClient::new() {
                 Ok(client) => match client.health().await {
                     Ok(health) => match client.leagues().await {
@@ -1200,6 +1238,7 @@ pub fn SettingsView(
                 let probe_ok = outcome.ok;
                 server_probe.set(Some(outcome));
                 testing_server.set(false);
+                server_probe_task.set(None);
                 if probe_ok
                     && should_reconnect
                     && let Some(cb) = reconnect_cb
@@ -1208,8 +1247,10 @@ pub fn SettingsView(
                 }
             }
         });
+        server_probe_task.set(Some(task));
     };
 
+    let session_trade_client_for_test = session_trade_client.clone();
     let on_test_session = move |_| {
         let draft = pc_session.peek().clone();
         let validation = validate_connection_fields(&draft);
@@ -1223,20 +1264,28 @@ pub fn SettingsView(
             ))));
             return;
         }
+        if let Some(prev) = session_probe_task.write().take() {
+            prev.cancel();
+        }
         let seq = session_probe_seq.peek().wrapping_add(1);
         session_probe_seq.set(seq);
         session_probe.set(None);
         testing_session.set(true);
-        spawn(async move {
-            let outcome = match TradeClient::new(&cleaned_sess) {
-                Ok(client) => classify_session_probe_outcome(&client.verify_session().await),
+        let client_res = session_trade_client_for_test.clone();
+        let task = spawn(async move {
+            let outcome = match client_res {
+                Ok(client) => {
+                    classify_session_probe_outcome(&client.verify_session_id(&cleaned_sess).await)
+                }
                 Err(err) => classify_session_probe_outcome(&Err(err)),
             };
             if *session_probe_seq.peek() == seq {
                 session_probe.set(Some(outcome));
                 testing_session.set(false);
+                session_probe_task.set(None);
             }
         });
+        session_probe_task.set(Some(task));
     };
 
     let config_for_save = config.clone();
@@ -1407,7 +1456,11 @@ pub fn SettingsView(
                                                         Tip {
                                                             label: "About POESESSID".to_owned(),
                                                             icon: Some(GlyphKind::Info),
-                                                            detail: "Optional browser session cookie sent directly to pathofexile.com to raise trade rate limits; encrypted locally and never sent to the Avarum server.".to_owned(),
+                                                            detail: if cfg!(target_os = "windows") {
+                                                                "Optional browser session cookie sent directly to pathofexile.com to raise trade rate limits; encrypted with Windows DPAPI and never sent to the Avarum server.".to_owned()
+                                                            } else {
+                                                                "Optional browser session cookie sent directly to pathofexile.com to raise trade rate limits; stored locally and never sent to the Avarum server.".to_owned()
+                                                            },
                                                         }
                                                     }
                                                     span {
@@ -1442,6 +1495,9 @@ pub fn SettingsView(
                                                                 pc_session.set(ev.value());
                                                                 persist_conn_draft();
                                                                 session_error.set(None);
+                                                                if let Some(prev) = session_probe_task.write().take() {
+                                                                    prev.cancel();
+                                                                }
                                                                 let seq = session_probe_seq.peek().wrapping_add(1);
                                                                 session_probe_seq.set(seq);
                                                                 testing_session.set(false);
@@ -1480,7 +1536,11 @@ pub fn SettingsView(
                                                             } else if needs_explicit_save && !conn_dirty {
                                                                 Some("Save to replace the unreadable config file")
                                                             } else if can_save_idle {
-                                                                Some("Encrypt and save POESESSID locally")
+                                                                if cfg!(target_os = "windows") {
+                                                                    Some("Encrypt with Windows DPAPI and save POESESSID locally")
+                                                                } else {
+                                                                    Some("Save POESESSID locally")
+                                                                }
                                                             } else {
                                                                 Some("No unsaved changes")
                                                             },
@@ -3797,6 +3857,22 @@ mod tests {
         let missing = classify_session_probe_outcome(&Err(TradeClientError::MissingSession));
         assert!(!missing.ok);
         assert!(missing.message.contains("POESESSID"));
+
+        let not_found = classify_session_probe_outcome(&Err(TradeClientError::HttpStatus {
+            status: 404,
+            message: "Not Found".to_owned(),
+        }));
+        assert!(!not_found.ok);
+        assert!(not_found.message.contains("POESESSID"));
+        assert!(!not_found.message.contains("listing"));
+
+        let unavailable = classify_session_probe_outcome(&Err(TradeClientError::HttpStatus {
+            status: 503,
+            message: "Service Unavailable".to_owned(),
+        }));
+        assert!(!unavailable.ok);
+        assert!(unavailable.message.contains("pathofexile.com"));
+        assert!(unavailable.message.contains("unavailable"));
 
         let transport = classify_session_probe_outcome(&Err(TradeClientError::Transport(
             "dns error".to_owned(),

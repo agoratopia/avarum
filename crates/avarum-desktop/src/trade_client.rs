@@ -1431,15 +1431,7 @@ impl TradeClient {
     ) -> Result<Self, TradeClientError> {
         let parsed_origin = Url::parse(origin.trim())
             .map_err(|e| TradeClientError::InvalidOrigin(e.to_string()))?;
-        let cleaned_session = validate_poe_session_id(poe_session_id)
-            .map_err(|e| TradeClientError::InvalidSessionId(e.to_string()))?;
-        let session_cookie = if cleaned_session.is_empty() {
-            None
-        } else {
-            let header = HeaderValue::from_str(&format!("POESESSID={cleaned_session}"))
-                .map_err(|e| TradeClientError::InvalidSessionId(e.to_string()))?;
-            Some(header)
-        };
+        let session_cookie = build_session_cookie_header(poe_session_id)?;
 
         let user_agent = format!(
             "OAuth avarum/{} (contact: https://github.com/agoratopia/avarum)",
@@ -2374,23 +2366,24 @@ impl TradeClient {
         parse_trade_history_json(&body, Utc::now().timestamp()).map_err(TradeClientError::Decode)
     }
 
-    /// Validates the configured local `POESESSID` cookie directly against
-    /// `pathofexile.com` using a lightweight read-only authenticated trade
-    /// endpoint (`GET /api/trade/ignore`) with redirects disabled so the cookie
-    /// can never leak across redirects.
+    /// Validates a `POESESSID` cookie directly against `pathofexile.com` using
+    /// a lightweight read-only authenticated trade endpoint
+    /// (`GET /api/trade/ignore`) with redirects disabled so the cookie can
+    /// never leak across redirects, while reusing this client's persistent
+    /// session rate-limit bucket across repeated checks and draft edits.
     ///
-    /// Fails fast with [`TradeClientError::MissingSession`] when no session is
-    /// configured, without making any network call.
+    /// Fails fast with [`TradeClientError::MissingSession`] when
+    /// `poe_session_id` is empty or [`TradeClientError::InvalidSessionId`] when
+    /// it contains invalid cookie characters, without making any network call.
     ///
     /// # Errors
     /// Returns [`TradeClientError::SessionRequired`] on HTTP 401/403 or login
     /// redirect, [`TradeClientError::RateLimited`] on HTTP 429 or active
     /// cooldown, or transport/HTTP/decode errors otherwise.
-    pub async fn verify_session(&self) -> Result<(), TradeClientError> {
-        let Some(cookie) = self.session_cookie.clone() else {
+    pub async fn verify_session_id(&self, poe_session_id: &str) -> Result<(), TradeClientError> {
+        let Some(cookie) = build_session_cookie_header(poe_session_id)? else {
             return Err(TradeClientError::MissingSession);
         };
-
         let check_url = self.build_session_check_url()?;
         let mut noop = |_| {};
         let permit = self.session_bucket.acquire_slot(&mut noop).await?;
@@ -2548,6 +2541,22 @@ impl TradeClient {
     }
 }
 
+/// Builds a sensitive `Cookie: POESESSID=<value>` header after validating
+/// `poe_session_id`. Returns `Ok(None)` when `poe_session_id` is empty.
+fn build_session_cookie_header(
+    poe_session_id: &str,
+) -> Result<Option<HeaderValue>, TradeClientError> {
+    let cleaned_session = validate_poe_session_id(poe_session_id)
+        .map_err(|e| TradeClientError::InvalidSessionId(e.to_string()))?;
+    if cleaned_session.is_empty() {
+        return Ok(None);
+    }
+    let mut header = HeaderValue::from_str(&format!("POESESSID={cleaned_session}"))
+        .map_err(|e| TradeClientError::InvalidSessionId(e.to_string()))?;
+    header.set_sensitive(true);
+    Ok(Some(header))
+}
+
 /// Classifies the HTTP status returned by a `POESESSID` session validation check.
 ///
 /// # Errors
@@ -2601,7 +2610,7 @@ pub fn classify_session_check_body(body: &str) -> Result<(), TradeClientError> {
     }
     let val: Value =
         serde_json::from_str(trimmed).map_err(|e| TradeClientError::Decode(e.to_string()))?;
-    if let Some(err_obj) = val.get("error") {
+    if let Some(err_obj) = val.get("error").filter(|v| !v.is_null()) {
         let code = err_obj.get("code").and_then(Value::as_i64);
         let message = err_obj
             .get("message")
@@ -2621,6 +2630,11 @@ pub fn classify_session_check_body(body: &str) -> Result<(), TradeClientError> {
         } else {
             message.to_owned()
         }));
+    }
+    if val.as_object().and_then(|o| o.get("result")).is_none() {
+        return Err(TradeClientError::Decode(
+            "missing result field in session check response".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -6932,6 +6946,22 @@ mod tests {
 
         assert_eq!(classify_session_check_body(r#"{"result":[]}"#), Ok(()));
         assert_eq!(
+            classify_session_check_body(r#"{"error":null,"result":[]}"#),
+            Ok(())
+        );
+        assert!(matches!(
+            classify_session_check_body("{}"),
+            Err(TradeClientError::Decode(_))
+        ));
+        assert!(matches!(
+            classify_session_check_body("[]"),
+            Err(TradeClientError::Decode(_))
+        ));
+        assert!(matches!(
+            classify_session_check_body("null"),
+            Err(TradeClientError::Decode(_))
+        ));
+        assert_eq!(
             classify_session_check_body("<!DOCTYPE html><html>Login</html>"),
             Err(TradeClientError::SessionRequired)
         );
@@ -6951,15 +6981,24 @@ mod tests {
             classify_session_check_body("not-json"),
             Err(TradeClientError::Decode(_))
         ));
+
+        let sensitive_cookie = build_session_cookie_header("secret-token")
+            .unwrap()
+            .unwrap();
+        assert!(sensitive_cookie.is_sensitive());
     }
 
     #[tokio::test]
-    async fn verify_session_checks_cookie_respects_status_codes_and_never_follows_redirects() {
+    async fn verify_session_id_checks_status_codes_and_never_follows_redirects() {
         let client_no_session = TradeClient::with_origin("https://trade.invalid", "").unwrap();
         assert_eq!(
-            client_no_session.verify_session().await,
+            client_no_session.verify_session_id("   ").await,
             Err(TradeClientError::MissingSession)
         );
+        assert!(matches!(
+            client_no_session.verify_session_id("bad cookie").await,
+            Err(TradeClientError::InvalidSessionId(_))
+        ));
 
         let redirect_hits = Arc::new(AtomicUsize::new(0));
         let hits_clone = Arc::clone(&redirect_hits);
@@ -6980,13 +7019,7 @@ mod tests {
                     }
                     match cookie {
                         Some("POESESSID=valid-cookie") => {
-                            let mut h = HeaderMap::new();
-                            h.insert("x-rate-limit-account", HeaderValue::from_static("5:10:60"));
-                            h.insert(
-                                "x-rate-limit-account-state",
-                                HeaderValue::from_static("1:10:0"),
-                            );
-                            (StatusCode::OK, h, r#"{"result":[]}"#)
+                            (StatusCode::OK, HeaderMap::new(), r#"{"result":[]}"#)
                         }
                         Some("POESESSID=expired-401") => (
                             StatusCode::UNAUTHORIZED,
@@ -7005,11 +7038,6 @@ mod tests {
                                 HeaderValue::from_static("/login"),
                             );
                             (StatusCode::FOUND, h, "")
-                        }
-                        Some("POESESSID=rate-429") => {
-                            let mut h = HeaderMap::new();
-                            h.insert(RETRY_AFTER, HeaderValue::from_static("22"));
-                            (StatusCode::TOO_MANY_REQUESTS, h, "")
                         }
                         _ => (StatusCode::UNAUTHORIZED, HeaderMap::new(), ""),
                     }
@@ -7032,33 +7060,67 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let ok_client = TradeClient::with_origin(&origin, "valid-cookie").unwrap();
-        assert_eq!(ok_client.verify_session().await, Ok(()));
-
-        let unauth_client = TradeClient::with_origin(&origin, "expired-401").unwrap();
+        let client = TradeClient::with_origin(&origin, "").unwrap();
+        assert_eq!(client.verify_session_id("valid-cookie").await, Ok(()));
         assert_eq!(
-            unauth_client.verify_session().await,
+            client.verify_session_id("expired-401").await,
             Err(TradeClientError::SessionRequired)
         );
-
-        let forbidden_client = TradeClient::with_origin(&origin, "forbidden-403").unwrap();
         assert_eq!(
-            forbidden_client.verify_session().await,
+            client.verify_session_id("forbidden-403").await,
             Err(TradeClientError::SessionRequired)
         );
-
-        let redirect_client = TradeClient::with_origin(&origin, "redirect-302").unwrap();
         assert_eq!(
-            redirect_client.verify_session().await,
+            client.verify_session_id("redirect-302").await,
             Err(TradeClientError::SessionRequired)
         );
         assert_eq!(redirect_hits.load(Ordering::SeqCst), 0);
 
-        let limited_client = TradeClient::with_origin(&origin, "rate-429").unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn verify_session_id_persists_429_cooldown_across_calls() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+        let app = Router::new().route(
+            "/api/trade/ignore",
+            get(move || {
+                let hits = Arc::clone(&hits_clone);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let mut h = HeaderMap::new();
+                    h.insert("x-rate-limit-rules", HeaderValue::from_static("Account"));
+                    h.insert("x-rate-limit-account", HeaderValue::from_static("5:10:60"));
+                    h.insert(
+                        "x-rate-limit-account-state",
+                        HeaderValue::from_static("6:10:22"),
+                    );
+                    h.insert(RETRY_AFTER, HeaderValue::from_static("22"));
+                    (StatusCode::TOO_MANY_REQUESTS, h, "")
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let persistent_client = TradeClient::with_origin(&origin, "").unwrap();
         assert_eq!(
-            limited_client.verify_session().await,
+            persistent_client.verify_session_id("rate-429").await,
             Err(TradeClientError::RateLimited { wait_secs: 22 })
         );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Second check fails fast from persisted session_bucket without hitting server.
+        assert!(matches!(
+            persistent_client.verify_session_id("other-cookie").await,
+            Err(TradeClientError::RateLimited { wait_secs }) if wait_secs >= 1
+        ));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
 
         server.abort();
     }

@@ -553,34 +553,53 @@ pub fn resolve_validated_filter_path(profile: &FilterProfile) -> Result<PathBuf,
     Ok(default_filter_dir(profile.game).join(FILTER_FILENAME))
 }
 
+/// Returns the active pinned league name for `profile` only when
+/// `profile.pinned_league` is non-empty and either `leagues` is empty (offline)
+/// or `(profile.game, name)` is present in `leagues`.
+#[must_use]
+pub fn active_pinned_league<'a>(
+    leagues: &[LeagueInfo],
+    profile: &'a FilterProfile,
+) -> Option<&'a str> {
+    let name = profile
+        .pinned_league
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if leagues.is_empty()
+        || leagues
+            .iter()
+            .any(|l| l.game == profile.game && l.name == name)
+    {
+        Some(name)
+    } else {
+        None
+    }
+}
+
 /// Resolves the effective filter league for `profile`.
 ///
 /// - When `profile.pinned_league` is configured and available (or when offline),
 ///   uses the explicit pinned league regardless of `active_league`.
-/// - When `profile.pinned_league` is unset (`None` or blank), follows the active
-///   `TitleBar` league (`active_league`) when available, falling back to the game's
-///   default softcore challenge league via [`pick_default_league`] only if no
-///   active league is set.
+/// - When `profile.pinned_league` is unset (`None`, blank, or ended), follows the
+///   active `TitleBar` league (`active_league`) when available, falling back to
+///   the game's default softcore challenge league via [`pick_default_league`]
+///   only if no active league is set.
 #[must_use]
 pub fn resolve_pinned_filter_league(
     leagues: &[LeagueInfo],
     profile: &FilterProfile,
     active_league: Option<&str>,
 ) -> Option<String> {
+    if let Some(name) = active_pinned_league(leagues, profile) {
+        return Some(name.to_owned());
+    }
+
     let pinned = profile
         .pinned_league
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-
-    if let Some(name) = pinned
-        && (leagues.is_empty()
-            || leagues
-                .iter()
-                .any(|l| l.game == profile.game && l.name == name))
-    {
-        return Some(name.to_owned());
-    }
 
     let active = active_league.map(str::trim).filter(|s| !s.is_empty());
     if let Some(name) = active
@@ -592,20 +611,17 @@ pub fn resolve_pinned_filter_league(
     pick_default_league(leagues, profile.game, active).or_else(|| pinned.map(str::to_owned))
 }
 
-/// Returns `true` when `profile` has an explicit pinned league whose resolved
-/// league differs from the active `TitleBar` league.
+/// Returns `true` when `profile` has an active pinned league (in `leagues`, or
+/// while offline) whose resolved league differs from the active `TitleBar`
+/// league.
 #[must_use]
 pub fn is_pinned_league_mismatch(
+    leagues: &[LeagueInfo],
     profile: &FilterProfile,
     resolved_league: Option<&str>,
     active_league: Option<&str>,
 ) -> bool {
-    let has_pin = profile
-        .pinned_league
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|s| !s.is_empty());
-    if !has_pin {
+    if active_pinned_league(leagues, profile).is_none() {
         return false;
     }
     match (
@@ -855,9 +871,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolve_pinned_league_handles_challenge_default_offline_and_unknown_pins() {
-        let leagues = vec![
+    fn sample_poe1_leagues() -> Vec<LeagueInfo> {
+        vec![
             LeagueInfo {
                 id: 1,
                 game: Game::Poe1,
@@ -888,7 +903,12 @@ mod tests {
                 ended_at: None,
                 rated_markets: 50,
             },
-        ];
+        ]
+    }
+
+    #[test]
+    fn resolve_pinned_league_handles_challenge_default_offline_and_unknown_pins() {
+        let leagues = sample_poe1_leagues();
 
         let mut profile = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Standard);
         // Unpinned profile without an active league falls back to the challenge default.
@@ -896,7 +916,6 @@ mod tests {
             resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
             Some("Settlers")
         );
-
         // Unpinned profile follows the active TitleBar league when present.
         assert_eq!(
             resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
@@ -911,60 +930,79 @@ mod tests {
             resolve_pinned_filter_league(&[], &profile, Some("Standard")).as_deref(),
             Some("Standard")
         );
-        // Unpinned profile is never a pinned mismatch.
-        assert!(!is_pinned_league_mismatch(
-            &profile,
-            Some("Standard"),
-            Some("Settlers")
-        ));
 
-        // Explicit pin overrides the active TitleBar league and reports mismatch when different.
+        // Explicit pin overrides the active TitleBar league online and offline.
         profile.pinned_league = Some("Hardcore Settlers".to_owned());
-        let resolved_pin = resolve_pinned_filter_league(&leagues, &profile, Some("Settlers"));
-        assert_eq!(resolved_pin.as_deref(), Some("Hardcore Settlers"));
-        assert!(is_pinned_league_mismatch(
-            &profile,
-            resolved_pin.as_deref(),
-            Some("Settlers")
-        ));
-        assert!(!is_pinned_league_mismatch(
-            &profile,
-            resolved_pin.as_deref(),
+        assert_eq!(
+            resolve_pinned_filter_league(&leagues, &profile, Some("Settlers")).as_deref(),
             Some("Hardcore Settlers")
-        ));
-
-        // Offline (empty league list) keeps pinned league over active league.
+        );
         assert_eq!(
             resolve_pinned_filter_league(&[], &profile, Some("Settlers")).as_deref(),
             Some("Hardcore Settlers")
         );
 
-        // Ended/unknown pin falls back to active TitleBar league, or challenge default when unset.
-        profile.pinned_league = Some("OldEndedLeague".to_owned());
-        assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
-            Some("Standard")
-        );
-        assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
-            Some("Settlers")
-        );
+        // Ended/unknown or blank pins fall back to active TitleBar league, then challenge default.
+        for pin in ["OldEndedLeague", "   "] {
+            profile.pinned_league = Some(pin.to_owned());
+            assert_eq!(
+                resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
+                Some("Standard")
+            );
+            assert_eq!(
+                resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
+                Some("Settlers")
+            );
+        }
+    }
+
+    #[test]
+    fn active_pinned_league_and_mismatch_handle_active_ended_and_offline_pins() {
+        let leagues = sample_poe1_leagues();
+        let mut profile = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Standard);
+
+        assert_eq!(active_pinned_league(&leagues, &profile), None);
         assert!(!is_pinned_league_mismatch(
+            &leagues,
             &profile,
             Some("Standard"),
+            Some("Settlers")
+        ));
+
+        profile.pinned_league = Some("Hardcore Settlers".to_owned());
+        assert_eq!(
+            active_pinned_league(&leagues, &profile),
+            Some("Hardcore Settlers")
+        );
+        assert_eq!(
+            active_pinned_league(&[], &profile),
+            Some("Hardcore Settlers")
+        );
+        assert!(is_pinned_league_mismatch(
+            &leagues,
+            &profile,
+            Some("Hardcore Settlers"),
+            Some("Settlers")
+        ));
+        assert!(!is_pinned_league_mismatch(
+            &leagues,
+            &profile,
+            Some("Hardcore Settlers"),
+            Some("Hardcore Settlers")
+        ));
+
+        // Ended pin is not actively pinned and never triggers a mismatch badge.
+        profile.pinned_league = Some("OldEndedLeague".to_owned());
+        assert_eq!(active_pinned_league(&leagues, &profile), None);
+        assert!(!is_pinned_league_mismatch(
+            &leagues,
+            &profile,
+            Some("Settlers"),
             Some("Standard")
         ));
 
-        // Whitespace-only pin treated as unset and follows active TitleBar league.
         profile.pinned_league = Some("   ".to_owned());
-        assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile, Some("Standard")).as_deref(),
-            Some("Standard")
-        );
-        assert_eq!(
-            resolve_pinned_filter_league(&leagues, &profile, None).as_deref(),
-            Some("Settlers")
-        );
+        assert_eq!(active_pinned_league(&leagues, &profile), None);
     }
 
     #[test]

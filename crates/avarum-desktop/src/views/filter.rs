@@ -25,7 +25,8 @@ use dioxus::prelude::*;
 
 use crate::client_log::{FilterAreaNudge, FilterNudgeTarget, evaluate_filter_area_nudge};
 use crate::filter_sync::{
-    FilterSyncStatus, is_pinned_league_mismatch, resolve_filter_path, resolve_pinned_filter_league,
+    FilterSyncStatus, active_pinned_league, is_pinned_league_mismatch, resolve_filter_path,
+    resolve_pinned_filter_league,
 };
 use crate::format::{format_local_timestamp, format_timestamp_freshness, group_leagues};
 use crate::routes::{SavedViewState, ToolId, ViewMemoryHandle};
@@ -794,6 +795,13 @@ pub fn FilterView(
 
     let resolved_league =
         resolve_pinned_filter_league(&leagues, &profile, active_league.as_deref());
+    let is_pinned = active_pinned_league(&leagues, &profile).is_some();
+    let has_league_mismatch = is_pinned_league_mismatch(
+        &leagues,
+        &profile,
+        resolved_league.as_deref(),
+        active_league.as_deref(),
+    );
     let league_groups = group_leagues(&leagues, game);
     let target_path = resolve_filter_path(&profile);
     let matching_board =
@@ -859,6 +867,8 @@ pub fn FilterView(
                     profile: profile.clone(),
                     active_league: active_league.clone(),
                     resolved_league: resolved_league.clone(),
+                    is_pinned,
+                    has_mismatch: has_league_mismatch,
                     league_groups,
                     leagues_loading,
                     leagues_failed: league_ctx.is_some_and(|h| (h.error)().is_some()),
@@ -1153,6 +1163,8 @@ fn FilterHeaderBar(
     profile: FilterProfile,
     active_league: Option<String>,
     resolved_league: Option<String>,
+    is_pinned: bool,
+    has_mismatch: bool,
     league_groups: Vec<crate::format::LeagueGroup>,
     leagues_loading: bool,
     leagues_failed: bool,
@@ -1169,16 +1181,6 @@ fn FilterHeaderBar(
     on_open_settings: EventHandler<()>,
 ) -> Element {
     let leagues_empty = league_groups.is_empty();
-    let is_pinned = profile
-        .pinned_league
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|s| !s.is_empty());
-    let has_mismatch = is_pinned_league_mismatch(
-        &profile,
-        resolved_league.as_deref(),
-        active_league.as_deref(),
-    );
     let sync_btn = filter_sync_button_spec(syncing, has_pending_edits, has_draft_errors);
     let profile_for_pin = profile.clone();
     let profile_for_unpin = profile.clone();
