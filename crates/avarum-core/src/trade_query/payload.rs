@@ -311,7 +311,7 @@ fn build_root_filters(
             filters.min_ilvl.map(u32::from),
             filters.max_ilvl.map(u32::from),
         );
-        if let Some(qual) = filters.min_gem_quality {
+        if let Some(qual) = filters.min_gem_quality.or(filters.min_quality) {
             type_f.insert("quality".to_owned(), json!({ "min": qual }));
         }
     }
@@ -528,7 +528,7 @@ fn build_misc_filters(filters: &ActiveFilters, game: Game) -> serde_json::Map<St
         misc.insert("gem_sockets".to_owned(), json!({ "min": sockets }));
     }
     if game == Game::Poe1
-        && let Some(qual) = filters.min_gem_quality
+        && let Some(qual) = filters.min_gem_quality.or(filters.min_quality)
     {
         misc.insert("quality".to_owned(), json!({ "min": qual }));
     }

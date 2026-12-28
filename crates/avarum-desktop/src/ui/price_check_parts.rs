@@ -18,6 +18,7 @@ use avarum_core::trade_query::{
     ListingEquipmentStats, ListingSummary, ModFilter, Poe2UpgradeEstimate, TradeListing,
     TradeRarityFilter, TradeStatus, WhatIfPreset, can_normalize_q20, canonical_trade_base_type,
     equipment_filter_specs, normalize_q20_u32, normalize_weapon_dps_q20,
+    poe2_normal_max_rune_sockets,
 };
 pub use avarum_core::trade_query::{has_loosable_bounds, loosen_filter_bounds};
 use avarum_core::unid_unique::{IdVerdict, UnidIdAssessment, UnidIdMode, UnidUniqueCandidate};
@@ -859,6 +860,18 @@ pub fn item_meta_specs_split(item: &ParsedItem) -> (Vec<MetaSpec>, Vec<MetaSpec>
     {
         stats.push((format!("{links}L"), "text-value font-medium"));
     }
+    if let Some(rune_sockets) = item.sockets.as_ref().map(|s| s.rune_sockets)
+        && rune_sockets > 0
+    {
+        let is_exceptional_sockets = poe2_normal_max_rune_sockets(&item.item_class)
+            .is_some_and(|normal_max| rune_sockets > normal_max);
+        let tone = if is_exceptional_sockets {
+            "text-value font-medium"
+        } else {
+            ""
+        };
+        stats.push((format!("{rune_sockets}S"), tone));
+    }
     if let Some(gem) = item.gem.as_ref() {
         stats.push((format!("Lv{}", gem.level), "text-gem-text"));
         if gem.quality > 0 {
@@ -867,7 +880,8 @@ pub fn item_meta_specs_split(item: &ParsedItem) -> (Vec<MetaSpec>, Vec<MetaSpec>
     } else if let Some(q) = item.quality
         && q > 0
     {
-        stats.push((format!("Q+{q}%"), ""));
+        let tone = if q > 20 { "text-value font-medium" } else { "" };
+        stats.push((format!("Q+{q}%"), tone));
     }
     if let Some(stack) = item.stack_size {
         stats.push((format!("{}/{}", stack.current, stack.max), ""));
@@ -905,6 +919,10 @@ pub fn item_meta_specs_split(item: &ParsedItem) -> (Vec<MetaSpec>, Vec<MetaSpec>
         stats.push((format!("{t2_count}× T2"), ""));
     }
 
+    (stats, item_meta_flag_specs(item))
+}
+
+fn item_meta_flag_specs(item: &ParsedItem) -> Vec<MetaSpec> {
     let mut flags = Vec::new();
     if let Some(support) = item.gem.as_ref().and_then(|g| g.imbued_support.as_deref()) {
         flags.push((format!("Imbued: {support}"), "text-gem-text font-medium"));
@@ -930,7 +948,10 @@ pub fn item_meta_specs_split(item: &ParsedItem) -> (Vec<MetaSpec>, Vec<MetaSpec>
     if item.has_flag(ItemFlag::Sanctified) {
         flags.push(("Sanctified".to_owned(), "text-value"));
     }
-    (stats, flags)
+    if item.has_flag(ItemFlag::Exceptional) && !item.name.starts_with("Exceptional ") {
+        flags.push(("Exceptional".to_owned(), "text-value font-medium"));
+    }
+    flags
 }
 
 /// Concise plain-text metadata specs for [`RarityHeader`] and `LedgerTable` rows.
@@ -2604,6 +2625,13 @@ pub fn ModFilterDeck(
             })
         })
         .flatten();
+    let item_gear_qual = (game == Game::Poe2 && item.gem.is_none() && !item.is_commodity())
+        .then(|| {
+            filters
+                .min_quality
+                .or_else(|| item.quality.filter(|&q| q > 20))
+        })
+        .flatten();
     let item_gem_lvl = item.gem.as_ref().map(|g| g.level);
     let item_gem_qual = item.gem.as_ref().map(|g| g.quality).filter(|&q| q > 0);
     let item_gem_sockets = (game == Game::Poe2 && item.rarity == ItemRarity::Gem)
@@ -3123,6 +3151,28 @@ pub fn ModFilterDeck(
                                             onchange.call(FilterChange::toggle(next));
                                         },
                                         "{sockets}S"
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(qual) = item_gear_qual {
+                            {
+                                let active = filters.min_quality.is_some();
+                                rsx! {
+                                    button {
+                                        r#type: "button",
+                                        class: "pill-toggle nums",
+                                        aria_pressed: active.to_string(),
+                                        onclick: move |_| {
+                                            let mut next = filters_sig.peek().clone();
+                                            next.min_quality = if next.min_quality.is_some() {
+                                                None
+                                            } else {
+                                                Some(qual)
+                                            };
+                                            onchange.call(FilterChange::toggle(next));
+                                        },
+                                        "Q ≥ {qual}%"
                                     }
                                 }
                             }
@@ -3946,6 +3996,9 @@ fn summarize_property_filters(filters: &ActiveFilters) -> String {
     }
     if let Some(sockets) = filters.min_sockets {
         parts.push(format!("{sockets}S"));
+    }
+    if let Some(qual) = filters.min_quality {
+        parts.push(format!("Q ≥ {qual}%"));
     }
     if filters.fractured == Some(true) {
         parts.push("Fractured".to_owned());
@@ -7250,5 +7303,44 @@ Item Level: 86
         assert!((estimate_mouse_row_top(f64::NAN, 10.0) - 0.0).abs() < f64::EPSILON);
         assert!((estimate_mouse_row_top(100.0, f64::INFINITY) - 100.0).abs() < f64::EPSILON);
         assert!((estimate_mouse_row_top(100.0, 96.0) - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn exceptional_item_meta_specs_and_property_summary_surface_sockets_and_quality() {
+        let sword = avarum_core::item_parser::parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Normal\nExceptional Holy Longsword\n--------\nSockets: S S S \n--------\nItem Level: 82",
+        )
+        .unwrap();
+        let (stats, flags) = item_meta_specs_split(&sword);
+        assert!(stats.contains(&("3S".to_owned(), "text-value font-medium")));
+        assert!(!flags.iter().any(|(label, _)| label == "Exceptional"));
+
+        let rare_over_q = avarum_core::item_parser::parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Rare\nDoom Edge\nExceptional Holy Longsword\n--------\nQuality: +24% (augmented)\n--------\nItem Level: 82",
+        )
+        .unwrap();
+        let (rare_stats, rare_flags) = item_meta_specs_split(&rare_over_q);
+        assert!(rare_stats.contains(&("Q+24%".to_owned(), "text-value font-medium")));
+        assert!(rare_flags.contains(&("Exceptional".to_owned(), "text-value font-medium")));
+
+        let idx = avarum_core::trade_query::StatIndex::from_catalog(
+            &avarum_core::price_check::TradeCatalogResponse {
+                game: Game::Poe2,
+                updated_at: None,
+                stats: Vec::new(),
+                items: Vec::new(),
+                currencies: Vec::new(),
+            },
+        );
+        let mut filters = avarum_core::trade_query::build_smart_filters(
+            &sword,
+            &idx,
+            Game::Poe2,
+            DEFAULT_ROLL_TOLERANCE_PCT,
+        );
+        filters.min_quality = Some(24);
+        let summary = summarize_property_filters(&filters);
+        assert!(summary.contains("3S"), "summary={summary}");
+        assert!(summary.contains("Q ≥ 24%"), "summary={summary}");
     }
 }

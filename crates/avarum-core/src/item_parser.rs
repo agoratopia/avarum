@@ -122,6 +122,8 @@ pub enum ItemFlag {
     BlightRavaged,
     /// PoE 2 sanctified item (cannot be further modified).
     Sanctified,
+    /// PoE 2 exceptional base item (over-quality or extra rune sockets).
+    Exceptional,
 }
 
 /// Endgame item influences (PoE 1).
@@ -1048,6 +1050,8 @@ pub fn parse_item_text(raw: &str) -> Result<ParsedItem, ParseError> {
 
     if imbued_support.is_some() {
         game_hint = Some(Game::Poe1);
+    } else if flags.contains(&ItemFlag::Exceptional) && game_hint.is_none() {
+        game_hint = Some(Game::Poe2);
     }
 
     // Build gem metadata when applicable.
@@ -1152,6 +1156,7 @@ fn parse_header(lines: &[&str]) -> Result<ParsedHeader, ParseError> {
         return Err(ParseError::MissingName);
     }
 
+    let allow_exceptional = is_exceptional_prefix_rarity(rarity);
     let (name, base_type) = match name_lines.as_slice() {
         [single] => {
             if rarity == ItemRarity::Magic
@@ -1163,11 +1168,11 @@ fn parse_header(lines: &[&str]) -> Result<ParsedHeader, ParseError> {
                     initial_flags.insert(ItemFlag::Blighted);
                 }
             }
-            let cleaned = clean_single_name(single, &mut initial_flags);
+            let cleaned = clean_single_name(single, allow_exceptional, &mut initial_flags);
             (cleaned.display, cleaned.base)
         }
         [first, second, ..] => {
-            let cleaned_base = clean_base_prefix(second, &mut initial_flags);
+            let cleaned_base = clean_base_prefix(second, allow_exceptional, &mut initial_flags);
             ((*first).to_owned(), cleaned_base)
         }
         [] => unreachable!("checked above"),
@@ -1187,20 +1192,36 @@ struct CleanedName {
     base: String,
 }
 
+fn is_exceptional_prefix_rarity(rarity: ItemRarity) -> bool {
+    matches!(
+        rarity,
+        ItemRarity::Normal | ItemRarity::Magic | ItemRarity::Rare | ItemRarity::Unique
+    )
+}
+
 /// Normalizes a single-line item header into a display name and canonical
-/// `base_type`, stripping quality/state prefixes (`Superior`, `Synthesised`,
-/// `Blighted`, `Blight-ravaged`) consistently with multi-line headers while
-/// preserving `Blighted ` / `Blight-ravaged ` in `display` for single-line maps.
-fn clean_single_name(raw: &str, flags: &mut BTreeSet<ItemFlag>) -> CleanedName {
+/// `base_type`, stripping quality/state prefixes (`Superior`, `Exceptional`,
+/// `Synthesised`, `Blighted`, `Blight-ravaged`) consistently with multi-line
+/// headers while preserving `Blighted ` / `Blight-ravaged ` / `Exceptional `
+/// in `display` for single-line items.
+fn clean_single_name(
+    raw: &str,
+    allow_exceptional: bool,
+    flags: &mut BTreeSet<ItemFlag>,
+) -> CleanedName {
     let without_superior = raw.trim().trim_start_matches("Superior ").trim();
-    let display = if without_superior.starts_with("Blight-ravaged ")
+    let preserve_display = without_superior.starts_with("Blight-ravaged ")
         || without_superior.starts_with("Blighted ")
-    {
+        || (allow_exceptional
+            && without_superior
+                .strip_prefix("Exceptional ")
+                .is_some_and(|rest| !rest.trim().is_empty()));
+    let display = if preserve_display {
         without_superior.to_owned()
     } else {
-        clean_base_prefix(without_superior, flags)
+        clean_base_prefix(without_superior, allow_exceptional, flags)
     };
-    let base = clean_base_prefix(without_superior, flags);
+    let base = clean_base_prefix(without_superior, allow_exceptional, flags);
     CleanedName { display, base }
 }
 
@@ -1218,11 +1239,20 @@ fn is_synthesised_map_tail(rest: &str) -> bool {
 
 fn strip_state_prefixes_with_flags<'a>(
     raw: &'a str,
+    allow_exceptional: bool,
     mut flags: Option<&mut BTreeSet<ItemFlag>>,
 ) -> &'a str {
     let mut s = raw.trim();
     loop {
         if let Some(rest) = s.strip_prefix("Superior ") {
+            s = rest;
+        } else if allow_exceptional
+            && let Some(rest) = s.strip_prefix("Exceptional ")
+            && !rest.trim().is_empty()
+        {
+            if let Some(f) = flags.as_deref_mut() {
+                f.insert(ItemFlag::Exceptional);
+            }
             s = rest;
         } else if let Some(rest) = s.strip_prefix("Synthesised ")
             && !is_synthesised_map_tail(rest)
@@ -1248,12 +1278,12 @@ fn strip_state_prefixes_with_flags<'a>(
     s
 }
 
-fn clean_base_prefix(raw: &str, flags: &mut BTreeSet<ItemFlag>) -> String {
-    strip_state_prefixes_with_flags(raw, Some(flags)).to_owned()
+fn clean_base_prefix(raw: &str, allow_exceptional: bool, flags: &mut BTreeSet<ItemFlag>) -> String {
+    strip_state_prefixes_with_flags(raw, allow_exceptional, Some(flags)).to_owned()
 }
 
 fn strip_state_prefixes(raw: &str) -> &str {
-    strip_state_prefixes_with_flags(raw, None)
+    strip_state_prefixes_with_flags(raw, true, None)
 }
 
 fn is_magic_naming_mod_kind(kind: ModKind) -> bool {
@@ -1374,7 +1404,7 @@ fn strip_magic_affixes_from_mods(
 
     // Re-strip state prefixes that appear between a Magic prefix and the base
     // type (e.g. `"Bountiful Blighted Crimson Temple Map"` or `"Hale Synthesised ..."`).
-    let cleaned = clean_base_prefix(current, flags);
+    let cleaned = clean_base_prefix(current, true, flags);
     if cleaned.is_empty() || cleaned == *base_type {
         return false;
     }
@@ -1472,8 +1502,9 @@ pub(crate) fn match_magic_base_type_span(
     None
 }
 
-/// Records mid-name state flags (`Blighted`, `Blight-ravaged`, `Synthesised`)
-/// discovered in the prefix tokens preceding a resolved Magic base type.
+/// Records mid-name state flags (`Blighted`, `Blight-ravaged`, `Synthesised`,
+/// `Exceptional`) discovered in the prefix tokens preceding a resolved Magic
+/// base type.
 pub(crate) fn apply_magic_prefix_flags(
     before_lower: &str,
     matched_base: &str,
@@ -1489,6 +1520,9 @@ pub(crate) fn apply_magic_prefix_flags(
             }
             "synthesised" if !matched_base.eq_ignore_ascii_case("Synthesised Map") => {
                 flags.insert(ItemFlag::Synthesised);
+            }
+            "exceptional" => {
+                flags.insert(ItemFlag::Exceptional);
             }
             _ => {}
         }
@@ -3910,5 +3944,84 @@ Consumes Maximum Charges to use",
         )
         .unwrap();
         assert!(sanc.has_flag(ItemFlag::Sanctified));
+    }
+
+    #[test]
+    fn parses_poe2_exceptional_prefix_and_preserves_exceptional_currencies() {
+        let exceptional_sword = parse_item_text(
+            "\
+Item Class: Two Hand Swords
+Rarity: Normal
+Exceptional Holy Longsword
+--------
+Physical Damage: 79-131
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.25
+--------
+Requires: Level 75, 95 Str, 67 Dex
+--------
+Sockets: S S S 
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Purifies on Killing Blow",
+        )
+        .unwrap();
+        assert_eq!(exceptional_sword.name, "Exceptional Holy Longsword");
+        assert_eq!(exceptional_sword.base_type, "Holy Longsword");
+        assert!(exceptional_sword.has_flag(ItemFlag::Exceptional));
+        assert_eq!(exceptional_sword.game_hint, Some(Game::Poe2));
+        assert_eq!(
+            exceptional_sword.sockets.as_ref().map(|s| s.rune_sockets),
+            Some(3)
+        );
+
+        let superior_exceptional = parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Normal\nSuperior Exceptional Holy Longsword\n--------\nItem Level: 82",
+        )
+        .unwrap();
+        assert_eq!(superior_exceptional.name, "Exceptional Holy Longsword");
+        assert_eq!(superior_exceptional.base_type, "Holy Longsword");
+        assert!(superior_exceptional.has_flag(ItemFlag::Exceptional));
+        assert_eq!(superior_exceptional.game_hint, Some(Game::Poe2));
+
+        let rare_exceptional = parse_item_text(
+            "Item Class: Two Hand Swords\nRarity: Rare\nDoom Edge\nExceptional Holy Longsword\n--------\nItem Level: 82",
+        )
+        .unwrap();
+        assert_eq!(rare_exceptional.name, "Doom Edge");
+        assert_eq!(rare_exceptional.base_type, "Holy Longsword");
+        assert!(rare_exceptional.has_flag(ItemFlag::Exceptional));
+
+        let magic_exceptional = parse_item_text(
+            "\
+Item Class: Two Hand Swords
+Rarity: Magic
+Heavy Exceptional Holy Longsword
+--------
+Item Level: 82
+--------
+{ Prefix Modifier \"Heavy\" (Tier: 8) — Damage, Physical }
+45% increased Physical Damage",
+        )
+        .unwrap();
+        assert_eq!(magic_exceptional.base_type, "Holy Longsword");
+        assert!(magic_exceptional.has_flag(ItemFlag::Exceptional));
+        assert!(magic_exceptional.has_clean_base_type());
+
+        for currency_name in [
+            "Exceptional Verisium",
+            "Exceptional Eldritch Ember",
+            "Exceptional Eldritch Ichor",
+        ] {
+            let parsed = parse_item_text(&format!(
+                "Item Class: Stackable Currency\nRarity: Currency\n{currency_name}\n--------\nStack Size: 1/20"
+            ))
+            .unwrap();
+            assert_eq!(parsed.name, currency_name);
+            assert_eq!(parsed.base_type, currency_name);
+            assert!(!parsed.has_flag(ItemFlag::Exceptional));
+        }
     }
 }

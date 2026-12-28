@@ -934,3 +934,89 @@ Item Level: 86
     assert_eq!(cmp.len(), 1);
     assert!((cmp[0].delta.as_ref().unwrap().diff - 6.0).abs() < 1e-6);
 }
+
+#[test]
+fn poe2_what_if_respects_extra_exceptional_rune_sockets() {
+    let sword = parse_item_text(
+        "\
+Item Class: Two Hand Swords
+Rarity: Normal
+Exceptional Holy Longsword
+--------
+Physical Damage: 79-131
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.25
+--------
+Requires: Level 75, 95 Str, 67 Dex
+--------
+Sockets: S S S 
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Purifies on Killing Blow",
+    )
+    .unwrap();
+
+    let est = estimate_poe2_what_if_upgrade_cost(
+        &sword,
+        WhatIfPreset::Poe2ArtificerIronRunes,
+        IronRuneTier::Greater,
+        &sample_poe2_upgrade_price_index(),
+    )
+    .expect("exceptional 3-socket rune estimate");
+    assert_eq!(est.materials.len(), 1);
+    assert_eq!(est.materials[0].name, "Greater Iron Rune");
+    assert_eq!(est.materials[0].count, 3);
+
+    let finished = compute_poe2_finished_stats(
+        &sword,
+        WhatIfPreset::Poe2ArtificerIronRunes,
+        IronRuneTier::Greater,
+    )
+    .expect("finished stats");
+    assert_eq!(finished.target_sockets, Some(3));
+    let expected_pdps = sword.weapon.as_ref().unwrap().phys_dps * 1.54;
+    assert!((finished.phys_dps.unwrap() - expected_pdps).abs() < 0.05);
+
+    let idx = StatIndex::from_catalog(&sample_catalog());
+    let base = build_smart_filters(&sword, &idx, Game::Poe2, DEFAULT_ROLL_TOLERANCE_PCT);
+    assert_eq!(base.min_sockets, Some(3));
+    let upgraded = apply_what_if_for_item(
+        &sword,
+        &base,
+        WhatIfPreset::Poe2ArtificerIronRunes,
+        Game::Poe2,
+        DEFAULT_ROLL_TOLERANCE_PCT,
+        IronRuneTier::Greater,
+    );
+    assert_eq!(upgraded.min_sockets, Some(3));
+
+    // Combined `(rune)` lines on 3-socket Exceptional weapons bound active Iron
+    // Rune count by the 14% Lesser floor so 2x Greater (36%) or 2x Perfect (40%)
+    // only charge for the 1 remaining socket, and 2x Perfect + 1x Greater (58%)
+    // charges 1 Perfect.
+    for (rune_pct, tier, expected_needed) in [
+        (36, IronRuneTier::Greater, 1),
+        (40, IronRuneTier::Perfect, 1),
+        (58, IronRuneTier::Perfect, 1),
+    ] {
+        let partial = parse_item_text(&format!(
+            "Item Class: Two Hand Swords\nRarity: Normal\nExceptional Holy Longsword\n--------\nPhysical Damage: 120-200\nAttacks per Second: 1.25\n--------\nSockets: S S S \n--------\nItem Level: 82\n--------\n{rune_pct}% increased Physical Damage (rune)"
+        ))
+        .unwrap();
+        let partial_est = estimate_poe2_what_if_upgrade_cost(
+            &partial,
+            WhatIfPreset::Poe2ArtificerIronRunes,
+            tier,
+            &sample_poe2_upgrade_price_index(),
+        )
+        .expect("partial exceptional rune estimate");
+        assert_eq!(partial_est.materials.len(), 1);
+        assert_eq!(partial_est.materials[0].name, tier.item_name());
+        assert_eq!(
+            partial_est.materials[0].count, expected_needed,
+            "rune_pct={rune_pct}, tier={tier:?}"
+        );
+    }
+}
