@@ -273,6 +273,23 @@ impl ClientLogState {
     }
 }
 
+/// Specific filter control targeted by a [`FilterAreaNudge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FilterNudgeTarget {
+    /// Campaign Leveling enable switch.
+    Leveling,
+    /// Strictness preset segmented control.
+    Strictness,
+    /// PoE 1 Min Map Tier control.
+    MinMapTier,
+    /// PoE 1 Crafting Bases control.
+    CraftingBases,
+    /// PoE 2 Min Waystone Tier control.
+    MinWaystoneTier,
+    /// PoE 2 Clean Crafting Bases control.
+    CleanCraftingBases,
+}
+
 /// Quiet state nudge surfaced on `ToolId::Filter` when the player's farmed area
 /// level outgrows their configured filter profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,6 +302,8 @@ pub struct FilterAreaNudge {
     pub tooltip: String,
     /// Individual human-readable mismatch reasons.
     pub reasons: Vec<String>,
+    /// Primary filter control that clicking this nudge navigates to.
+    pub target: FilterNudgeTarget,
 }
 
 /// Evaluates whether `profile` lags behind `area_level` for `game`.
@@ -302,6 +321,7 @@ pub fn evaluate_filter_area_nudge(
 
     let mut short_tags: Vec<String> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
+    let mut targets: Vec<FilterNudgeTarget> = Vec::new();
 
     match game {
         Game::Poe1 => {
@@ -310,18 +330,21 @@ pub fn evaluate_filter_area_nudge(
                 reasons.push(format!(
                     "Leveling rules are still enabled while farming area level {area_level} maps."
                 ));
+                targets.push(FilterNudgeTarget::Leveling);
             }
             if profile.strictness == FilterStrictness::LeagueStart && area_level >= 78 {
                 short_tags.push("League Start".to_owned());
                 reasons.push(format!(
                     "Strictness is still League Start in area level {area_level} red maps."
                 ));
+                targets.push(FilterNudgeTarget::Strictness);
             }
             if profile.poe1.crafting_bases == Poe1CraftingBaseMode::Ilvl84Plus && area_level >= 83 {
                 short_tags.push("84+ bases".to_owned());
                 reasons.push(format!(
                     "Crafting Bases are still set to 84+ in area level {area_level} (consider 86+ Priced)."
                 ));
+                targets.push(FilterNudgeTarget::CraftingBases);
             }
             if profile.poe1.min_map_tier < 14 && area_level >= 83 {
                 let min_tier = profile.poe1.min_map_tier;
@@ -329,6 +352,7 @@ pub fn evaluate_filter_area_nudge(
                 reasons.push(format!(
                     "Min Map Tier is still T{min_tier}+ while farming area level {area_level} (T16+)."
                 ));
+                targets.push(FilterNudgeTarget::MinMapTier);
             }
         }
         Game::Poe2 => {
@@ -337,12 +361,14 @@ pub fn evaluate_filter_area_nudge(
                 reasons.push(format!(
                     "Leveling rules are still enabled while farming area level {area_level} Waystones."
                 ));
+                targets.push(FilterNudgeTarget::Leveling);
             }
             if profile.strictness == FilterStrictness::LeagueStart && area_level >= 75 {
                 short_tags.push("League Start".to_owned());
                 reasons.push(format!(
                     "Strictness is still League Start in area level {area_level} high-tier Waystones."
                 ));
+                targets.push(FilterNudgeTarget::Strictness);
             }
             if profile.poe2.clean_crafting_bases == Poe2CraftingBaseMode::All80Plus
                 && area_level >= 80
@@ -351,6 +377,7 @@ pub fn evaluate_filter_area_nudge(
                 reasons.push(format!(
                     "Clean Crafting Bases are still set to All 80+ in area level {area_level} (consider Jewellery 81+ or 82+)."
                 ));
+                targets.push(FilterNudgeTarget::CleanCraftingBases);
             }
             if profile.poe2.min_waystone_tier < 11 && area_level >= 79 {
                 let min_tier = profile.poe2.min_waystone_tier;
@@ -358,13 +385,12 @@ pub fn evaluate_filter_area_nudge(
                 reasons.push(format!(
                     "Min Waystone Tier is still T{min_tier}+ while farming area level {area_level} (T15+)."
                 ));
+                targets.push(FilterNudgeTarget::MinWaystoneTier);
             }
         }
     }
 
-    if reasons.is_empty() {
-        return None;
-    }
+    let target = *targets.first()?;
 
     let label = if short_tags.len() == 1 {
         format!("Area {area_level} · {}", short_tags[0])
@@ -378,6 +404,7 @@ pub fn evaluate_filter_area_nudge(
         label,
         tooltip,
         reasons,
+        target,
     })
 }
 
@@ -1772,6 +1799,21 @@ mod tests {
         assert_eq!(nudge.area_level, 83);
         assert_eq!(nudge.reasons.len(), 4);
         assert_eq!(nudge.label, "Area 83 · Check filter");
+        assert_eq!(nudge.target, FilterNudgeTarget::Leveling);
+
+        // PoE 1: Strict profile with low map tier targets MinMapTier directly.
+        let mut p1_maps = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Strict);
+        p1_maps.poe1.min_map_tier = 1;
+        let p1_map_nudge =
+            evaluate_filter_area_nudge(Game::Poe1, 83, &p1_maps).expect("expected map nudge");
+        assert_eq!(p1_map_nudge.target, FilterNudgeTarget::MinMapTier);
+
+        // PoE 1: Strict profile with 84+ crafting bases targets CraftingBases directly.
+        let mut p1_bases = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Strict);
+        p1_bases.poe1.crafting_bases = Poe1CraftingBaseMode::Ilvl84Plus;
+        let p1_base_nudge =
+            evaluate_filter_area_nudge(Game::Poe1, 83, &p1_bases).expect("expected base nudge");
+        assert_eq!(p1_base_nudge.target, FilterNudgeTarget::CraftingBases);
 
         // PoE 1: Strict profile in T16 (area level 83) has zero nudges.
         let p1_strict = FilterProfile::for_preset(Game::Poe1, FilterStrictness::Strict);
@@ -1782,6 +1824,7 @@ mod tests {
         p2.leveling.enabled = true;
         let p2_nudge = evaluate_filter_area_nudge(Game::Poe2, 70, &p2).expect("expected nudge");
         assert_eq!(p2_nudge.label, "Area 70 · Leveling on");
+        assert_eq!(p2_nudge.target, FilterNudgeTarget::Leveling);
 
         // PoE 2: Standard in lvl 80 with All 80+ bases triggers single base nudge.
         let mut p2_bases = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Standard);
@@ -1790,6 +1833,15 @@ mod tests {
         let p2_base_nudge =
             evaluate_filter_area_nudge(Game::Poe2, 80, &p2_bases).expect("expected base nudge");
         assert_eq!(p2_base_nudge.label, "Area 80 · 80+ bases");
+        assert_eq!(p2_base_nudge.target, FilterNudgeTarget::CleanCraftingBases);
+
+        // PoE 2: Standard in lvl 80 with T1+ waystones triggers MinWaystoneTier nudge.
+        let mut p2_ws = FilterProfile::for_preset(Game::Poe2, FilterStrictness::Standard);
+        p2_ws.poe2.min_waystone_tier = 1;
+        let p2_ws_nudge =
+            evaluate_filter_area_nudge(Game::Poe2, 80, &p2_ws).expect("expected waystone nudge");
+        assert_eq!(p2_ws_nudge.label, "Area 80 · T1+ waystones");
+        assert_eq!(p2_ws_nudge.target, FilterNudgeTarget::MinWaystoneTier);
     }
 
     #[test]

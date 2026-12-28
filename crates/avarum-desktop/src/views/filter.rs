@@ -1,15 +1,16 @@
-//! Streamlined standalone loot filter workbench (`ToolId::Filter`) for Path of Exile 1 & 2.
+//! Standalone loot filter workbench (`ToolId::Filter`) for Path of Exile 1 & 2.
 //!
-//! Implements Layer 1 (Core Bar + live PoE-accurate `1px` plate previews + target path/sync)
-//! and Layer 2 (flat Trade & Utility controls, Category Matrix, Game-Specific Endgame controls,
-//! and Manual Item Pins) with zero nested accordions and zero explanatory prose blocks.
+//! Pairs a compact top setup bar (strictness, colour theme popover, and target
+//! file strip) over a two-column split workbench: hairline settings tabs on the
+//! left (`Rules`, `Categories`, `Leveling`, `Pins`) beside a sticky live item
+//! drop simulator on the right.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use avarum_core::Game;
 use avarum_core::api::LeagueInfo;
-use avarum_core::filter::themes::{PlateStyle, PreviewTier, palette};
+use avarum_core::filter::themes::palette;
 use avarum_core::filter_economy::{
     FilterCategory, FilterEconomyBoard, is_dev_placeholder_name,
     is_placeholder_map_or_waystone_base, is_poe2_verisium_base_name,
@@ -22,16 +23,19 @@ use avarum_core::filter_profile::{
 use chrono::Utc;
 use dioxus::prelude::*;
 
-use crate::client_log::{FilterAreaNudge, evaluate_filter_area_nudge};
+use crate::client_log::{FilterAreaNudge, FilterNudgeTarget, evaluate_filter_area_nudge};
 use crate::filter_sync::{FilterSyncStatus, resolve_filter_path, resolve_pinned_filter_league};
 use crate::format::{format_local_timestamp, format_timestamp_freshness, group_leagues};
 use crate::routes::{SavedViewState, ToolId, ViewMemoryHandle};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
     BoardRefreshErrorBanner, Checkbox, CloseButton, DEFAULT_EXIT_MS, FieldErrorBanner,
-    FreshnessNote, LeagueSwitchHandle, SEARCH_DEBOUNCE_MS, SwitchToggle, focus_dom_field,
-    use_collapsible_presence, use_debounced_query,
+    FreshnessNote, LeagueSwitchHandle, SEARCH_DEBOUNCE_MS, SwitchToggle,
+    activate_modal_focus_guard, capture_focus_and_focus_container, deactivate_modal_focus_guard,
+    focus_dom_field, position_fixed_popover, restore_focus_slot, use_collapsible_presence,
+    use_debounced_query, use_presence,
 };
+use crate::views::filter_simulator::FilterDropSimulator;
 
 /// Formats a numeric cutoff for editable text inputs without thousands commas,
 /// rounding, or Unicode minus signs.
@@ -663,6 +667,38 @@ pub fn FilterView(
         drafts.write().sync_from_profile(&profile);
     }
 
+    let view_mem = try_use_context::<ViewMemoryHandle>();
+    let mut last_game = use_signal(|| game);
+    let init_tab = use_hook(|| {
+        view_mem.as_ref().map_or(FilterWorkbenchTab::Rules, |mem| {
+            FilterWorkbenchTab::from_saved_u8(mem.get_board(ToolId::Filter, game).mode)
+        })
+    });
+    let mut active_tab = use_signal(move || init_tab);
+    if *last_game.peek() != game {
+        last_game.set(game);
+        let restored = view_mem.as_ref().map_or(FilterWorkbenchTab::Rules, |mem| {
+            FilterWorkbenchTab::from_saved_u8(mem.get_board(ToolId::Filter, game).mode)
+        });
+        active_tab.set(restored);
+    }
+    let mem_save = view_mem.clone();
+    use_effect(use_reactive(&game, move |cur_game| {
+        if *last_game.peek() != cur_game {
+            return;
+        }
+        if let Some(ref mem) = mem_save {
+            mem.set_board(
+                ToolId::Filter,
+                cur_game,
+                SavedViewState {
+                    mode: Some(active_tab().to_saved_u8()),
+                    ..SavedViewState::default()
+                },
+            );
+        }
+    }));
+
     let resolved_league = resolve_pinned_filter_league(&leagues, &profile);
     let league_groups = group_leagues(&leagues, game);
     let target_path = resolve_filter_path(&profile);
@@ -686,13 +722,14 @@ pub fn FilterView(
     let league_ctx = try_use_context::<LeagueSwitchHandle>();
     let leagues_loading = league_ctx.is_some_and(|h| (h.loading)());
     let leagues_error = league_ctx.and_then(|h| (h.error)());
+    let current_tab = active_tab();
 
     rsx! {
         div {
             class: "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5",
             "data-scroll-restore": "true",
 
-            div { class: "mx-auto flex w-full max-w-[1320px] flex-col gap-4",
+            div { class: "mx-auto flex w-full max-w-[1360px] flex-col gap-4",
                 // Inline league-list fetch error alert above FilterHeaderBar
                 if connected && let Some(err) = leagues_error {
                     div {
@@ -723,7 +760,6 @@ pub fn FilterView(
 
                 // Page header (no eyebrow/kicker; display small-caps title + controls)
                 FilterHeaderBar {
-                    game,
                     profile: profile.clone(),
                     resolved_league: resolved_league.clone(),
                     league_groups,
@@ -736,6 +772,13 @@ pub fn FilterView(
                     connected,
                     has_draft_errors,
                     on_profile_change,
+                    on_nudge_click: move |target: FilterNudgeTarget| {
+                        let (tab, elem_id) = nudge_route_for(target);
+                        if let Some(next_tab) = tab {
+                            active_tab.set(next_tab);
+                        }
+                        scroll_and_highlight_control(elem_id);
+                    },
                     on_manual_sync: move |()| {
                         match drafts.write().validate_and_flush_for_sync(&profile_for_sync) {
                             Ok(flushed) => {
@@ -745,7 +788,8 @@ pub fn FilterView(
                             Err((field_id, _)) => {
                                 sync_blocked.set(true);
                                 on_dismiss_reload_prompt.call(());
-                                focus_dom_field(field_id);
+                                active_tab.set(tab_for_draft_field(field_id));
+                                scroll_and_highlight_control(field_id);
                             }
                         }
                     },
@@ -766,7 +810,10 @@ pub fn FilterView(
                         button {
                             r#type: "button",
                             class: "inline-action-btn shrink-0",
-                            onclick: move |_| focus_dom_field(err_field_id),
+                            onclick: move |_| {
+                                active_tab.set(tab_for_draft_field(err_field_id));
+                                scroll_and_highlight_control(err_field_id);
+                            },
                             "Focus field"
                         }
                     }
@@ -808,9 +855,8 @@ pub fn FilterView(
                     }
                 }
 
-                // Layer 1 - Core Bar
-                CoreBarSection {
-                    game,
+                // Compact top setup strip: Strictness, Colour Theme popover, Target File & sync meta
+                CoreSetupStrip {
                     profile: profile.clone(),
                     drafts,
                     target_path: target_path.display().to_string(),
@@ -818,44 +864,83 @@ pub fn FilterView(
                     on_profile_change,
                 }
 
-                // Layer 2 - Flat Mapping & Trade Controls (balanced two-column grid)
-                div { class: "grid grid-cols-1 gap-4 xl:grid-cols-12",
-                    div { class: "flex flex-col gap-4 xl:col-span-7",
-                        TradeUtilitySection {
-                            profile: profile.clone(),
-                            drafts,
-                            on_profile_change,
-                        }
-                        if game == Game::Poe1 {
-                            Poe1EndgameSection {
-                                profile: profile.clone(),
-                                on_profile_change,
+                // Split-pane workbench: Settings Tabs (left) + Sticky Live Drop Simulator (right)
+                div { class: "grid grid-cols-1 items-start gap-4 xl:grid-cols-12",
+                    div { class: "flex flex-col gap-3 xl:col-span-7",
+                        div {
+                            class: "seg w-full",
+                            role: "group",
+                            aria_label: "Loot filter sections",
+                            for tab in FilterWorkbenchTab::ALL {
+                                {
+                                    let selected = current_tab == tab;
+                                    let leveling_on = tab == FilterWorkbenchTab::Leveling
+                                        && profile.leveling.enabled;
+                                    let tab_label = if leveling_on {
+                                        "Leveling · On"
+                                    } else {
+                                        tab.label()
+                                    };
+                                    let tab_class = if leveling_on && !selected {
+                                        "seg-btn flex-1 text-bronze-hi"
+                                    } else {
+                                        "seg-btn flex-1"
+                                    };
+                                    rsx! {
+                                        button {
+                                            r#type: "button",
+                                            class: "{tab_class}",
+                                            aria_pressed: selected.to_string(),
+                                            onclick: move |_| active_tab.set(tab),
+                                            "{tab_label}"
+                                        }
+                                    }
+                                }
                             }
-                        } else {
-                            Poe2EndgameSection {
-                                profile: profile.clone(),
-                                on_profile_change,
-                            }
                         }
-                        LevelingSection {
-                            game,
-                            profile: profile.clone(),
-                            drafts,
-                            on_profile_change,
+
+                        match current_tab {
+                            FilterWorkbenchTab::Rules => rsx! {
+                                RulesSettingsCard {
+                                    game,
+                                    profile: profile.clone(),
+                                    drafts,
+                                    on_profile_change,
+                                }
+                            },
+                            FilterWorkbenchTab::Categories => rsx! {
+                                CategoryMatrixSection {
+                                    game,
+                                    profile: profile.clone(),
+                                    on_profile_change,
+                                }
+                            },
+                            FilterWorkbenchTab::Leveling => rsx! {
+                                LevelingSection {
+                                    game,
+                                    profile: profile.clone(),
+                                    drafts,
+                                    on_profile_change,
+                                }
+                            },
+                            FilterWorkbenchTab::Pins => rsx! {
+                                ManualPinsSection {
+                                    profile: profile.clone(),
+                                    board: matching_board.clone(),
+                                    connected,
+                                    syncing,
+                                    on_profile_change,
+                                }
+                            },
                         }
                     }
-                    div { class: "flex flex-col gap-4 xl:col-span-5",
-                        CategoryMatrixSection {
+
+                    div { class: "xl:sticky xl:top-0 xl:col-span-5",
+                        FilterDropSimulator {
                             game,
-                            profile: profile.clone(),
-                            on_profile_change,
-                        }
-                        ManualPinsSection {
                             profile,
                             board: matching_board,
-                            connected,
-                            syncing,
-                            on_profile_change,
+                            area_level,
                         }
                     }
                 }
@@ -865,148 +950,108 @@ pub fn FilterView(
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum PlatePreviewMode {
+enum FilterWorkbenchTab {
     #[default]
-    Overview,
-    TierS,
-    TierA,
-    TierB,
-    TierC,
-    Accents,
+    Rules,
+    Categories,
+    Leveling,
+    Pins,
 }
 
-impl PlatePreviewMode {
-    const ALL: [Self; 6] = [
-        Self::Overview,
-        Self::TierS,
-        Self::TierA,
-        Self::TierB,
-        Self::TierC,
-        Self::Accents,
-    ];
+impl FilterWorkbenchTab {
+    const ALL: [Self; 4] = [Self::Rules, Self::Categories, Self::Leveling, Self::Pins];
 
     const fn label(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
-            Self::TierS => "S · 45",
-            Self::TierA => "A · 42",
-            Self::TierB => "B · 38",
-            Self::TierC => "C · 32",
-            Self::Accents => "Accents",
+            Self::Rules => "Rules",
+            Self::Categories => "Categories",
+            Self::Leveling => "Leveling",
+            Self::Pins => "Pins",
         }
     }
 
     const fn from_saved_u8(code: Option<u8>) -> Self {
         match code {
-            Some(1) => Self::TierS,
-            Some(2) => Self::TierA,
-            Some(3) => Self::TierB,
-            Some(4) => Self::TierC,
-            Some(5) => Self::Accents,
-            _ => Self::Overview,
+            Some(1) => Self::Categories,
+            Some(2) => Self::Leveling,
+            Some(3) => Self::Pins,
+            _ => Self::Rules,
         }
     }
 
     const fn to_saved_u8(self) -> u8 {
         match self {
-            Self::Overview => 0,
-            Self::TierS => 1,
-            Self::TierA => 2,
-            Self::TierB => 3,
-            Self::TierC => 4,
-            Self::Accents => 5,
+            Self::Rules => 0,
+            Self::Categories => 1,
+            Self::Leveling => 2,
+            Self::Pins => 3,
         }
     }
 }
 
-fn preview_plate_font_px(font_size: u8) -> &'static str {
-    match font_size {
-        44..=u8::MAX => "0.9375rem",
-        41..=43 => "0.875rem",
-        36..=40 => "0.8125rem",
-        _ => "0.75rem",
+const fn nudge_route_for(target: FilterNudgeTarget) -> (Option<FilterWorkbenchTab>, &'static str) {
+    match target {
+        FilterNudgeTarget::Strictness => (None, "filter-strictness-control"),
+        FilterNudgeTarget::Leveling => {
+            (Some(FilterWorkbenchTab::Leveling), "filter-leveling-toggle")
+        }
+        FilterNudgeTarget::MinMapTier => {
+            (Some(FilterWorkbenchTab::Rules), "filter-poe1-min-map-tier")
+        }
+        FilterNudgeTarget::CraftingBases => (
+            Some(FilterWorkbenchTab::Rules),
+            "filter-poe1-crafting-bases",
+        ),
+        FilterNudgeTarget::MinWaystoneTier => (
+            Some(FilterWorkbenchTab::Rules),
+            "filter-poe2-min-waystone-tier",
+        ),
+        FilterNudgeTarget::CleanCraftingBases => (
+            Some(FilterWorkbenchTab::Rules),
+            "filter-poe2-crafting-bases",
+        ),
     }
 }
 
-fn preview_plate_copy(
-    game: Game,
-    mode: PlatePreviewMode,
-    idx: usize,
-    default_label: &'static str,
-    default_item: &'static str,
-) -> (&'static str, &'static str) {
-    if game == Game::Poe1 {
-        return (default_label, default_item);
+fn tab_for_draft_field(field_id: &str) -> FilterWorkbenchTab {
+    if field_id == "filter-socket-colours" {
+        FilterWorkbenchTab::Leveling
+    } else {
+        FilterWorkbenchTab::Rules
     }
-    match (mode, idx) {
-        (PlatePreviewMode::Overview | PlatePreviewMode::TierS, 1) => {
-            ("S · Unique", "Stellar Amulet")
-        }
-        (PlatePreviewMode::Overview, 2) | (PlatePreviewMode::TierA, 0) => {
-            ("A · Currency", "Greater Jeweller's")
-        }
-        (PlatePreviewMode::Overview, 3) | (PlatePreviewMode::TierA, 2) => {
-            ("A · Endgame", "Precursor Tablet")
-        }
-        (PlatePreviewMode::Overview, 4) | (PlatePreviewMode::TierA, 3) => {
-            ("A · Fragment", "Simulacrum")
-        }
-        (PlatePreviewMode::Overview, 5) => ("B · Socketable", "Soul Core of Azcapa"),
-        (PlatePreviewMode::Overview, 6) | (PlatePreviewMode::TierB, 5) => {
-            ("B · League Mat", "Greater Essence")
-        }
-        (PlatePreviewMode::Overview, 7) => ("B · Uncut Gem", "Uncut Skill Gem"),
-        (PlatePreviewMode::Overview, 8) | (PlatePreviewMode::Accents, 1) => {
-            ("Fractured", "Fractured Breach Ring")
-        }
-        (PlatePreviewMode::Overview, 9) | (PlatePreviewMode::Accents, 6) => {
-            ("Ambiguous Unique", "Stellar Amulet")
-        }
-        (PlatePreviewMode::Overview, 10) | (PlatePreviewMode::TierC, 0) => {
-            ("C · Currency", "Regal Orb")
-        }
-        (PlatePreviewMode::TierS, 2) => ("S · Endgame", "Endgame Boss Map"),
-        (PlatePreviewMode::TierS, 3) => ("S · Key / Frag", "Audience with King"),
-        (PlatePreviewMode::TierS, 4) => ("S · Core", "Soul Core of Azcapa"),
-        (PlatePreviewMode::TierS, 5) => ("S · League Mat", "Omen of Whittling"),
-        (PlatePreviewMode::TierS, 6) => ("S · Lineage Gem", "Rakiata's Flow"),
-        (PlatePreviewMode::TierS, 7) => ("S · Gear", "Exceptional Bow"),
-        (PlatePreviewMode::TierA, 1) => ("A · Unique", "Sapphire Ring"),
-        (PlatePreviewMode::TierA, 4) => ("A · Core", "Soul Core of Ticaba"),
-        (PlatePreviewMode::TierA, 5) => ("A · League Mat", "Distilled Isolation"),
-        (PlatePreviewMode::TierA, 6) => ("A · Lineage Gem", "Atalui's Bloodletting"),
-        (PlatePreviewMode::TierA, 7) => ("A · Gear", "Tier 5 Unid Rare"),
-        (PlatePreviewMode::TierB, 0) => ("B · Currency", "Exalted Orb"),
-        (PlatePreviewMode::TierB, 1) => ("B · Unique", "Heavy Belt"),
-        (PlatePreviewMode::TierB, 2) => ("B · Waystone", "Waystone (Tier 15)"),
-        (PlatePreviewMode::TierB, 3) => ("B · Fragment", "Simulacrum Splinter"),
-        (PlatePreviewMode::TierB, 4) => ("B · Rune", "Greater Iron Rune"),
-        (PlatePreviewMode::TierB, 6) => ("B · Uncut Gem", "Uncut Skill (18)"),
-        (PlatePreviewMode::TierB, 7) => ("B · Gear", "High-Tier Base"),
-        (PlatePreviewMode::TierC, 1) => ("C · Unique", "Wanderlust"),
-        (PlatePreviewMode::TierC, 2) => ("C · Waystone", "Low Waystone"),
-        (PlatePreviewMode::TierC, 3) => ("C · Fragment", "Breach Splinter"),
-        (PlatePreviewMode::TierC, 4) => ("C · Rune", "Lesser Iron Rune"),
-        (PlatePreviewMode::TierC, 5) => ("C · League Mat", "Lesser Essence"),
-        (PlatePreviewMode::TierC, 6) => ("C · Uncut Gem", "Uncut Support Gem"),
-        (PlatePreviewMode::TierC, 7) => ("C · Gear", "Breach Ring (75+)"),
-        (PlatePreviewMode::Accents, 0) => ("Chancing / Breach", "Breach Ring"),
-        (PlatePreviewMode::Accents, 2) => ("Tiered Rare", "Tier 4 Amulet"),
-        (PlatePreviewMode::Accents, 3) => ("Rare Jewel", "Rare Sapphire"),
-        (PlatePreviewMode::Accents, 4) => ("Routine Rare", "Amethyst Ring"),
-        (PlatePreviewMode::Accents, 5) => ("Salvage", "Quality Buckler"),
-        (PlatePreviewMode::Accents, 7) => ("Corrupted Jewel", "Unique Sapphire"),
-        (PlatePreviewMode::Accents, 8) => ("Tablet / Trial", "Precursor Tablet"),
-        (PlatePreviewMode::Accents, 9) => ("Distilled", "Distilled Fear"),
-        (PlatePreviewMode::Accents, 10) => ("Ritual Omen", "Omen of Erasure"),
-        (PlatePreviewMode::Accents, 11) => ("L20 Uncut Gem", "Uncut Skill (20)"),
-        _ => (default_label, default_item),
-    }
+}
+
+fn scroll_and_highlight_control(element_id: &str) {
+    let id_json = serde_json::to_string(element_id).unwrap_or_else(|_| "\"\"".to_owned());
+    let _ = dioxus::document::eval(&format!(
+        r#"(function(id) {{
+            var run = function() {{
+                var el = document.getElementById(id);
+                if (!el) return;
+                var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                el.scrollIntoView({{ behavior: reduced ? 'auto' : 'smooth', block: 'center' }});
+                if (el.__nudgeFlashTimer) {{
+                    clearTimeout(el.__nudgeFlashTimer);
+                }}
+                el.classList.remove('filter-nudge-flash');
+                void el.offsetWidth;
+                el.classList.add('filter-nudge-flash');
+                el.__nudgeFlashTimer = setTimeout(function() {{
+                    el.classList.remove('filter-nudge-flash');
+                    el.__nudgeFlashTimer = null;
+                }}, 1600);
+                var focusable = el.matches('button, input, select, [tabindex]')
+                    ? el
+                    : el.querySelector('button[role="switch"], select, input, button');
+                if (focusable) focusable.focus({{ preventScroll: true }});
+            }};
+            requestAnimationFrame(function() {{ requestAnimationFrame(run); }});
+        }})({id_json});"#
+    ));
 }
 
 #[component]
 fn FilterHeaderBar(
-    game: Game,
     profile: FilterProfile,
     resolved_league: Option<String>,
     league_groups: Vec<crate::format::LeagueGroup>,
@@ -1019,6 +1064,7 @@ fn FilterHeaderBar(
     connected: bool,
     has_draft_errors: bool,
     on_profile_change: EventHandler<FilterProfile>,
+    on_nudge_click: EventHandler<FilterNudgeTarget>,
     on_manual_sync: EventHandler<()>,
     on_open_settings: EventHandler<()>,
 ) -> Element {
@@ -1043,17 +1089,18 @@ fn FilterHeaderBar(
                     }
                 }
                 if let Some(nudge) = area_nudge {
-                    button {
-                        r#type: "button",
-                        class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
-                        title: "{nudge.tooltip}",
-                        onclick: move |_| {
-                            let _ = dioxus::document::eval(
-                                "var el = document.getElementById('filter-leveling-section'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); var sw = el.querySelector('button[role=\"switch\"]'); if (sw) sw.focus({ preventScroll: true }); }",
-                            );
-                        },
-                        Glyph { kind: GlyphKind::Warn, size: 12 }
-                        span { "{nudge.label}" }
+                    {
+                        let target = nudge.target;
+                        rsx! {
+                            button {
+                                r#type: "button",
+                                class: "inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-xs border border-warn-edge bg-raised px-2 py-1 text-xs font-medium text-warn transition-colors duration-fast hover:bg-hover active:bg-sunken focus-visible:outline-2 focus-visible:outline-focus",
+                                title: "{nudge.tooltip}",
+                                onclick: move |_| on_nudge_click.call(target),
+                                Glyph { kind: GlyphKind::Warn, size: 12 }
+                                span { "{nudge.label}" }
+                            }
+                        }
                     }
                 }
             }
@@ -1139,62 +1186,49 @@ fn FilterHeaderBar(
 }
 
 #[component]
-fn CoreBarSection(
-    game: Game,
+fn CoreSetupStrip(
     profile: FilterProfile,
     mut drafts: Signal<FilterDraftState>,
     target_path: String,
     sync_status: FilterSyncStatus,
     on_profile_change: EventHandler<FilterProfile>,
 ) -> Element {
-    let base_unit = if game == Game::Poe1 { "c" } else { "ex" };
-    let a_unit = if game == Game::Poe1 { "c" } else { "div" };
-    let view_mem = try_use_context::<ViewMemoryHandle>();
-    let init_preview = use_hook(|| {
-        view_mem.as_ref().map_or(PlatePreviewMode::Overview, |mem| {
-            PlatePreviewMode::from_saved_u8(mem.get_board(ToolId::Filter, game).mode)
-        })
-    });
-    let mut preview_mode = use_signal(move || init_preview);
-    let mem_save = view_mem.clone();
-    use_effect(use_reactive(&game, move |cur_game| {
-        if let Some(ref mem) = mem_save {
-            mem.set_board(
-                ToolId::Filter,
-                cur_game,
-                SavedViewState {
-                    mode: Some(preview_mode().to_saved_u8()),
-                    ..SavedViewState::default()
-                },
-            );
+    let mut theme_open = use_signal(|| false);
+    let theme_phase = use_presence(theme_open(), DEFAULT_EXIT_MS);
+    let mut theme_was_open = use_signal(|| false);
+    use_effect(move || {
+        let open = theme_open();
+        let prev = *theme_was_open.peek();
+        if open != prev {
+            theme_was_open.set(open);
+            if open {
+                capture_focus_and_focus_container("filter-theme-panel", "filter-theme-panel");
+                activate_modal_focus_guard("filter-theme-panel");
+                position_fixed_popover("filter-theme-btn", "filter-theme-panel");
+            } else {
+                deactivate_modal_focus_guard("filter-theme-panel");
+                restore_focus_slot("filter-theme-panel", "filter-theme-panel");
+            }
         }
-    }));
-    let mode = preview_mode();
-    let pal = palette(profile.theme);
-    let plates: Vec<PlateStyle> = match mode {
-        PlatePreviewMode::Overview => pal.preview_overview().to_vec(),
-        PlatePreviewMode::TierS => pal.preview_tier(PreviewTier::S).to_vec(),
-        PlatePreviewMode::TierA => pal.preview_tier(PreviewTier::A).to_vec(),
-        PlatePreviewMode::TierB => pal.preview_tier(PreviewTier::B).to_vec(),
-        PlatePreviewMode::TierC => pal.preview_tier(PreviewTier::C).to_vec(),
-        PlatePreviewMode::Accents => pal.preview_accents(game).to_vec(),
-    };
-    let grid_cols = if plates.len() == 8 {
-        "grid grid-cols-2 gap-2 sm:grid-cols-4"
-    } else {
-        "grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6"
-    };
+    });
+    use_drop(move || {
+        if *theme_was_open.peek() {
+            deactivate_modal_focus_guard("filter-theme-panel");
+            restore_focus_slot("filter-theme-panel", "filter-theme-panel");
+        }
+    });
 
     let mut editing_dir = use_signal(|| false);
     let mut restore_folder_focus = use_signal(|| false);
     let mut dir_draft = use_signal(|| profile.output_dir_override.clone().unwrap_or_default());
     let mut dir_error = use_signal(|| Option::<String>::None);
 
+    let active_pal = palette(profile.theme);
     let profile_for_strict = profile.clone();
     let profile_for_theme = profile.clone();
     let profile_for_dir = profile.clone();
     let profile_for_dir_apply = profile.clone();
-    let profile_for_reset = profile.clone();
+    let profile_for_reset = profile;
 
     let apply_dir = move || {
         let mut next = profile_for_dir_apply.clone();
@@ -1215,20 +1249,22 @@ fn CoreBarSection(
     let mut apply_dir_btn = apply_dir;
 
     rsx! {
-        section { class: "panel-card flex flex-col gap-4 p-4",
-            // Row A: Strictness preset paired beside 4 editable value cutoffs
-            div { class: "grid grid-cols-1 items-end gap-4 lg:grid-cols-12",
-                div { class: "flex flex-col gap-1.5 lg:col-span-5",
-                    span { class: "label-sc", "Strictness" }
-                    div { class: "seg w-full", role: "group", aria_label: "Strictness preset",
+        section { class: "panel-card flex flex-col gap-3 px-4 py-3",
+            // Row 1: Strictness presets + Compact Colour Theme swatch popover
+            div { class: "flex flex-wrap items-center justify-between gap-3",
+                div {
+                    id: "filter-strictness-control",
+                    class: "flex flex-wrap items-center gap-2.5",
+                    span { class: "label-sc shrink-0", "Strictness" }
+                    div { class: "seg", role: "group", aria_label: "Strictness preset",
                         for preset in FilterStrictness::ALL {
                             {
-                                let active = profile.strictness == preset;
+                                let active = profile_for_strict.strictness == preset;
                                 let p_clone = profile_for_strict.clone();
                                 rsx! {
                                     button {
                                         r#type: "button",
-                                        class: "seg-btn flex-1",
+                                        class: "seg-btn whitespace-nowrap",
                                         aria_pressed: active.to_string(),
                                         onclick: move |_| {
                                             let mut next = p_clone.clone();
@@ -1244,81 +1280,118 @@ fn CoreBarSection(
                     }
                 }
 
-                // 4 editable value cutoffs
-                div { class: "lg:col-span-7",
-                    ThresholdInputsRow {
-                        profile,
-                        drafts,
-                        a_unit,
-                        base_unit,
-                        on_profile_change,
+                // Compact Colour Theme swatch popover
+                div {
+                    class: if theme_open() {
+                        "relative z-[var(--z-local-popover)] flex shrink-0 items-center gap-2"
+                    } else {
+                        "relative flex shrink-0 items-center gap-2"
+                    },
+                    "data-modal-exempt": "true",
+                    span { class: "label-sc shrink-0", "Theme" }
+                    button {
+                        id: "filter-theme-btn",
+                        r#type: "button",
+                        class: "btn-ghost btn-sm flex items-center gap-2",
+                        aria_haspopup: "dialog",
+                        aria_expanded: theme_open().to_string(),
+                        aria_controls: "filter-theme-panel",
+                        onclick: move |_| theme_open.toggle(),
+                        onkeydown: move |ev| {
+                            if ev.key() == Key::Escape && *theme_open.peek() {
+                                ev.stop_propagation();
+                                theme_open.set(false);
+                            }
+                        },
+                        span { class: "inline-flex items-center gap-0.5", aria_hidden: "true",
+                            span {
+                                class: "inline-block h-3 w-2.5 rounded-[2px]",
+                                style: "background-color: {active_pal.currency.s.background.to_hex()}; border: 1px solid {active_pal.currency.s.text.to_hex()};",
+                            }
+                            span {
+                                class: "inline-block h-3 w-2.5 rounded-[2px]",
+                                style: "background-color: {active_pal.uniques.a.background.to_hex()};",
+                            }
+                            span {
+                                class: "inline-block h-3 w-2.5 rounded-[2px]",
+                                style: "background-color: {active_pal.maps.b.background.to_hex()}; border: 1px solid {active_pal.maps.b.text.to_hex()};",
+                            }
+                        }
+                        span { class: "text-value", "{profile_for_theme.theme.label()}" }
+                        Glyph { kind: GlyphKind::ChevronDown, size: 12, class: "text-faint".to_owned() }
                     }
                 }
-            }
 
-            // Row C: 5 Colour Themes + live PoE-accurate 1px plate preview strip
-            div { class: "flex flex-col gap-3 border-t border-line pt-3",
-                div { class: "flex flex-wrap items-center justify-between gap-2",
-                    div { class: "flex flex-wrap items-center gap-1.5", role: "group", aria_label: "Colour theme",
-                        span { class: "label-sc mr-1", "Colour Theme" }
+                if theme_open() {
+                    div {
+                        class: "fixed inset-0 z-[var(--z-local-scrim)]",
+                        "data-modal-scrim": "true",
+                        aria_hidden: "true",
+                        onclick: move |_| theme_open.set(false),
+                    }
+                }
+
+                if theme_phase.is_mounted() {
+                    div {
+                        id: "filter-theme-panel",
+                        role: "dialog",
+                        aria_modal: "true",
+                        aria_label: "Colour theme",
+                        tabindex: "-1",
+                        class: "filters-popover filters-popover-fixed w-[264px] overflow-y-auto p-1.5 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus",
+                        "data-state": theme_phase.data_state(),
+                        aria_hidden: if theme_phase.is_exiting() { Some("true") } else { None },
+                        "inert": theme_phase.is_exiting().then_some(""),
+                        onkeydown: move |ev| {
+                            if ev.key() == Key::Escape && *theme_open.peek() {
+                                ev.stop_propagation();
+                                theme_open.set(false);
+                            }
+                        },
                         for theme in FilterTheme::ALL {
                             {
                                 let active = profile_for_theme.theme == theme;
+                                let pal = palette(theme);
                                 let p_clone = profile_for_theme.clone();
                                 rsx! {
                                     button {
                                         r#type: "button",
-                                        class: "pill-toggle whitespace-nowrap",
                                         aria_pressed: active.to_string(),
+                                        class: if active {
+                                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs bg-open px-2.5 py-2 text-left text-xs font-medium text-value transition-colors duration-fast"
+                                        } else {
+                                            "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xs px-2.5 py-2 text-left text-xs font-medium text-body transition-colors duration-fast hover:bg-hover"
+                                        },
                                         onclick: move |_| {
                                             let mut next = p_clone.clone();
                                             next.theme = theme;
+                                            theme_open.set(false);
                                             on_profile_change.call(next);
                                         },
-                                        "{theme.label()}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    div { class: "seg seg-wrap", role: "group", aria_label: "Plate preview tier",
-                        for pm in PlatePreviewMode::ALL {
-                            {
-                                let active = mode == pm;
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| preview_mode.set(pm),
-                                        "{pm.label()}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                div { class: "{grid_cols}",
-                    for (idx, plate) in plates.into_iter().enumerate() {
-                        {
-                            let (plate_label, sample_item) =
-                                preview_plate_copy(game, mode, idx, plate.label, plate.sample_item);
-                            let bg = plate.background.to_css_rgba();
-                            let text_hex = plate.text.to_hex();
-                            let border_css = plate.border.map_or_else(
-                                || "1px solid transparent".to_owned(),
-                                |b| format!("1px solid {}", b.to_css_rgba()),
-                            );
-                            let font_px = preview_plate_font_px(plate.font_size);
-                            rsx! {
-                                div { class: "flex flex-col gap-1",
-                                    span { class: "label-sc truncate", "{plate_label}" }
-                                    div {
-                                        class: "flex h-9 min-w-0 items-center justify-center px-2 text-center font-display tracking-[0.04em]",
-                                        style: "background-color: {bg}; color: {text_hex}; border: {border_css}; font-size: {font_px};",
-                                        span { class: "truncate", "{sample_item}" }
+                                        div { class: "flex items-center gap-2.5 min-w-0",
+                                            span { class: "inline-flex shrink-0 items-center gap-0.5", aria_hidden: "true",
+                                                span {
+                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                    style: "background-color: {pal.currency.s.background.to_hex()}; border: 1px solid {pal.currency.s.text.to_hex()};",
+                                                }
+                                                span {
+                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                    style: "background-color: {pal.uniques.a.background.to_hex()};",
+                                                }
+                                                span {
+                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                    style: "background-color: {pal.maps.b.background.to_hex()}; border: 1px solid {pal.maps.b.text.to_hex()};",
+                                                }
+                                                span {
+                                                    class: "inline-block h-3.5 w-3 rounded-[2px]",
+                                                    style: "background-color: {pal.mats.c.background.to_hex()}; border: 1px solid {pal.mats.c.text.to_hex()};",
+                                                }
+                                            }
+                                            span { class: "truncate", "{theme.label()}" }
+                                        }
+                                        if active {
+                                            Glyph { kind: GlyphKind::Check, size: 13, class: "shrink-0 text-bronze-hi".to_owned() }
+                                        }
                                     }
                                 }
                             }
@@ -1327,8 +1400,8 @@ fn CoreBarSection(
                 }
             }
 
-            // Row D: Output path & sync status strip
-            div { class: "flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3",
+            // Row 2: Output path & sync status strip
+            div { class: "flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5",
                 div { class: "flex min-w-0 flex-1 flex-wrap items-center gap-2",
                     if !editing_dir() {
                         span { class: "label-sc shrink-0", "Target File" }
@@ -1580,7 +1653,70 @@ fn ThresholdField(
 }
 
 #[component]
-fn TradeUtilitySection(
+fn RulesSettingsCard(
+    game: Game,
+    profile: FilterProfile,
+    drafts: Signal<FilterDraftState>,
+    on_profile_change: EventHandler<FilterProfile>,
+) -> Element {
+    let base_unit = if game == Game::Poe1 { "c" } else { "ex" };
+    let a_unit = if game == Game::Poe1 { "c" } else { "div" };
+
+    rsx! {
+        section { class: "panel-card flex flex-col overflow-hidden",
+            // Section 1: Value Cutoffs
+            div { class: "border-b border-line px-4 py-3.5",
+                div { class: "mb-2.5",
+                    span { class: "label-sc", "Value Cutoffs" }
+                }
+                ThresholdInputsRow {
+                    profile: profile.clone(),
+                    drafts,
+                    a_unit,
+                    base_unit,
+                    on_profile_change,
+                }
+            }
+
+            // Section 2: Market & Drops (horizontal hairline rows)
+            div { class: "border-b border-line",
+                div { class: "border-b border-hairline-row bg-elevated/40 px-4 py-2",
+                    span { class: "label-sc", "Market & Drops" }
+                }
+                MarketDropsRows {
+                    game,
+                    profile: profile.clone(),
+                    drafts,
+                    on_profile_change,
+                }
+            }
+
+            // Section 3: Game-Specific Endgame Rules
+            div {
+                div { class: "border-b border-hairline-row bg-elevated/40 px-4 py-2",
+                    span { class: "label-sc",
+                        if game == Game::Poe1 { "PoE 1 Endgame" } else { "PoE 2 Endgame" }
+                    }
+                }
+                if game == Game::Poe1 {
+                    Poe1EndgameRows {
+                        profile,
+                        on_profile_change,
+                    }
+                } else {
+                    Poe2EndgameRows {
+                        profile,
+                        on_profile_change,
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn MarketDropsRows(
+    game: Game,
     profile: FilterProfile,
     mut drafts: Signal<FilterDraftState>,
     on_profile_change: EventHandler<FilterProfile>,
@@ -1597,27 +1733,37 @@ fn TradeUtilitySection(
     let p_rare = profile.clone();
 
     rsx! {
-        section { class: "panel-card overflow-hidden",
-            div { class: "border-b border-line px-4 py-3",
-                h2 { class: "title-pane", "Trade & Utility" }
-            }
-            div { class: "flex flex-col gap-3 p-4",
-
-            div { class: "flex flex-wrap items-center gap-6",
+        div { class: "flex flex-col",
+            div { class: "filter-setting-row",
+                span {
+                    class: "filter-setting-label",
+                    title: "Keep thinly traded items with few listings from being auto-hidden.",
+                    "Protect low-volume items"
+                }
                 SwitchToggle {
-                    label: "Thin-listing guard".to_owned(),
+                    label: String::new(),
+                    aria_label: Some("Protect low-volume items".to_owned()),
                     checked: profile.thin_listing_guard,
-                    title: Some("Keep thin-listed items visible instead of hiding them.".to_owned()),
+                    title: Some("Keep thinly traded items with few listings from being auto-hidden.".to_owned()),
                     onchange: move |v| {
                         let mut next = p_thin.clone();
                         next.thin_listing_guard = v;
                         on_profile_change.call(next);
                     },
                 }
+            }
+
+            div { class: "filter-setting-row",
+                span {
+                    class: "filter-setting-label",
+                    title: "Prefer live Currency Exchange trade prices over poe.ninja estimates when available.",
+                    "Use Currency Exchange prices"
+                }
                 SwitchToggle {
-                    label: "CX liquidity weighting".to_owned(),
+                    label: String::new(),
+                    aria_label: Some("Use Currency Exchange prices".to_owned()),
                     checked: profile.cx_liquidity_weighting,
-                    title: Some("Prefer GGG Currency Exchange 24-hour traded prices over stash listings.".to_owned()),
+                    title: Some("Prefer live Currency Exchange trade prices over poe.ninja estimates when available.".to_owned()),
                     onchange: move |v| {
                         let mut next = p_cx.clone();
                         next.cx_liquidity_weighting = v;
@@ -1626,34 +1772,34 @@ fn TradeUtilitySection(
                 }
             }
 
-            div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2",
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Scrolls" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Scrolls handling",
-                        for mode in ScrollMode::ALL {
-                            {
-                                let active = profile.scrolls == mode;
-                                let pc = p_scroll.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.scrolls = mode;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{mode.label()}"
-                                    }
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Scrolls" }
+                div { class: "seg", role: "group", aria_label: "Scrolls handling",
+                    for mode in ScrollMode::ALL {
+                        {
+                            let active = profile.scrolls == mode;
+                            let pc = p_scroll.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.scrolls = mode;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{mode.label()}"
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                div { class: "flex flex-col gap-1",
-                    label { r#for: "filter-min-gold", class: "label-sc", "Min Gold Stack" }
+            div { class: "filter-setting-row",
+                label { r#for: "filter-min-gold", class: "filter-setting-label", "Min Gold Stack" }
+                div { class: "flex flex-col items-end gap-1",
                     input {
                         id: "filter-min-gold",
                         r#type: "text",
@@ -1661,9 +1807,9 @@ fn TradeUtilitySection(
                         aria_invalid: gold_has_error.to_string(),
                         aria_describedby: gold_has_error.then_some("filter-min-gold-err"),
                         class: if gold_has_error {
-                            "field field-error nums w-full text-right"
+                            "field field-sm field-error nums w-28 text-right"
                         } else {
-                            "field nums w-full text-right"
+                            "field field-sm nums w-28 text-right"
                         },
                         value: "{snap.gold_draft}",
                         oninput: move |ev| drafts.write().set_gold_draft(ev.value()),
@@ -1692,37 +1838,45 @@ fn TradeUtilitySection(
                 }
             }
 
-            div { class: "flex flex-col gap-1",
-                span { class: "label-sc", "Plain Rares" }
-                div { class: "seg seg-wrap w-full", role: "group", aria_label: "Plain rare handling",
-                    for mode in PlainRareMode::ALL {
-                        {
-                            let active = profile.plain_rares == mode;
-                            let pc = p_rare.clone();
-                            rsx! {
-                                button {
-                                    r#type: "button",
-                                    class: "seg-btn flex-1 truncate",
-                                    aria_pressed: active.to_string(),
-                                    onclick: move |_| {
-                                        let mut next = pc.clone();
-                                        next.plain_rares = mode;
-                                        on_profile_change.call(next);
-                                    },
-                                    "{mode.label()}"
-                                }
+            div { class: "filter-setting-row",
+                label {
+                    r#for: "filter-plain-rares",
+                    class: "filter-setting-label",
+                    title: "{profile.plain_rares.tooltip_for(game)}",
+                    "Plain Rares"
+                }
+                div { class: "relative w-full sm:w-[236px]",
+                    select {
+                        id: "filter-plain-rares",
+                        class: "field field-sm field-select w-full",
+                        value: "{profile.plain_rares.slug()}",
+                        title: "{profile.plain_rares.tooltip_for(game)}",
+                        onchange: move |ev| {
+                            if let Some(mode) = PlainRareMode::from_slug(&ev.value()) {
+                                let mut next = p_rare.clone();
+                                next.plain_rares = mode;
+                                on_profile_change.call(next);
+                            }
+                        },
+                        for mode in PlainRareMode::ALL {
+                            option {
+                                value: "{mode.slug()}",
+                                selected: profile.plain_rares == mode,
+                                "{mode.label_for(game)}"
                             }
                         }
                     }
+                    span { class: "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-faint",
+                        Glyph { kind: GlyphKind::ChevronDown, size: 12 }
+                    }
                 }
-            }
             }
         }
     }
 }
 
 #[component]
-fn Poe1EndgameSection(
+fn Poe1EndgameRows(
     profile: FilterProfile,
     on_profile_change: EventHandler<FilterProfile>,
 ) -> Element {
@@ -1747,15 +1901,10 @@ fn Poe1EndgameSection(
     ];
 
     rsx! {
-        section { class: "panel-card overflow-hidden",
-            div { class: "border-b border-line px-4 py-3",
-                h2 { class: "title-pane", "PoE 1 Endgame" }
-            }
-            div { class: "flex flex-col gap-3 p-4",
-
-            div { class: "flex flex-col gap-1",
-                span { class: "label-sc", "Min Map Tier" }
-                div { class: "seg w-full", role: "group", aria_label: "Minimum map tier",
+        div { class: "flex flex-col",
+            div { id: "filter-poe1-min-map-tier", class: "filter-setting-row",
+                span { class: "filter-setting-label", "Min Map Tier" }
+                div { class: "seg", role: "group", aria_label: "Minimum map tier",
                     for (label, tier, uber_only) in map_options {
                         {
                             let active = profile.poe1.min_map_tier == tier
@@ -1764,7 +1913,7 @@ fn Poe1EndgameSection(
                             rsx! {
                                 button {
                                     r#type: "button",
-                                    class: "seg-btn flex-1",
+                                    class: "seg-btn whitespace-nowrap",
                                     aria_pressed: active.to_string(),
                                     onclick: move |_| {
                                         let mut next = pc.clone();
@@ -1780,9 +1929,66 @@ fn Poe1EndgameSection(
                 }
             }
 
-            div { class: "flex flex-wrap items-center gap-6",
+            div { id: "filter-poe1-crafting-bases", class: "filter-setting-row",
+                label { r#for: "filter-poe1-crafting-bases-select", class: "filter-setting-label",
+                    "Crafting Bases"
+                }
+                div { class: "relative w-full sm:w-[236px]",
+                    select {
+                        id: "filter-poe1-crafting-bases-select",
+                        class: "field field-sm field-select w-full",
+                        value: "{profile.poe1.crafting_bases.slug()}",
+                        onchange: move |ev| {
+                            if let Some(mode) = Poe1CraftingBaseMode::from_slug(&ev.value()) {
+                                let mut next = p_craft.clone();
+                                next.poe1.crafting_bases = mode;
+                                on_profile_change.call(next);
+                            }
+                        },
+                        for mode in Poe1CraftingBaseMode::ALL {
+                            option {
+                                value: "{mode.slug()}",
+                                selected: profile.poe1.crafting_bases == mode,
+                                "{mode.label()}"
+                            }
+                        }
+                    }
+                    span { class: "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-faint",
+                        Glyph { kind: GlyphKind::ChevronDown, size: 12 }
+                    }
+                }
+            }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Memory Strands" }
+                div { class: "seg", role: "group", aria_label: "Memory strands floor",
+                    for (label, min_val) in strand_options {
+                        {
+                            let active = profile.poe1.min_memory_strands == min_val;
+                            let pc = p_strands.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe1.min_memory_strands = min_val;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "6-Sockets" }
                 SwitchToggle {
-                    label: "6-Sockets".to_owned(),
+                    label: String::new(),
+                    aria_label: Some("6-Sockets".to_owned()),
                     checked: profile.poe1.show_six_sockets,
                     onchange: move |v| {
                         let mut next = p_6s.clone();
@@ -1790,8 +1996,13 @@ fn Poe1EndgameSection(
                         on_profile_change.call(next);
                     },
                 }
+            }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "RGB Links" }
                 SwitchToggle {
-                    label: "RGB Links".to_owned(),
+                    label: String::new(),
+                    aria_label: Some("RGB Links".to_owned()),
                     checked: profile.poe1.show_rgb,
                     onchange: move |v| {
                         let mut next = p_rgb.clone();
@@ -1800,72 +2011,12 @@ fn Poe1EndgameSection(
                     },
                 }
             }
-
-            div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2",
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Crafting Bases" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "PoE 1 crafting bases",
-                        for mode in Poe1CraftingBaseMode::ALL {
-                            {
-                                let active = profile.poe1.crafting_bases == mode;
-                                let pc = p_craft.clone();
-                                let short_label = match mode {
-                                    Poe1CraftingBaseMode::Ilvl84Plus => "84+",
-                                    Poe1CraftingBaseMode::Ilvl86Priced => "86+",
-                                    Poe1CraftingBaseMode::Ilvl86HighOnly => "86+ A/S",
-                                    Poe1CraftingBaseMode::Off => "Off",
-                                };
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1 whitespace-nowrap",
-                                        aria_pressed: active.to_string(),
-                                        title: "{mode.label()}",
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe1.crafting_bases = mode;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{short_label}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Memory Strands" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Memory strands floor",
-                        for (label, min_val) in strand_options {
-                            {
-                                let active = profile.poe1.min_memory_strands == min_val;
-                                let pc = p_strands.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe1.min_memory_strands = min_val;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{label}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            }
         }
     }
 }
 
 #[component]
-fn Poe2EndgameSection(
+fn Poe2EndgameRows(
     profile: FilterProfile,
     on_profile_change: EventHandler<FilterProfile>,
 ) -> Element {
@@ -1888,57 +2039,25 @@ fn Poe2EndgameSection(
     let gem_options: [(&str, u8); 4] = [("Any", 1), ("17+", 17), ("19+", 19), ("20", 20)];
 
     rsx! {
-        section { class: "panel-card overflow-hidden",
-            div { class: "border-b border-line px-4 py-3",
-                h2 { class: "title-pane", "PoE 2 Endgame" }
-            }
-            div { class: "flex flex-col gap-3 p-4",
-
-            div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2",
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Min Waystone Tier" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Minimum waystone tier",
-                        for (label, tier) in ws_options {
-                            {
-                                let active = profile.poe2.min_waystone_tier == tier;
-                                let pc = p_ws.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.min_waystone_tier = tier;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{label}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Unidentified Item Tier" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Unidentified item tier",
-                        for (label, tier) in unid_options {
-                            {
-                                let active = profile.poe2.min_unid_item_tier == tier;
-                                let pc = p_unid.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.min_unid_item_tier = tier;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{label}"
-                                    }
+        div { class: "flex flex-col",
+            div { id: "filter-poe2-min-waystone-tier", class: "filter-setting-row",
+                span { class: "filter-setting-label", "Min Waystone Tier" }
+                div { class: "seg", role: "group", aria_label: "Minimum waystone tier",
+                    for (label, tier) in ws_options {
+                        {
+                            let active = profile.poe2.min_waystone_tier == tier;
+                            let pc = p_ws.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe2.min_waystone_tier = tier;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{label}"
                                 }
                             }
                         }
@@ -1946,57 +2065,54 @@ fn Poe2EndgameSection(
                 }
             }
 
-            div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2",
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Chancing White Bases" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Chancing white bases cutoff",
-                        for (label, min_div) in chance_options {
-                            {
-                                let active = match (profile.poe2.chancing_min_divine, min_div) {
-                                    (Some(a), Some(b)) => (a - b).abs() < 1.0e-6,
-                                    (None, None) => true,
-                                    _ => false,
-                                };
-                                let pc = p_chance.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.chancing_min_divine = min_div;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{label}"
-                                    }
-                                }
-                            }
-                        }
-                    }
+            div { id: "filter-poe2-crafting-bases", class: "filter-setting-row",
+                label { r#for: "filter-poe2-crafting-bases-select", class: "filter-setting-label",
+                    "Clean Crafting Bases"
                 }
-
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Clean Crafting Bases" }
-                    div { class: "seg seg-wrap w-full", role: "group", aria_label: "Clean crafting bases",
+                div { class: "relative w-full sm:w-[236px]",
+                    select {
+                        id: "filter-poe2-crafting-bases-select",
+                        class: "field field-sm field-select w-full",
+                        value: "{profile.poe2.clean_crafting_bases.slug()}",
+                        onchange: move |ev| {
+                            if let Some(mode) = Poe2CraftingBaseMode::from_slug(&ev.value()) {
+                                let mut next = p_craft.clone();
+                                next.poe2.clean_crafting_bases = mode;
+                                on_profile_change.call(next);
+                            }
+                        },
                         for mode in Poe2CraftingBaseMode::ALL {
-                            {
-                                let active = profile.poe2.clean_crafting_bases == mode;
-                                let pc = p_craft.clone();
-                                let short_label = mode.label();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1 whitespace-nowrap",
-                                        aria_pressed: active.to_string(),
-                                        title: "{mode.label()}",
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.clean_crafting_bases = mode;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{short_label}"
-                                    }
+                            option {
+                                value: "{mode.slug()}",
+                                selected: profile.poe2.clean_crafting_bases == mode,
+                                "{mode.label()}"
+                            }
+                        }
+                    }
+                    span { class: "pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-faint",
+                        Glyph { kind: GlyphKind::ChevronDown, size: 12 }
+                    }
+                }
+            }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Unidentified Item Tier" }
+                div { class: "seg", role: "group", aria_label: "Unidentified item tier",
+                    for (label, tier) in unid_options {
+                        {
+                            let active = profile.poe2.min_unid_item_tier == tier;
+                            let pc = p_unid.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe2.min_unid_item_tier = tier;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{label}"
                                 }
                             }
                         }
@@ -2004,60 +2120,102 @@ fn Poe2EndgameSection(
                 }
             }
 
-            div { class: "grid grid-cols-1 gap-3 sm:grid-cols-2",
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Salvage Gear" }
-                    div { class: "seg w-full", role: "group", aria_label: "Salvage gear handling",
-                        for mode in SalvageMode::ALL {
-                            {
-                                let active = profile.poe2.salvage == mode;
-                                let pc = p_salv.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.salvage = mode;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{mode.label()}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                div { class: "flex flex-col gap-1",
-                    span { class: "label-sc", "Uncut Gems Min Level" }
-                    div { class: "seg w-full", role: "group", aria_label: "Uncut gems minimum level",
-                        for (label, lvl) in gem_options {
-                            {
-                                let active = profile.poe2.min_uncut_gem_level == lvl;
-                                let pc = p_gem.clone();
-                                rsx! {
-                                    button {
-                                        r#type: "button",
-                                        class: "seg-btn flex-1",
-                                        aria_pressed: active.to_string(),
-                                        onclick: move |_| {
-                                            let mut next = pc.clone();
-                                            next.poe2.min_uncut_gem_level = lvl;
-                                            on_profile_change.call(next);
-                                        },
-                                        "{label}"
-                                    }
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Chancing White Bases" }
+                div { class: "seg", role: "group", aria_label: "Chancing white bases cutoff",
+                    for (label, min_div) in chance_options {
+                        {
+                            let active = match (profile.poe2.chancing_min_divine, min_div) {
+                                (Some(a), Some(b)) => (a - b).abs() < 1.0e-6,
+                                (None, None) => true,
+                                _ => false,
+                            };
+                            let pc = p_chance.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe2.chancing_min_divine = min_div;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{label}"
                                 }
                             }
                         }
                     }
                 }
             }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Salvage Gear" }
+                div { class: "seg", role: "group", aria_label: "Salvage gear handling",
+                    for mode in SalvageMode::ALL {
+                        {
+                            let active = profile.poe2.salvage == mode;
+                            let pc = p_salv.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe2.salvage = mode;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{mode.label()}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            div { class: "filter-setting-row",
+                span { class: "filter-setting-label", "Uncut Gems Min Level" }
+                div { class: "seg", role: "group", aria_label: "Uncut gems minimum level",
+                    for (label, lvl) in gem_options {
+                        {
+                            let active = profile.poe2.min_uncut_gem_level == lvl;
+                            let pc = p_gem.clone();
+                            rsx! {
+                                button {
+                                    r#type: "button",
+                                    class: "seg-btn whitespace-nowrap",
+                                    aria_pressed: active.to_string(),
+                                    onclick: move |_| {
+                                        let mut next = pc.clone();
+                                        next.poe2.min_uncut_gem_level = lvl;
+                                        on_profile_change.call(next);
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+fn interactive_categories(game: Game) -> Vec<FilterCategory> {
+    FilterProfile::categories_for_game(game)
+        .iter()
+        .copied()
+        .filter(|cat| {
+            !matches!(
+                cat,
+                FilterCategory::Gem
+                    | FilterCategory::Map
+                    | FilterCategory::CraftingBase
+                    | FilterCategory::ClusterJewel
+            )
+        })
+        .collect()
 }
 
 #[component]
@@ -2066,51 +2224,51 @@ fn CategoryMatrixSection(
     profile: FilterProfile,
     on_profile_change: EventHandler<FilterProfile>,
 ) -> Element {
-    let categories = FilterProfile::categories_for_game(game);
+    let categories = interactive_categories(game);
 
     rsx! {
         section { class: "panel-card overflow-hidden",
             div { class: "border-b border-line px-4 py-3",
-                h2 { class: "title-pane", "Category Matrix" }
+                h2 { class: "title-pane", "Category Overrides" }
             }
             div { class: "p-4",
-            table { class: "board-static",
-                thead {
-                    tr {
-                        th { scope: "col", "Category" }
-                        th { scope: "col", class: "text-center", "Allow Hide" }
-                        th { scope: "col", class: "text-center", "C Sound" }
+                table { class: "board-static",
+                    thead {
+                        tr {
+                            th { scope: "col", "Category" }
+                            th {
+                                scope: "col",
+                                class: "text-center",
+                                title: "Hide items in this category when valued below the Hide Below cutoff.",
+                                "Auto-Hide"
+                            }
+                            th {
+                                scope: "col",
+                                class: "text-center",
+                                title: "Play a soft drop sound for shown items below the B · Mid cutoff.",
+                                "Low-Tier Sound"
+                            }
+                        }
                     }
-                }
-                tbody {
-                    for &cat in categories {
-                        {
-                            let cfg = profile.category_config(cat);
-                            let p_hide = profile.clone();
-                            let p_sound = profile.clone();
-                            let label = cat.label();
-                            let dedicated_progression = matches!(
-                                cat,
-                                FilterCategory::Gem
-                                    | FilterCategory::Map
-                                    | FilterCategory::CraftingBase
-                                    | FilterCategory::ClusterJewel
-                            );
-                            let hide_checked = if cat == FilterCategory::Currency {
-                                cfg.allow_hiding && profile.hide_utility_singles()
-                            } else {
-                                cfg.allow_hiding
-                            };
-                            rsx! {
-                                tr { class: "hover:bg-hover",
-                                    td { class: "text-body", "{label}" }
-                                    td { class: "text-center",
-                                        if dedicated_progression {
-                                            span { class: "text-xs text-faint", "—" }
-                                        } else {
+                    tbody {
+                        for cat in categories {
+                            {
+                                let cfg = profile.category_config(cat);
+                                let p_hide = profile.clone();
+                                let p_sound = profile.clone();
+                                let label = cat.label();
+                                let hide_checked = if cat == FilterCategory::Currency {
+                                    cfg.allow_hiding && profile.hide_utility_singles()
+                                } else {
+                                    cfg.allow_hiding
+                                };
+                                rsx! {
+                                    tr { class: "hover:bg-hover",
+                                        td { class: "text-body", "{label}" }
+                                        td { class: "text-center",
                                             Checkbox {
                                                 checked: hide_checked,
-                                                aria_label: Some(format!("Allow hiding {label}")),
+                                                aria_label: Some(format!("Auto-hide {label}")),
                                                 onchange: move |next_val| {
                                                     let mut next = p_hide.clone();
                                                     let mut cur = next.category_config(cat);
@@ -2126,14 +2284,10 @@ fn CategoryMatrixSection(
                                                 },
                                             }
                                         }
-                                    }
-                                    td { class: "text-center",
-                                        if dedicated_progression {
-                                            span { class: "text-xs text-faint", "—" }
-                                        } else {
+                                        td { class: "text-center",
                                             Checkbox {
                                                 checked: cfg.c_tier_sound,
-                                                aria_label: Some(format!("C-tier sound for {label}")),
+                                                aria_label: Some(format!("Low-tier sound for {label}")),
                                                 onchange: move |next_val| {
                                                     let mut next = p_sound.clone();
                                                     let mut cur = next.category_config(cat);
@@ -2149,7 +2303,6 @@ fn CategoryMatrixSection(
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -2494,16 +2647,18 @@ fn LevelingSection(
                     }
                     h2 { class: "title-pane", "Campaign Leveling" }
                 }
-                SwitchToggle {
-                    checked: enabled,
-                    label: "Enabled".to_owned(),
-                    aria_label: Some("Campaign Leveling".to_owned()),
-                    aria_controls: Some("filter-leveling-panel".to_owned()),
-                    onchange: move |checked| {
-                        let mut next = p_toggle.clone();
-                        next.leveling.enabled = checked;
-                        on_profile_change.call(next);
-                    },
+                div { id: "filter-leveling-toggle",
+                    SwitchToggle {
+                        checked: enabled,
+                        label: "Enabled".to_owned(),
+                        aria_label: Some("Campaign Leveling".to_owned()),
+                        aria_controls: Some("filter-leveling-panel".to_owned()),
+                        onchange: move |checked| {
+                            let mut next = p_toggle.clone();
+                            next.leveling.enabled = checked;
+                            on_profile_change.call(next);
+                        },
+                    }
                 }
             }
 
@@ -2912,48 +3067,61 @@ mod tests {
     }
 
     #[test]
-    fn plate_preview_scales_font_tiers_and_maps_poe2_copy() {
-        assert_eq!(preview_plate_font_px(45), "0.9375rem");
-        assert_eq!(preview_plate_font_px(42), "0.875rem");
-        assert_eq!(preview_plate_font_px(38), "0.8125rem");
-        assert_eq!(preview_plate_font_px(32), "0.75rem");
+    fn interactive_categories_omit_non_interactive_progression_rows() {
+        for game in [Game::Poe1, Game::Poe2] {
+            let cats = interactive_categories(game);
+            assert!(cats.contains(&FilterCategory::Currency));
+            assert!(cats.contains(&FilterCategory::Unique));
+            assert!(!cats.contains(&FilterCategory::Gem));
+            assert!(!cats.contains(&FilterCategory::Map));
+            assert!(!cats.contains(&FilterCategory::CraftingBase));
+            assert!(!cats.contains(&FilterCategory::ClusterJewel));
+        }
+    }
 
-        let pal = palette(FilterTheme::WraeclastClassic);
-        let p1_accents = pal.preview_accents(Game::Poe1);
-        let p2_accents = pal.preview_accents(Game::Poe2);
-        assert_eq!(p1_accents[9], pal.frag_scarab);
-        assert_eq!(p2_accents[9], pal.mat_delirium);
-        assert_eq!(p2_accents[11], pal.gem_prestige);
-
+    #[test]
+    fn nudge_routes_target_exact_tabs_and_controls() {
         assert_eq!(
-            preview_plate_copy(
-                Game::Poe1,
-                PlatePreviewMode::Overview,
-                6,
-                "B · Mat",
-                "Essence"
-            ),
-            ("B · Mat", "Essence")
+            nudge_route_for(FilterNudgeTarget::Strictness),
+            (None, "filter-strictness-control")
         );
         assert_eq!(
-            preview_plate_copy(
-                Game::Poe2,
-                PlatePreviewMode::Overview,
-                6,
-                "B · Mat",
-                "Essence"
-            ),
-            ("B · League Mat", "Greater Essence")
+            nudge_route_for(FilterNudgeTarget::Leveling),
+            (Some(FilterWorkbenchTab::Leveling), "filter-leveling-toggle")
         );
         assert_eq!(
-            preview_plate_copy(
-                Game::Poe2,
-                PlatePreviewMode::Accents,
-                4,
-                "Routine Rare",
-                "Opal Ring"
-            ),
-            ("Routine Rare", "Amethyst Ring")
+            nudge_route_for(FilterNudgeTarget::MinMapTier),
+            (Some(FilterWorkbenchTab::Rules), "filter-poe1-min-map-tier")
+        );
+        assert_eq!(
+            nudge_route_for(FilterNudgeTarget::CraftingBases),
+            (
+                Some(FilterWorkbenchTab::Rules),
+                "filter-poe1-crafting-bases"
+            )
+        );
+        assert_eq!(
+            nudge_route_for(FilterNudgeTarget::MinWaystoneTier),
+            (
+                Some(FilterWorkbenchTab::Rules),
+                "filter-poe2-min-waystone-tier"
+            )
+        );
+        assert_eq!(
+            nudge_route_for(FilterNudgeTarget::CleanCraftingBases),
+            (
+                Some(FilterWorkbenchTab::Rules),
+                "filter-poe2-crafting-bases"
+            )
+        );
+        assert_eq!(
+            tab_for_draft_field("filter-socket-colours"),
+            FilterWorkbenchTab::Leveling
+        );
+        assert_eq!(tab_for_draft_field("cutoff-s"), FilterWorkbenchTab::Rules);
+        assert_eq!(
+            tab_for_draft_field("filter-min-gold"),
+            FilterWorkbenchTab::Rules
         );
     }
 
@@ -3096,20 +3264,20 @@ mod tests {
     }
 
     #[test]
-    fn plate_preview_mode_round_trips_saved_codes() {
-        for mode in PlatePreviewMode::ALL {
+    fn workbench_tab_round_trips_saved_codes() {
+        for tab in FilterWorkbenchTab::ALL {
             assert_eq!(
-                PlatePreviewMode::from_saved_u8(Some(mode.to_saved_u8())),
-                mode
+                FilterWorkbenchTab::from_saved_u8(Some(tab.to_saved_u8())),
+                tab
             );
         }
         assert_eq!(
-            PlatePreviewMode::from_saved_u8(None),
-            PlatePreviewMode::Overview
+            FilterWorkbenchTab::from_saved_u8(None),
+            FilterWorkbenchTab::Rules
         );
         assert_eq!(
-            PlatePreviewMode::from_saved_u8(Some(99)),
-            PlatePreviewMode::Overview
+            FilterWorkbenchTab::from_saved_u8(Some(99)),
+            FilterWorkbenchTab::Rules
         );
     }
 }
