@@ -1512,10 +1512,8 @@ pub fn position_fixed_popover_aligned(
             window.__poePopoverResize = window.__poePopoverResize || {{}};
             if (window.__poePopoverResize[panelId]) window.__poePopoverResize[panelId]();
             window.addEventListener('resize', place);
-            window.__poePopoverResize[panelId] = function() {{
-                window.removeEventListener('resize', place);
-            }};
-            requestAnimationFrame(function() {{
+            var rafId = requestAnimationFrame(function() {{
+                rafId = 0;
                 place();
                 var panel = document.getElementById(panelId);
                 if (!panel) return;
@@ -1532,6 +1530,13 @@ pub fn position_fixed_popover_aligned(
                     panel.focus({{ preventScroll: true }});
                 }}
             }});
+            window.__poePopoverResize[panelId] = function() {{
+                if (rafId) {{
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }}
+                window.removeEventListener('resize', place);
+            }};
         }})({trig_json}, {panel_json}, {align_left_js}, {focus_json});"#
     ));
 }

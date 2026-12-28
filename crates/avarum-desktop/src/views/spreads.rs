@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use avarum_core::Game;
 use avarum_core::api::BoardEventKind;
-use avarum_core::spreads::{CrossSpreadRow, SpreadRow, SpreadSort, SpreadsBoard};
+use avarum_core::spreads::{CrossSpreadRow, SpreadRow, SpreadSort, SpreadsBoard, order_spread};
 use chrono::Utc;
 use dioxus::core::Task;
 use dioxus::prelude::*;
@@ -166,16 +166,8 @@ fn filter_and_sort_direct_indices(
         let b_row = &rows[ib];
         let a_blocked = a.unexecutable || a.gold_capped_out;
         let b_blocked = b_row.unexecutable || b_row.gold_capped_out;
-        let order_sp_a = if a.buy > 0.0 {
-            a.sell / a.buy - 1.0
-        } else {
-            a.spread
-        };
-        let order_sp_b = if b_row.buy > 0.0 {
-            b_row.sell / b_row.buy - 1.0
-        } else {
-            b_row.spread
-        };
+        let order_sp_a = order_spread(a.buy, a.sell);
+        let order_sp_b = order_spread(b_row.buy, b_row.sell);
         a_blocked
             .cmp(&b_blocked)
             .then_with(|| a.thin.cmp(&b_row.thin))
@@ -212,18 +204,7 @@ fn filter_and_sort_direct_indices(
                     .then_with(|| order_sp_b.total_cmp(&order_sp_a))
                     .then_with(|| a.market.item.cmp(&b_row.market.item)),
                 SpreadSort::ProfitPerHour => {
-                    let a_pos = a.est_profit_per_hour.is_some_and(|v| v > 0.0);
-                    let b_pos = b_row.est_profit_per_hour.is_some_and(|v| v > 0.0);
-                    b_pos
-                        .cmp(&a_pos)
-                        .then_with(|| {
-                            a.est_profit_per_hour
-                                .is_none()
-                                .cmp(&b_row.est_profit_per_hour.is_none())
-                        })
-                        .then_with(|| {
-                            cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
-                        })
+                    cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
                         .then_with(|| {
                             b_row
                                 .daily
@@ -317,18 +298,7 @@ fn filter_and_sort_cross_indices(
                     .then_with(|| b_row.spread.total_cmp(&a.spread))
                     .then_with(|| a.item.cmp(&b_row.item)),
                 SpreadSort::ProfitPerHour => {
-                    let a_pos = a.est_profit_per_hour.is_some_and(|v| v > 0.0);
-                    let b_pos = b_row.est_profit_per_hour.is_some_and(|v| v > 0.0);
-                    b_pos
-                        .cmp(&a_pos)
-                        .then_with(|| {
-                            a.est_profit_per_hour
-                                .is_none()
-                                .cmp(&b_row.est_profit_per_hour.is_none())
-                        })
-                        .then_with(|| {
-                            cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
-                        })
+                    cmp_opt_f64(a.est_profit_per_hour, b_row.est_profit_per_hour, sort_dir)
                         .then_with(|| {
                             b_row
                                 .margin
@@ -2192,5 +2162,112 @@ mod tests {
                     .collect();
             assert_eq!(actual_ids, expected_ids, "mismatch for {sort:?}");
         }
+
+        // ProfitPerHour Asc orders negative < zero < positive, with None last.
+        let mut missing_pph = sample_direct_row(14, "Delta", (10.0, 12.0), Some(1.0), None, false);
+        missing_pph.est_profit_per_hour = None;
+        let mut asc_rows = rows;
+        asc_rows.push(missing_pph);
+        let asc_ids: Vec<i64> = filter_and_sort_direct_indices(
+            &asc_rows,
+            "",
+            false,
+            SpreadSort::ProfitPerHour,
+            SortDir::Asc,
+        )
+        .into_iter()
+        .map(|idx| asc_rows[idx].market.id)
+        .collect();
+        assert_eq!(asc_ids, vec![10, 11, 12, 13, 14]);
+    }
+
+    fn sample_cross_row(
+        id: &str,
+        item: &str,
+        spread: f64,
+        margin: Option<f64>,
+        p10k: Option<f64>,
+        pph: Option<f64>,
+    ) -> CrossSpreadRow {
+        CrossSpreadRow {
+            id: id.to_owned(),
+            item_path: format!("Currency/{item}"),
+            item: item.to_owned(),
+            item_icon: None,
+            buy_market_id: 1,
+            buy_currency: PricingCurrency::Chaos,
+            buy_rate: 100.0,
+            buy_div: 1.0,
+            buy_each: 0.01,
+            buy_cap: 50.0,
+            sell_market_id: 2,
+            sell_currency: PricingCurrency::Divine,
+            sell_rate: 1.0 + spread,
+            sell_div: 1.0 + spread,
+            sell_each: 1.0,
+            sell_cap: 50.0,
+            min_bundle: 1,
+            entry: 1.0,
+            spread,
+            items: Some(10),
+            margin,
+            buy_gold_fee: None,
+            sell_gold_fee: None,
+            gold: GoldCost {
+                gold: Some(1000),
+                profit_per_10k_gold: p10k,
+            },
+            velocity: None,
+            est_profit_per_hour: pph,
+            sell_trap: false,
+            far: avarum_core::spreads::CrossFarFlags::default(),
+            thin: false,
+            unexecutable: false,
+            gold_capped_out: false,
+            effective_cap_div: None,
+            hours: 24,
+            held: 20,
+            at: 0,
+        }
+    }
+
+    #[test]
+    fn cross_spreads_desc_matches_core_and_pph_asc_orders_neg_zero_pos_none() {
+        let rows = vec![
+            sample_cross_row("1->2", "Zeroed", 0.30, None, None, Some(-0.5)),
+            sample_cross_row("2->3", "Bravo", 0.10, Some(4.0), Some(2.0), Some(0.0)),
+            sample_cross_row("3->4", "Alpha", 0.25, Some(4.0), Some(2.0), Some(1.2)),
+            sample_cross_row("4->5", "Alpha", 0.25, Some(4.0), Some(2.0), Some(1.2)),
+            sample_cross_row("5->6", "Delta", 0.20, Some(2.0), Some(1.0), None),
+        ];
+
+        for sort in [
+            SpreadSort::Margin,
+            SpreadSort::Spread,
+            SpreadSort::Gold,
+            SpreadSort::ProfitPerHour,
+        ] {
+            let mut expected = rows.clone();
+            avarum_core::spreads::sort_cross_rows_by(&mut expected, sort);
+            let expected_ids: Vec<&str> = expected.iter().map(|r| r.id.as_str()).collect();
+            let actual_ids: Vec<&str> =
+                filter_and_sort_cross_indices(&rows, "", false, sort, SortDir::Desc)
+                    .into_iter()
+                    .map(|idx| rows[idx].id.as_str())
+                    .collect();
+            assert_eq!(actual_ids, expected_ids, "cross mismatch for {sort:?}");
+        }
+
+        let asc_ids: Vec<&str> = filter_and_sort_cross_indices(
+            &rows,
+            "",
+            false,
+            SpreadSort::ProfitPerHour,
+            SortDir::Asc,
+        )
+        .into_iter()
+        .map(|idx| rows[idx].id.as_str())
+        .collect();
+        assert_eq!(asc_ids, vec!["1->2", "2->3", "3->4", "4->5", "5->6"]);
     }
 }
