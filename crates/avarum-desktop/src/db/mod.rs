@@ -28,8 +28,9 @@ use avarum_core::sessions::{
 };
 use avarum_core::watchlist::WatchlistRule;
 use avarum_core::{Game, Realm};
+use sqlx::migrate::{Migration, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{Pool, Sqlite};
+use sqlx::{AssertSqlSafe, Pool, SqlSafeStr as _, Sqlite};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc};
 
@@ -167,25 +168,50 @@ impl DbError {
     /// Returns a plain, human-readable sentence suitable for desktop UI banners and toasts.
     #[must_use]
     pub fn user_message(&self, store: Option<StoreKind>) -> String {
-        let label = store.map_or("local database", StoreKind::display_name);
-        match self {
-            Self::Io(err) => match err.kind() {
-                std::io::ErrorKind::PermissionDenied => {
-                    format!("Permission denied while accessing the {label} data.")
-                }
+        match (self, store) {
+            (Self::Io(err), Some(kind)) => match err.kind() {
+                std::io::ErrorKind::PermissionDenied => format!(
+                    "Permission denied while accessing the {} data.",
+                    kind.display_name()
+                ),
                 _ => format!(
-                    "Could not read or save the {label} data. Check folder permissions and disk space."
+                    "Could not read or save the {} data. Check folder permissions and disk space.",
+                    kind.display_name()
                 ),
             },
-            Self::Json(_) => {
-                format!("The {label} file could not be read because it contains invalid data.")
+            (Self::Io(err), None) => match err.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    "Permission denied while accessing the local database.".to_owned()
+                }
+                _ => {
+                    "Could not access the local database. Check folder permissions and disk space."
+                        .to_owned()
+                }
+            },
+            (Self::Json(_), Some(kind)) => format!(
+                "The {} file could not be read because it contains invalid data.",
+                kind.display_name()
+            ),
+            (Self::Json(_), None) => {
+                "The local database contains invalid data and could not be read.".to_owned()
             }
-            Self::Sqlx(_) | Self::Migrate(_) | Self::InvalidData(_) => {
-                format!(
-                    "Could not read or save the {label} in the local database. Check folder permissions and disk space."
-                )
+            (Self::Migrate(_), None) => {
+                "Could not update the local database schema. Check the diagnostic log for details."
+                    .to_owned()
             }
-            Self::WorkerClosed => {
+            (Self::Migrate(_), Some(kind)) => format!(
+                "Could not update the local database schema for {}. Check the diagnostic log for details.",
+                kind.display_name()
+            ),
+            (Self::Sqlx(_) | Self::InvalidData(_), Some(kind)) => format!(
+                "Could not read or save the {} in the local database. Check folder permissions and disk space.",
+                kind.display_name()
+            ),
+            (Self::Sqlx(_) | Self::InvalidData(_), None) => {
+                "Could not open the local database. Check folder permissions and disk space."
+                    .to_owned()
+            }
+            (Self::WorkerClosed, _) => {
                 "The local database is closing and could not complete that save.".to_owned()
             }
         }
@@ -552,6 +578,99 @@ impl PartialEq for DesktopDb {
     }
 }
 
+static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+fn normalize_sql_lf(sql: &str) -> String {
+    sql.replace("\r\n", "\n")
+}
+
+fn normalize_sql_crlf(sql: &str) -> String {
+    normalize_sql_lf(sql).replace('\n', "\r\n")
+}
+
+fn migration_checksum_for_sql(migration: &Migration, sql: String) -> Vec<u8> {
+    Migration::new(
+        migration.version,
+        migration.description.clone(),
+        migration.migration_type,
+        AssertSqlSafe(sql).into_sql_str(),
+        migration.no_tx,
+    )
+    .checksum
+    .into_owned()
+}
+
+/// Reconciles applied `_sqlx_migrations` checksums that differ only by LF vs CRLF line endings.
+///
+/// Builds from different platforms or Git `core.autocrlf` settings can embed the same SQL
+/// migration with `\n` vs `\r\n`, producing different SHA-384 checksums. Updating only rows
+/// whose stored checksum matches the alternate line-ending form keeps upgrades compatible
+/// while still rejecting genuinely modified migrations.
+async fn reconcile_migration_eol_checksums(
+    writer: &Pool<Sqlite>,
+    migrator: &Migrator,
+) -> Result<(), DbError> {
+    let has_table: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(writer)
+    .await?;
+    if has_table.is_none() {
+        return Ok(());
+    }
+
+    let applied: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations WHERE success = 1")
+            .fetch_all(writer)
+            .await?;
+
+    let mut updates: Vec<(i64, Vec<u8>, &[u8])> = Vec::new();
+    for (version, stored_checksum) in applied {
+        let Some(migration) = migrator
+            .iter()
+            .find(|m| m.version == version && !m.migration_type.is_down_migration())
+        else {
+            continue;
+        };
+        if stored_checksum.as_slice() == migration.checksum.as_ref() {
+            continue;
+        }
+        let lf_checksum =
+            migration_checksum_for_sql(migration, normalize_sql_lf(migration.sql.as_str()));
+        let crlf_checksum =
+            migration_checksum_for_sql(migration, normalize_sql_crlf(migration.sql.as_str()));
+        if stored_checksum == lf_checksum || stored_checksum == crlf_checksum {
+            updates.push((version, stored_checksum, migration.checksum.as_ref()));
+        }
+    }
+
+    if updates.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = writer.begin().await?;
+    for (version, stored_checksum, expected_checksum) in updates {
+        let res = sqlx::query(
+            "UPDATE _sqlx_migrations
+             SET checksum = ?
+             WHERE version = ? AND checksum = ? AND success = 1",
+        )
+        .bind(expected_checksum)
+        .bind(version)
+        .bind(stored_checksum)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() > 0 {
+            tracing::info!(
+                version,
+                "reconciled desktop.db migration checksum across LF/CRLF line endings"
+            );
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 impl DesktopDb {
     /// Opens a file-backed `desktop.db` in WAL mode, runs embedded migrations, and
     /// spawns its serialized FIFO write worker on an internal runtime thread.
@@ -664,10 +783,12 @@ impl DesktopDb {
     /// # Errors
     /// Returns [`DbError`] if any migration or post-migration foreign-key check fails.
     pub async fn migrate(&self) -> Result<(), DbError> {
+        reconcile_migration_eol_checksums(&self.writer, &MIGRATOR).await?;
+
         sqlx::query("PRAGMA foreign_keys = OFF")
             .execute(&self.writer)
             .await?;
-        let migrate_res = sqlx::migrate!("./migrations").run(&self.writer).await;
+        let migrate_res = MIGRATOR.run(&self.writer).await;
         let reenable_res = sqlx::query("PRAGMA foreign_keys = ON")
             .execute(&self.writer)
             .await;

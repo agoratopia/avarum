@@ -1,0 +1,2 @@
+# Keep embedded SQLx migration files normalized to LF across all platforms and CI runners.
+*.sql text eol=lf

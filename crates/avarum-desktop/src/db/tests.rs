@@ -1,5 +1,6 @@
 //! Hermetic SQLite WAL, schema migration, repository, and legacy JSON import tests.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -24,8 +25,14 @@ use avarum_core::watchlist::{
     WatchlistStore,
 };
 use avarum_core::{Game, Realm};
+use sqlx::migrate::{Migration, Migrator};
+use sqlx::{AssertSqlSafe, SqlSafeStr as _};
 
-use super::{DbWriteOp, DesktopDb, PendingBossPromptRecord, StoreKind};
+use super::{
+    DbError, DbWriteOp, DesktopDb, DesktopDbContext, LegacyImportReport, MIGRATOR,
+    PendingBossPromptRecord, StoreKind, migration_checksum_for_sql, normalize_sql_crlf,
+    normalize_sql_lf, reconcile_migration_eol_checksums,
+};
 use crate::price_history::{PriceHistoryEntry, PriceHistoryStore};
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -1135,4 +1142,257 @@ async fn pending_boss_prompts_persist_order_update_and_delete() {
     assert_eq!(rows_after_delete, vec![second]);
 
     db.close().await;
+}
+
+#[tokio::test]
+async fn migration_reconciles_crlf_and_lf_checksums_across_builds() {
+    let db = DesktopDb::connect_in_memory().await.unwrap();
+    db.migrate().await.unwrap();
+
+    // Simulate a database previously migrated by a CRLF build, then opened by an LF build.
+    for migration in MIGRATOR.iter() {
+        let lf_checksum =
+            migration_checksum_for_sql(migration, normalize_sql_lf(migration.sql.as_str()));
+        let crlf_checksum =
+            migration_checksum_for_sql(migration, normalize_sql_crlf(migration.sql.as_str()));
+        assert_ne!(
+            lf_checksum, crlf_checksum,
+            "migration {} must contain newlines so LF and CRLF checksums differ",
+            migration.version
+        );
+
+        let alternate = if migration.checksum.as_ref() == lf_checksum.as_slice() {
+            &crlf_checksum
+        } else {
+            &lf_checksum
+        };
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(alternate)
+            .bind(migration.version)
+            .execute(db.writer())
+            .await
+            .unwrap();
+    }
+
+    db.migrate().await.unwrap();
+
+    for migration in MIGRATOR.iter() {
+        let (stored,): (Vec<u8>,) =
+            sqlx::query_as("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+                .bind(migration.version)
+                .fetch_one(db.readers())
+                .await
+                .unwrap();
+        assert_eq!(stored.as_slice(), migration.checksum.as_ref());
+    }
+
+    // Explicitly exercise both LF -> CRLF and CRLF -> LF reconciliation regardless of host EOL.
+    let make_migrator = |normalize: fn(&str) -> String| {
+        let migrations: Vec<Migration> = MIGRATOR
+            .iter()
+            .map(|m| {
+                Migration::new(
+                    m.version,
+                    m.description.clone(),
+                    m.migration_type,
+                    AssertSqlSafe(normalize(m.sql.as_str())).into_sql_str(),
+                    m.no_tx,
+                )
+            })
+            .collect();
+        Migrator {
+            migrations: Cow::Owned(migrations),
+            ..Migrator::DEFAULT
+        }
+    };
+
+    let lf_migrator = make_migrator(normalize_sql_lf);
+    let crlf_migrator = make_migrator(normalize_sql_crlf);
+
+    for target in [&crlf_migrator, &lf_migrator, &crlf_migrator] {
+        reconcile_migration_eol_checksums(db.writer(), target)
+            .await
+            .unwrap();
+        target.run(db.writer()).await.unwrap();
+        for migration in target.iter() {
+            let (stored,): (Vec<u8>,) =
+                sqlx::query_as("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+                    .bind(migration.version)
+                    .fetch_one(db.readers())
+                    .await
+                    .unwrap();
+            assert_eq!(stored.as_slice(), migration.checksum.as_ref());
+        }
+    }
+
+    db.close().await;
+}
+
+#[tokio::test]
+async fn migration_rejects_non_eol_checksum_mismatch_and_dirty_rows() {
+    let db = DesktopDb::connect_in_memory().await.unwrap();
+    db.migrate().await.unwrap();
+
+    let first = MIGRATOR.iter().next().unwrap();
+    let tampered =
+        migration_checksum_for_sql(first, format!("{}\n-- modified", first.sql.as_str()));
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+        .bind(&tampered)
+        .bind(first.version)
+        .execute(db.writer())
+        .await
+        .unwrap();
+
+    let err = db.migrate().await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            DbError::Migrate(sqlx::migrate::MigrateError::VersionMismatch(v))
+                if v == first.version
+        ),
+        "expected VersionMismatch for tampered SQL, got {err:?}"
+    );
+    let (stored,): (Vec<u8>,) =
+        sqlx::query_as("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+            .bind(first.version)
+            .fetch_one(db.readers())
+            .await
+            .unwrap();
+    assert_eq!(stored, tampered);
+
+    // Dirty (failed) rows must never be rewritten even if their checksum matches an EOL variant.
+    let lf_checksum = migration_checksum_for_sql(first, normalize_sql_lf(first.sql.as_str()));
+    let crlf_checksum = migration_checksum_for_sql(first, normalize_sql_crlf(first.sql.as_str()));
+    let alternate_eol = if first.checksum.as_ref() == lf_checksum.as_slice() {
+        crlf_checksum
+    } else {
+        lf_checksum
+    };
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = ?, success = 0 WHERE version = ?")
+        .bind(&alternate_eol)
+        .bind(first.version)
+        .execute(db.writer())
+        .await
+        .unwrap();
+
+    let dirty_err = db.migrate().await.unwrap_err();
+    assert!(
+        matches!(
+            dirty_err,
+            DbError::Migrate(sqlx::migrate::MigrateError::Dirty(v)) if v == first.version
+        ),
+        "expected Dirty migration error, got {dirty_err:?}"
+    );
+    let (dirty_stored,): (Vec<u8>,) =
+        sqlx::query_as("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+            .bind(first.version)
+            .fetch_one(db.readers())
+            .await
+            .unwrap();
+    assert_eq!(
+        dirty_stored, alternate_eol,
+        "dirty migration row checksum must remain untouched"
+    );
+
+    db.close().await;
+}
+
+#[test]
+fn user_message_avoids_duplicate_database_phrase_and_distinguishes_migrate_errors() {
+    let migrate_err = DbError::Migrate(sqlx::migrate::MigrateError::VersionMismatch(1));
+    let migrate_global = migrate_err.user_message(None);
+    assert!(!migrate_global.contains("local database in the local database"));
+    assert!(!migrate_global.contains("migration 1"));
+    assert!(migrate_global.contains("schema"));
+    assert!(migrate_global.contains("diagnostic log"));
+
+    let sqlx_global = DbError::InvalidData("raw internal details".to_owned()).user_message(None);
+    assert!(!sqlx_global.contains("local database in the local database"));
+    assert!(!sqlx_global.contains("raw internal details"));
+    assert!(sqlx_global.contains("local database"));
+
+    let io_global = DbError::Io(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "os error 5",
+    ))
+    .user_message(None);
+    assert!(!io_global.contains("os error 5"));
+    assert!(io_global.contains("Permission denied"));
+
+    let store_msg =
+        DbError::InvalidData("bad row".to_owned()).user_message(Some(StoreKind::Watchlist));
+    assert!(store_msg.contains("watchlist"));
+    assert!(store_msg.contains("local database"));
+}
+
+#[test]
+fn startup_store_loaders_suppress_duplicate_toasts_on_db_init_error() {
+    let init_err =
+        "Could not update the local database schema. Check the diagnostic log for details."
+            .to_owned();
+    let failed_ctx = DesktopDbContext {
+        db: None,
+        init_error: Some(init_err.clone()),
+        legacy_report: LegacyImportReport::default(),
+    };
+
+    let ch = crate::notifications::NotificationChannel::new();
+    let sender = ch.sender();
+
+    let (_, sess_err) =
+        crate::sessions::load_initial_sessions(&failed_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let (_, watch_err) =
+        crate::watchlist::load_initial_watchlist(&failed_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let (_, pos_err) =
+        crate::positions::load_initial_positions(&failed_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let (_, ord_err) =
+        crate::orders::load_initial_orders(&failed_ctx, Game::Poe1, Some("Mirage"), &sender);
+
+    assert_eq!(sess_err.as_deref(), Some(init_err.as_str()));
+    assert_eq!(watch_err.as_deref(), Some(init_err.as_str()));
+    assert_eq!(pos_err.as_deref(), Some(init_err.as_str()));
+    assert_eq!(ord_err.as_deref(), Some(init_err.as_str()));
+    assert!(
+        ch.drain_emitted().is_empty(),
+        "per-store loaders must not emit redundant startup toasts when init_error is set"
+    );
+
+    // Store-specific legacy migration errors still emit their individual startup toast.
+    let mut legacy_report = LegacyImportReport::default();
+    legacy_report
+        .errors
+        .insert(StoreKind::Sessions, "sessions legacy error".to_owned());
+    legacy_report
+        .errors
+        .insert(StoreKind::Watchlist, "watchlist legacy error".to_owned());
+    legacy_report
+        .errors
+        .insert(StoreKind::Positions, "positions legacy error".to_owned());
+    legacy_report
+        .errors
+        .insert(StoreKind::Orders, "orders legacy error".to_owned());
+    let legacy_ctx = DesktopDbContext {
+        db: None,
+        init_error: None,
+        legacy_report,
+    };
+
+    let _ =
+        crate::sessions::load_initial_sessions(&legacy_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let _ =
+        crate::watchlist::load_initial_watchlist(&legacy_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let _ =
+        crate::positions::load_initial_positions(&legacy_ctx, Game::Poe1, Some("Mirage"), &sender);
+    let _ = crate::orders::load_initial_orders(&legacy_ctx, Game::Poe1, Some("Mirage"), &sender);
+
+    let titles: Vec<String> = ch.drain_emitted().into_iter().map(|r| r.title).collect();
+    assert_eq!(
+        titles,
+        vec![
+            "Could not load sessions",
+            "Could not load watchlist",
+            "Could not load positions",
+            "Could not load orders",
+        ]
+    );
 }
