@@ -4,6 +4,7 @@
 //! Performs zero I/O so both the in-game overlay and the in-app Price Check
 //! Workbench share identical matching, valuation, and What-If preset logic.
 
+mod desirability;
 mod listings;
 mod payload;
 mod pseudo;

@@ -1534,9 +1534,73 @@ fn guards_beasts_clusters_inverted_pseudos_implicits_and_runes() {
         ModKind::Explicit,
         "0.05% leech",
         Some(0.05),
+        None,
+        true,
         false,
         0.85,
         false,
     );
     assert_eq!(lo, Some(0.05));
+
+    // Negative roll on a non-unique with parsed bracket uses bracket ceiling; uniques keep tolerance.
+    let (neg_lo, neg_hi) = compute_mod_filter_bounds(
+        ModKind::Explicit,
+        "-20% to fire resistance",
+        Some(-20.0),
+        Some((-25.0, -10.0)),
+        true,
+        false,
+        0.85,
+        false,
+    );
+    assert_eq!((neg_lo, neg_hi), (None, Some(-10.0)));
+
+    let (uniq_neg_lo, uniq_neg_hi) = compute_mod_filter_bounds(
+        ModKind::Explicit,
+        "-20% to fire resistance",
+        Some(-20.0),
+        Some((-25.0, -10.0)),
+        false,
+        false,
+        0.85,
+        false,
+    );
+    assert_eq!((uniq_neg_lo, uniq_neg_hi), (None, Some(-17.0)));
+
+    // Zero-bounded negative range and out-of-bracket reflected/sanctified rolls fall back to tolerance.
+    let (zero_neg_lo, zero_neg_hi) = compute_mod_filter_bounds(
+        ModKind::Explicit,
+        "-15% to fire resistance",
+        Some(-15.0),
+        Some((-20.0, 0.0)),
+        true,
+        false,
+        0.85,
+        false,
+    );
+    assert_eq!((zero_neg_lo, zero_neg_hi), (None, Some(-12.0)));
+
+    let (over_pos_lo, over_pos_hi) = compute_mod_filter_bounds(
+        ModKind::Explicit,
+        "45% of armour also applies to elemental damage",
+        Some(45.0),
+        Some((33.0, 38.0)),
+        true,
+        false,
+        0.85,
+        false,
+    );
+    assert_eq!((over_pos_lo, over_pos_hi), (Some(38.0), None));
+
+    let (over_neg_lo, over_neg_hi) = compute_mod_filter_bounds(
+        ModKind::Explicit,
+        "-90% to fire resistance",
+        Some(-90.0),
+        Some((-48.0, -46.0)),
+        true,
+        false,
+        0.85,
+        false,
+    );
+    assert_eq!((over_neg_lo, over_neg_hi), (None, Some(-76.0)));
 }
