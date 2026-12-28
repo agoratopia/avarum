@@ -35,7 +35,7 @@ use crate::views::merchant::MerchantSection;
 
 const DELETE_UNDO_TTL_MS: u64 = 8_000;
 
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum LedgerUndoAction {
     RemovedFlip(Box<FlipEntry>),
     ResetTimer { hideout_secs: u64, map_secs: u64 },
@@ -59,6 +59,34 @@ fn format_timer_reset_undo_message(hideout_secs: u64, map_secs: u64) -> String {
         format_hold_duration(hideout_secs),
         format_hold_duration(map_secs),
     )
+}
+
+fn merge_timer_reset_undo(
+    existing: Option<&(Game, String, LedgerUndoAction)>,
+    game: Game,
+    league: &str,
+    prior: ScopeTimeLedger,
+) -> LedgerUndoAction {
+    if let Some((
+        prev_game,
+        prev_lg,
+        LedgerUndoAction::ResetTimer {
+            hideout_secs,
+            map_secs,
+        },
+    )) = existing
+        && *prev_game == game
+        && prev_lg == league
+    {
+        return LedgerUndoAction::ResetTimer {
+            hideout_secs: hideout_secs.saturating_add(prior.hideout_secs),
+            map_secs: map_secs.saturating_add(prior.map_secs),
+        };
+    }
+    LedgerUndoAction::ResetTimer {
+        hideout_secs: prior.hideout_secs,
+        map_secs: prior.map_secs,
+    }
 }
 
 #[derive(Clone)]
@@ -312,6 +340,7 @@ pub fn LedgerView(
     let mut pane_mode = use_signal(|| LedgerPaneMode::Closed);
     let mut action_err = use_signal(|| Option::<String>::None);
     let mut undo_action = use_signal(|| Option::<(Game, String, LedgerUndoAction)>::None);
+    let mut undo_seq = use_signal(|| 0u64);
     let mut undo_task = use_signal(|| Option::<Task>::None);
     let mut last_close_seq = use_signal(|| close_detail_seq);
     let vboard = use_virtual_board("ledger-flips-board");
@@ -502,20 +531,23 @@ pub fn LedgerView(
                                             if let Some(t) = undo_task.write().take() {
                                                 t.cancel();
                                             }
-                                            undo_action.set(Some((
+                                            let merged = merge_timer_reset_undo(
+                                                undo_action.peek().as_ref(),
                                                 game,
-                                                lg.clone(),
-                                                LedgerUndoAction::ResetTimer {
-                                                    hideout_secs: prior.hideout_secs,
-                                                    map_secs: prior.map_secs,
-                                                },
-                                            )));
+                                                &lg,
+                                                prior,
+                                            );
+                                            let seq = undo_seq.peek().wrapping_add(1);
+                                            undo_seq.set(seq);
+                                            undo_action.set(Some((game, lg.clone(), merged)));
                                             let task = spawn(async move {
                                                 tokio::time::sleep(Duration::from_millis(
                                                     DELETE_UNDO_TTL_MS,
                                                 ))
                                                 .await;
-                                                undo_action.set(None);
+                                                if *undo_seq.peek() == seq {
+                                                    undo_action.set(None);
+                                                }
                                             });
                                             undo_task.set(Some(task));
                                         }
@@ -583,6 +615,8 @@ pub fn LedgerView(
                                 if let Some(t) = undo_task.write().take() {
                                     t.cancel();
                                 }
+                                let next_seq = undo_seq.peek().wrapping_add(1);
+                                undo_seq.set(next_seq);
                                 if let Some((undo_game, undo_lg, act)) = undo_action.write().take() {
                                     match act {
                                         LedgerUndoAction::RemovedFlip(entry) => {
@@ -609,6 +643,8 @@ pub fn LedgerView(
                                 if let Some(t) = undo_task.write().take() {
                                     t.cancel();
                                 }
+                                let next_seq = undo_seq.peek().wrapping_add(1);
+                                undo_seq.set(next_seq);
                                 undo_action.set(None);
                             },
                         }
@@ -1193,6 +1229,8 @@ pub fn LedgerView(
                                     if let Some(t) = undo_task.write().take() {
                                         t.cancel();
                                     }
+                                    let seq = undo_seq.peek().wrapping_add(1);
+                                    undo_seq.set(seq);
                                     undo_action.set(Some((
                                         game,
                                         lg_rm.clone(),
@@ -1200,7 +1238,9 @@ pub fn LedgerView(
                                     )));
                                     let task = spawn(async move {
                                         tokio::time::sleep(Duration::from_millis(DELETE_UNDO_TTL_MS)).await;
-                                        undo_action.set(None);
+                                        if *undo_seq.peek() == seq {
+                                            undo_action.set(None);
+                                        }
                                     });
                                     undo_task.set(Some(task));
                                 },
@@ -1333,5 +1373,61 @@ mod tests {
         assert!(msg.starts_with("Reset session timers ("));
         assert!(msg.contains("hideout"));
         assert!(msg.contains("map"));
+    }
+
+    #[test]
+    fn consecutive_timer_resets_accumulate_prior_session_time_for_same_scope() {
+        let first = merge_timer_reset_undo(
+            None,
+            Game::Poe1,
+            "Covens",
+            ScopeTimeLedger {
+                hideout_secs: 600,
+                map_secs: 1_200,
+            },
+        );
+        assert_eq!(
+            first,
+            LedgerUndoAction::ResetTimer {
+                hideout_secs: 600,
+                map_secs: 1_200,
+            }
+        );
+
+        let existing_same = (Game::Poe1, "Covens".to_owned(), first);
+        let second = merge_timer_reset_undo(
+            Some(&existing_same),
+            Game::Poe1,
+            "Covens",
+            ScopeTimeLedger {
+                hideout_secs: 3,
+                map_secs: 1,
+            },
+        );
+        assert_eq!(
+            second,
+            LedgerUndoAction::ResetTimer {
+                hideout_secs: 603,
+                map_secs: 1_201,
+            }
+        );
+
+        // A reset in a different league starts fresh instead of mixing scopes.
+        let other_league = merge_timer_reset_undo(
+            Some(&existing_same),
+            Game::Poe1,
+            "Standard",
+            ScopeTimeLedger {
+                hideout_secs: 15,
+                map_secs: 30,
+            },
+        );
+        assert_eq!(
+            other_league,
+            LedgerUndoAction::ResetTimer {
+                hideout_secs: 15,
+                map_secs: 30,
+            }
+        );
     }
 }

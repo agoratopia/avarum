@@ -895,18 +895,22 @@ impl CorruptResetConfirm {
         }
     }
 
-    /// Clears arming whenever the underlying load error disappears.
+    /// Clears arming whenever the underlying load error disappears or changes message.
     #[must_use]
-    pub const fn sync_error(self, has_error: bool) -> Self {
-        if has_error { self } else { Self::Idle }
+    pub fn sync_error(self, prev_error: Option<&str>, next_error: Option<&str>) -> Self {
+        match next_error {
+            Some(msg) if prev_error == Some(msg) => self,
+            _ => Self::Idle,
+        }
     }
 }
 
 /// Shared two-step recovery banner for damaged local stores (`Watchlist`,
 /// `Sessions`, `Price Check`, `Ledger`, `Merchant`, `Orders`, `Positions`).
 ///
-/// Clicking the reset button reveals `Confirm Reset` and `Cancel` so a single
-/// accidental click never wipes or quarantines a store file.
+/// Clicking the reset button reveals `Cancel` and `Confirm Reset` (with distinct
+/// keys and `Cancel` placed in the trigger slot) so a single accidental click or
+/// rapid double-click/Enter never wipes or quarantines a store file.
 #[component]
 pub fn CorruptStoreBanner(
     error: Option<String>,
@@ -916,17 +920,23 @@ pub fn CorruptStoreBanner(
     on_reset: EventHandler<()>,
 ) -> Element {
     let mut confirm = use_signal(CorruptResetConfirm::default);
-    let has_error = error.is_some();
+    let mut last_error = use_signal(|| error.clone());
     let cur_confirm = *confirm.peek();
-    let synced = cur_confirm.sync_error(has_error);
+    let synced = cur_confirm.sync_error(last_error.peek().as_deref(), error.as_deref());
     if synced != cur_confirm {
         confirm.set(synced);
+    }
+    if *last_error.peek() != error {
+        last_error.set(error.clone());
     }
 
     let Some(msg) = error else {
         return rsx! {};
     };
     let armed = confirm().is_armed();
+    let arm_key = "arm-reset";
+    let cancel_key = "cancel-reset";
+    let confirm_key = "confirm-reset";
 
     rsx! {
         div {
@@ -948,6 +958,16 @@ pub fn CorruptStoreBanner(
                 }
                 if armed {
                     button {
+                        key: "{cancel_key}",
+                        r#type: "button",
+                        class: "btn-ghost btn-sm",
+                        onclick: move |_| confirm.set(CorruptResetConfirm::Idle),
+                        "Cancel"
+                    }
+                }
+                if armed {
+                    button {
+                        key: "{confirm_key}",
                         r#type: "button",
                         class: "btn-steel btn-sm text-danger-text",
                         onclick: move |_| {
@@ -959,14 +979,10 @@ pub fn CorruptStoreBanner(
                         },
                         "{confirm_label}"
                     }
+                }
+                if !armed {
                     button {
-                        r#type: "button",
-                        class: "btn-ghost btn-sm",
-                        onclick: move |_| confirm.set(CorruptResetConfirm::Idle),
-                        "Cancel"
-                    }
-                } else {
-                    button {
+                        key: "{arm_key}",
                         r#type: "button",
                         class: "btn-ghost btn-sm text-danger-text",
                         onclick: move |_| {
@@ -5429,8 +5445,9 @@ mod tests {
         let (armed, reset_first) = state.on_reset_click();
         assert!(armed.is_armed());
         assert!(!reset_first);
-        assert!(armed.sync_error(true).is_armed());
-        assert!(!armed.sync_error(false).is_armed());
+        assert!(armed.sync_error(Some("err-a"), Some("err-a")).is_armed());
+        assert!(!armed.sync_error(Some("err-a"), Some("err-b")).is_armed());
+        assert!(!armed.sync_error(Some("err-a"), None).is_armed());
 
         let (disarmed, reset_second) = armed.on_reset_click();
         assert!(!disarmed.is_armed());

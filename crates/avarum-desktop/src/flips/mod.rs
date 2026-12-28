@@ -386,7 +386,7 @@ impl FlipsHandle {
             *entry
         };
         let mut store = self.store;
-        store.write().restore_scope_time(game, realm, league, prior);
+        store.write().set_scope_time(game, realm, league, updated);
         {
             let mut dirty = self
                 .dirty_time_scopes

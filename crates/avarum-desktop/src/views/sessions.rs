@@ -612,18 +612,8 @@ pub fn SessionsView(
             div { class: "short-vp-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto min-[1120px]:overflow-hidden px-6 py-5 space-y-4",
                 // Header
                 div { class: "flex shrink-0 flex-wrap items-end justify-between gap-3",
-                    div { class: "flex items-baseline gap-3",
-                        h1 { class: "title-page",
-                            "Sessions"
-                        }
-                        if show_offline_notice && let Some(ref lg) = effective_league {
-                            span {
-                                class: "tag tag-warn inline-flex items-center gap-1",
-                                title: "Server offline — viewing saved local sessions for last remembered league",
-                                Glyph { kind: GlyphKind::Warn, size: 11 }
-                                span { "Offline · {lg}" }
-                            }
-                        }
+                    h1 { class: "title-page",
+                        "Sessions"
                     }
                     div { class: "flex flex-wrap items-center gap-2",
                         button {
@@ -672,6 +662,18 @@ pub fn SessionsView(
                                     span { "Start Session" }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Offline league status notice
+                if show_offline_notice && let Some(ref lg) = effective_league {
+                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
+                        span {
+                            class: "tag tag-warn inline-flex items-center gap-1",
+                            title: "Server offline — viewing saved local sessions for last remembered league",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            span { "Offline · {lg}" }
                         }
                     }
                 }

@@ -874,6 +874,22 @@ impl FlipsStore {
         self.add_scope_seconds(game, realm, league, prior.hideout_secs, prior.map_secs);
     }
 
+    /// Sets the accumulated hideout/map time counters for `(game, realm, league)` directly.
+    pub fn set_scope_time(
+        &mut self,
+        game: Game,
+        realm: Realm,
+        league: &str,
+        time: ScopeTimeLedger,
+    ) {
+        let key = scope_key(game, realm, league);
+        if time.hideout_secs == 0 && time.map_secs == 0 {
+            self.time_by_scope.remove(&key);
+        } else {
+            self.time_by_scope.insert(key, time);
+        }
+    }
+
     /// Lists entries matching `(game, realm, league)`.
     #[must_use]
     pub fn entries_for(&self, game: Game, realm: Realm, league: &str) -> Vec<&FlipEntry> {
