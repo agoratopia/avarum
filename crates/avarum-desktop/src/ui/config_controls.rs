@@ -1,4 +1,4 @@
-//! Shared configuration input controls reused across Settings and Onboarding.
+//! Shared configuration input controls used in Settings.
 
 use std::path::PathBuf;
 

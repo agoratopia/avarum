@@ -985,7 +985,7 @@ impl Default for UpdaterConfig {
 ///
 /// Tracks the schema version and stable string step IDs that have been
 /// completed or skipped so future steps (such as Discord login) can prompt
-/// returning users individually without re-running the full wizard.
+/// returning users individually without re-running full feature setup.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnboardingConfig {
@@ -1034,7 +1034,7 @@ impl OnboardingConfig {
     pub fn mark_all_completed<'a>(&mut self, step_keys: impl IntoIterator<Item = &'a str>) {
         self.version = self.version.max(ONBOARDING_SCHEMA_VERSION);
         for key in step_keys {
-            self.completed_steps.insert(key.to_owned());
+            self.mark_completed(key);
         }
     }
 }
@@ -1076,6 +1076,9 @@ pub struct AppConfig {
     pub client_log: ClientLogConfig,
     /// Desktop auto-updater preferences.
     pub updater: UpdaterConfig,
+    /// Whether Avarum automatically compiles and writes `avarum.filter` in the background.
+    #[serde(default = "default_true")]
+    pub loot_filter_auto_sync: bool,
     /// Per-game standalone loot filter profile (`Game::Poe1`, `Game::Poe2`).
     #[serde(default, deserialize_with = "deserialize_filter_profiles")]
     pub filter_profiles: BTreeMap<Game, FilterProfile>,
@@ -1135,6 +1138,7 @@ impl fmt::Debug for AppConfig {
             .field("notifications", &self.notifications)
             .field("client_log", &self.client_log)
             .field("updater", &self.updater)
+            .field("loot_filter_auto_sync", &self.loot_filter_auto_sync)
             .field("filter_profiles", &self.filter_profiles)
             .field("onboarding", &self.onboarding)
             .finish_non_exhaustive()
@@ -1161,6 +1165,7 @@ impl Default for AppConfig {
             notifications: NotificationConfig::default(),
             client_log: ClientLogConfig::default(),
             updater: UpdaterConfig::default(),
+            loot_filter_auto_sync: true,
             filter_profiles: BTreeMap::new(),
             onboarding: Some(OnboardingConfig::new_incomplete()),
         }
@@ -2762,6 +2767,23 @@ mod tests {
         assert!(ob.is_step_completed("price_check"));
         assert!(!ob.is_step_completed("client_log"));
         assert!(!ob.is_step_completed("loot_filter"));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn loot_filter_auto_sync_defaults_true_and_persists_opt_out() {
+        let legacy: AppConfig = serde_json::from_str(r#"{"last_game":"poe1"}"#).unwrap();
+        assert!(legacy.loot_filter_auto_sync);
+
+        let path = temp_path("onboarding-filter-auto-sync");
+        let mut cfg = AppConfig::default();
+        assert!(cfg.loot_filter_auto_sync);
+        cfg.loot_filter_auto_sync = false;
+        save_config_to(&path, &cfg).unwrap();
+
+        let loaded = load_config_with_recovery(&path).unwrap();
+        assert!(!loaded.config.loot_filter_auto_sync);
 
         let _ = fs::remove_file(&path);
     }

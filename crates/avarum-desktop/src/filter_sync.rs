@@ -381,6 +381,15 @@ impl FilterSyncHandle {
     }
 }
 
+/// Returns `true` when silent startup/SSE background filter writes are allowed.
+#[must_use]
+pub const fn should_run_background_filter_sync(
+    auto_sync_enabled: bool,
+    first_run_onboarding: bool,
+) -> bool {
+    auto_sync_enabled && !first_run_onboarding
+}
+
 /// Initializes the app-wide per-game filter sync controller and wires silent
 /// background SSE auto-sync for both PoE 1 and PoE 2 pinned leagues.
 pub fn use_filter_sync_controller(
@@ -389,6 +398,7 @@ pub fn use_filter_sync_controller(
     api_client: Option<&ApiClient>,
     poe1_rev: Signal<u64>,
     poe2_rev: Signal<u64>,
+    first_run_onboarding: bool,
 ) -> FilterSyncHandle {
     let handle = FilterSyncHandle {
         poe1_board: use_signal(|| Option::<Arc<FilterEconomyBoard>>::None),
@@ -405,16 +415,37 @@ pub fn use_filter_sync_controller(
         poe2_task: use_signal(|| Option::<Task>::None),
     };
 
+    let auto_sync_enabled = cfg().loot_filter_auto_sync;
     for (game, rev_sig) in [(Game::Poe1, poe1_rev), (Game::Poe2, poe2_rev)] {
         let client_clone = api_client.cloned();
         let mut last_rev = use_signal(|| 0u64);
+        let mut prev_auto_sync = use_signal(|| auto_sync_enabled);
         use_effect(use_reactive(
-            &(client_clone, leagues(), rev_sig()),
-            move |(cur_client, cur_leagues, rev)| {
+            &(
+                client_clone,
+                leagues(),
+                rev_sig(),
+                auto_sync_enabled,
+                first_run_onboarding,
+            ),
+            move |(cur_client, cur_leagues, rev, auto_sync, in_first_run)| {
+                let was_auto_sync = *prev_auto_sync.peek();
+                if was_auto_sync != auto_sync {
+                    prev_auto_sync.set(auto_sync);
+                }
                 let Some(client) = cur_client else {
                     handle.cancel_inflight(game);
                     return;
                 };
+                if !auto_sync {
+                    if was_auto_sync && !*handle.pending_user_edit_sig(game).peek() {
+                        handle.cancel_inflight(game);
+                    }
+                    return;
+                }
+                if !should_run_background_filter_sync(auto_sync, in_first_run) {
+                    return;
+                }
                 if cur_leagues.is_empty() {
                     return;
                 }
@@ -937,5 +968,13 @@ mod tests {
         let m_msg = missing.user_message();
         assert!(m_msg.contains("filter folder"));
         assert!(!m_msg.contains("os error 3"));
+    }
+
+    #[test]
+    fn background_filter_sync_requires_opt_in_and_completed_first_run() {
+        assert!(should_run_background_filter_sync(true, false));
+        assert!(!should_run_background_filter_sync(true, true));
+        assert!(!should_run_background_filter_sync(false, false));
+        assert!(!should_run_background_filter_sync(false, true));
     }
 }

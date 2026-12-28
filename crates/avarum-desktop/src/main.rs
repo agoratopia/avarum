@@ -1751,12 +1751,14 @@ fn App() -> Element {
         shutdown_tx,
     );
 
+    let first_run_onboarding = matches!(onboarding_mode(), Some(OnboardingMode::FirstRun { .. }));
     let filter_ctrl = use_filter_sync_controller(
         cfg,
         leagues,
         api_client.as_ref(),
         poe1_filter_rev,
         poe2_filter_rev,
+        first_run_onboarding,
     );
 
     let on_toggle_notif_drawer = use_callback(move |()| {
@@ -2463,14 +2465,6 @@ fn App() -> Element {
                 OnboardingView {
                     config: current_cfg.clone(),
                     mode: ob_mode,
-                    connected: api_client.is_some(),
-                    leagues_loading: leagues_loading(),
-                    leagues: league_list.clone(),
-                    client_log_state: (client_log.state)(),
-                    poe1_filter_status: filter_ctrl.status(Game::Poe1),
-                    poe1_filter_syncing: filter_ctrl.syncing(Game::Poe1),
-                    poe2_filter_status: filter_ctrl.status(Game::Poe2),
-                    poe2_filter_syncing: filter_ctrl.syncing(Game::Poe2),
                     on_save_config: {
                         let notif_ob = notif_sender.clone();
                         move |next| {
@@ -2483,40 +2477,6 @@ fn App() -> Element {
                                 false,
                             );
                         }
-                    },
-                    on_sync_filter: {
-                        let client_sync = api_client.clone();
-                        let leagues_sync = league_list.clone();
-                        let notif_sync = notif_sender.clone();
-                        move |next_profile: avarum_core::filter_profile::FilterProfile| {
-                            let mut next = cfg.peek().clone();
-                            if next.filter_profile(next_profile.game) != next_profile {
-                                next.set_filter_profile(next_profile.clone());
-                                let _ = persist_cfg(
-                                    config_path,
-                                    cfg,
-                                    auto_persist_blocked,
-                                    &notif_sync,
-                                    &next,
-                                    false,
-                                );
-                            }
-                            filter_ctrl.trigger_sync(
-                                client_sync.clone(),
-                                &leagues_sync,
-                                next_profile,
-                                FilterSyncTrigger::UserEdit,
-                                true,
-                                true,
-                            );
-                        }
-                    },
-                    on_recording_hotkey: move |recording| {
-                        hotkey_recording.set(recording);
-                        let _ = dioxus::document::eval(&format!(
-                            "window.__poeHotkeyRecording = {};",
-                            if recording { "true" } else { "false" }
-                        ));
                     },
                     on_finish: move |()| {
                         hotkey_recording.set(false);
