@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.4.0](https://github.com/agoratopia/avarum/compare/v0.3.1...v0.4.0) (2026-12-28)
+
+
+### Features
+
+* **core,desktop:** use mod tier floors and desirability-weighted smart filters ([#84](https://github.com/agoratopia/avarum/issues/84)) ([227ee5d](https://github.com/agoratopia/avarum/commit/227ee5dcf069ed8fe8078b5ea5216e2378d03fc0))
+* **desktop:** add first-run setup wizard ([#56](https://github.com/agoratopia/avarum/issues/56)) ([90b6c87](https://github.com/agoratopia/avarum/commit/90b6c87e7d013768f8d6bb27498e22583bc043dc))
+* **desktop:** animate sidebar nav highlight and polish chrome alignment ([#66](https://github.com/agoratopia/avarum/issues/66)) ([a0fbe8c](https://github.com/agoratopia/avarum/commit/a0fbe8ce4c2db0f73c3135ff1a066fd755cd449b))
+* **desktop:** clarify POESESSID session testing and loot filter league pinning ([#78](https://github.com/agoratopia/avarum/issues/78)) ([ccaedaa](https://github.com/agoratopia/avarum/commit/ccaedaa4826d6639c546172f54713c08bb8623ec))
+* **desktop:** collapse secondary sidebar groups and add rail flyouts ([#79](https://github.com/agoratopia/avarum/issues/79)) ([44eeedb](https://github.com/agoratopia/avarum/commit/44eeedb7669ba41fed65e9f84fb9a462c4a3c486))
+* **desktop:** improve keyboard accessibility, live announcements, and jargon tooltips ([#81](https://github.com/agoratopia/avarum/issues/81)) ([23f0403](https://github.com/agoratopia/avarum/commit/23f040348c276f297d0068378809e0d853d86f94))
+* **desktop:** raise border contrast, guard store resets, and unify chrome ([#80](https://github.com/agoratopia/avarum/issues/80)) ([fb8c91a](https://github.com/agoratopia/avarum/commit/fb8c91aeaf75c478727c6515e7be13858f56b204))
+* **desktop:** redesign Loot Filter view with live drop simulator ([#60](https://github.com/agoratopia/avarum/issues/60)) ([084ac0d](https://github.com/agoratopia/avarum/commit/084ac0db4ad12ba5c39010007b5d7e108fa51414))
+* **desktop:** refresh blued-steel palette and typography ([#62](https://github.com/agoratopia/avarum/issues/62)) ([5cc6615](https://github.com/agoratopia/avarum/commit/5cc6615be5eb6d60cfaeafef2a49a1b9639ef2b9))
+* **desktop:** simplify first-run onboarding to single-page feature toggles ([#59](https://github.com/agoratopia/avarum/issues/59)) ([414550d](https://github.com/agoratopia/avarum/commit/414550d05038b2bd302e3d8fe6fd09838a591024))
+* **desktop:** wire Ctrl+F board search, standardize tablists, and group dense pill walls ([#82](https://github.com/agoratopia/avarum/issues/82)) ([8c2131c](https://github.com/agoratopia/avarum/commit/8c2131ce385ee9e0edeb8ba2789b69be5f2cce66))
+* **filter:** add pure FilterDocument drop evaluator ([#57](https://github.com/agoratopia/avarum/issues/57)) ([0ac77b3](https://github.com/agoratopia/avarum/commit/0ac77b31582637859136784828f87aa38a222dac))
+* **filter:** replace four faction themes with Pastel and Kanagawa ([#53](https://github.com/agoratopia/avarum/issues/53)) ([feca8b5](https://github.com/agoratopia/avarum/commit/feca8b59b4a5fcf362551bb650a75a8fe5f19662))
+* **filters:** tint quiet plate rarities and restrict PoE 2 crafting bases ([#52](https://github.com/agoratopia/avarum/issues/52)) ([7ce1e89](https://github.com/agoratopia/avarum/commit/7ce1e89b04fb5db7abbb72c56d5638c4b1c88fbd))
+
+
+### Bug Fixes
+
+* **desktop:** reconcile SQLite migration checksums across LF and CRLF builds ([#61](https://github.com/agoratopia/avarum/issues/61)) ([1b120df](https://github.com/agoratopia/avarum/commit/1b120df3f0dfad0f4f9a5ecaa8f9a015783128b6))
+* **price-check:** strip PoE 2 Exceptional prefix and filter extra sockets and quality ([#55](https://github.com/agoratopia/avarum/issues/55)) ([0c19eb6](https://github.com/agoratopia/avarum/commit/0c19eb6c35cf68022bf9e4f6f680dca790653fdd))
+* **price-check:** trim PoE 2 weighted pseudos and clarify guest filter limit ([#58](https://github.com/agoratopia/avarum/issues/58)) ([d578f7c](https://github.com/agoratopia/avarum/commit/d578f7c20c26813cb7201e0c44b4c63711f9b52c))
+
 ## [0.3.1](https://github.com/agoratopia/avarum/compare/v0.3.0...v0.3.1) (2026-12-27)
 
 
