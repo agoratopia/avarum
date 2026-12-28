@@ -372,7 +372,7 @@ pub fn build_smart_filters(
         let (candidates, used_templates) = build_pseudo_candidates(item, game);
         for cand in candidates {
             let Some((stat_id, weighted_terms)) =
-                resolve_pseudo_target(&cand, &used_templates, stat_index, game)
+                resolve_pseudo_target(item, &cand, &used_templates, stat_index, game)
             else {
                 continue;
             };

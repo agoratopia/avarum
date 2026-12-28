@@ -66,8 +66,13 @@ pub enum TradeClientError {
     #[error("The trade site rejected this request. Add or refresh your POESESSID in Settings.")]
     SessionRequired,
     /// GGG rejected a Trade `/search` query with HTTP 400 (invalid filter or query too complex).
-    #[error("Trade site rejected search query: {0}")]
-    SearchRejected(String),
+    #[error("Trade site rejected search query: {message}")]
+    SearchRejected {
+        /// Concise error message from GGG.
+        message: String,
+        /// Whether the search request included a `POESESSID` session cookie.
+        authenticated: bool,
+    },
     /// GGG returned a 2xx response whose payload explicitly rejected the action.
     #[error("{0}")]
     Rejected(String),
@@ -107,7 +112,10 @@ impl TradeClientError {
                 "The trade site rejected this request. Add or refresh your POESESSID in Settings."
                     .to_owned()
             }
-            Self::SearchRejected(message) => Self::search_rejected_user_message(message),
+            Self::SearchRejected {
+                message,
+                authenticated,
+            } => Self::search_rejected_user_message(message, *authenticated),
             Self::Rejected(msg) => {
                 let trimmed = msg.trim();
                 if trimmed.is_empty() {
@@ -144,11 +152,20 @@ impl TradeClientError {
 
     /// Maps GGG Trade `/search` HTTP 400 rejection messages to plain, actionable
     /// sentences without exposing raw status codes or backend internals.
-    fn search_rejected_user_message(message: &str) -> String {
+    fn search_rejected_user_message(message: &str, authenticated: bool) -> String {
         let lower = message.to_ascii_lowercase();
         if lower.contains("too complex") || lower.contains("too many") {
-            "This search has too many filters for the trade site. Uncheck a filter and try again."
-                .to_owned()
+            let mentions_login = lower.contains("log in") || lower.contains("logging in");
+            if !authenticated {
+                "This search exceeds the trade site's guest filter limit. Add your POESESSID in Settings or uncheck a filter."
+                    .to_owned()
+            } else if mentions_login {
+                "This search exceeds the trade site's guest filter limit. Refresh your POESESSID in Settings or uncheck a filter."
+                    .to_owned()
+            } else {
+                "This search has too many filters for the trade site. Uncheck a filter and try again."
+                    .to_owned()
+            }
         } else if lower.contains("unknown stat")
             || lower.contains("unsupported stat")
             || lower.contains("invalid stat")
@@ -2003,16 +2020,19 @@ impl TradeClient {
             req = req.header(COOKIE, cookie.clone());
         }
         let (resp, penalty_secs) = self.search_bucket.send_and_observe(permit, req).await?;
-        let raw_search: Value =
-            parse_trade_response(resp, penalty_secs, self.session_cookie.is_some())
-                .await
-                .map_err(|err| match err {
-                    TradeClientError::HttpStatus {
-                        status: 400,
-                        message,
-                    } => TradeClientError::SearchRejected(message),
-                    other => other,
-                })?;
+        let has_session = self.session_cookie.is_some();
+        let raw_search: Value = parse_trade_response(resp, penalty_secs, has_session)
+            .await
+            .map_err(|err| match err {
+                TradeClientError::HttpStatus {
+                    status: 400,
+                    message,
+                } => TradeClientError::SearchRejected {
+                    message,
+                    authenticated: has_session,
+                },
+                other => other,
+            })?;
         let parsed = parse_search_response(&raw_search)?;
 
         let now = Instant::now();
@@ -6271,9 +6291,10 @@ mod tests {
                 .contains("POESESSID")
         );
 
-        let too_complex = TradeClientError::SearchRejected(
-            "Query is too complex. Please reduce the amount of filters used.".to_owned(),
-        )
+        let too_complex = TradeClientError::SearchRejected {
+            message: "Query is too complex. Please reduce the amount of filters used.".to_owned(),
+            authenticated: true,
+        }
         .user_message();
         assert_eq!(
             too_complex,
@@ -6281,25 +6302,52 @@ mod tests {
         );
         assert!(!too_complex.contains("400"));
 
-        let bad_stat =
-            TradeClientError::SearchRejected("Unknown stat: explicit.stat_999999".to_owned())
-                .user_message();
+        let guest_too_complex = TradeClientError::SearchRejected {
+            message: "Query is too complex. Please reduce the amount of filters used.".to_owned(),
+            authenticated: false,
+        }
+        .user_message();
+        assert_eq!(
+            guest_too_complex,
+            "This search exceeds the trade site's guest filter limit. Add your POESESSID in Settings or uncheck a filter."
+        );
+
+        let expired_session_too_complex = TradeClientError::SearchRejected {
+            message: "Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit.".to_owned(),
+            authenticated: true,
+        }
+        .user_message();
+        assert_eq!(
+            expired_session_too_complex,
+            "This search exceeds the trade site's guest filter limit. Refresh your POESESSID in Settings or uncheck a filter."
+        );
+
+        let bad_stat = TradeClientError::SearchRejected {
+            message: "Unknown stat: explicit.stat_999999".to_owned(),
+            authenticated: false,
+        }
+        .user_message();
         assert_eq!(
             bad_stat,
             "The trade site did not recognize one of these stat filters. Uncheck it and try again."
         );
         assert!(!bad_stat.contains("stat_999999"));
 
-        let bad_league =
-            TradeClientError::SearchRejected("The specified league does not exist".to_owned())
-                .user_message();
+        let bad_league = TradeClientError::SearchRejected {
+            message: "The specified league does not exist".to_owned(),
+            authenticated: false,
+        }
+        .user_message();
         assert_eq!(
             bad_league,
             "The selected league is not available on the trade site. Switch leagues and try again."
         );
 
-        let generic_search_400 =
-            TradeClientError::SearchRejected("Invalid query".to_owned()).user_message();
+        let generic_search_400 = TradeClientError::SearchRejected {
+            message: "Invalid query".to_owned(),
+            authenticated: false,
+        }
+        .user_message();
         assert_eq!(
             generic_search_400,
             "The trade site rejected this search. Try adjusting or unchecking a filter."
@@ -6352,8 +6400,8 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
 
-        let client = TradeClient::with_origin(&format!("http://{addr}"), "").unwrap();
-        let err = client
+        let guest_client = TradeClient::with_origin(&format!("http://{addr}"), "").unwrap();
+        let guest_err = guest_client
             .search_and_fetch(
                 Game::Poe2,
                 "Conquerors of Wraeclast",
@@ -6362,15 +6410,42 @@ mod tests {
                 10,
             )
             .await
-            .expect_err("HTTP 400 search should error");
+            .expect_err("HTTP 400 guest search should error");
         assert_eq!(
-            err,
-            TradeClientError::SearchRejected(
-                "Query is too complex. Please reduce the amount of filters used.".to_owned()
-            )
+            guest_err,
+            TradeClientError::SearchRejected {
+                message: "Query is too complex. Please reduce the amount of filters used."
+                    .to_owned(),
+                authenticated: false,
+            }
         );
         assert_eq!(
-            err.user_message(),
+            guest_err.user_message(),
+            "This search exceeds the trade site's guest filter limit. Add your POESESSID in Settings or uncheck a filter."
+        );
+
+        let auth_client =
+            TradeClient::with_origin(&format!("http://{addr}"), "test_session_cookie").unwrap();
+        let auth_err = auth_client
+            .search_and_fetch(
+                Game::Poe2,
+                "Conquerors of Wraeclast",
+                &serde_json::json!({"query": {}, "sort": {"price": "asc"}}),
+                None,
+                10,
+            )
+            .await
+            .expect_err("HTTP 400 authenticated search should error");
+        assert_eq!(
+            auth_err,
+            TradeClientError::SearchRejected {
+                message: "Query is too complex. Please reduce the amount of filters used."
+                    .to_owned(),
+                authenticated: true,
+            }
+        );
+        assert_eq!(
+            auth_err.user_message(),
             "This search has too many filters for the trade site. Uncheck a filter and try again."
         );
 

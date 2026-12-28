@@ -499,7 +499,13 @@ Item Level: 70
     assert_eq!(rarity_pseudos.len(), 1);
     let rp = rarity_pseudos[0];
     assert!(rp.stat_id.is_none());
-    assert_eq!(rp.weighted_terms.len(), 3);
+    // Helmet without implicit rarity omits `implicit`, keeping `explicit` + `augment`.
+    assert_eq!(rp.weighted_terms.len(), 2);
+    assert!(
+        !rp.weighted_terms
+            .iter()
+            .any(|t| t.stat_id.starts_with("implicit."))
+    );
     assert_eq!(rp.rolled_value, Some(28.0));
     assert_eq!(rp.min, Some(23.0)); // floor(28 * 0.85)
     assert!(rp.enabled);
@@ -523,7 +529,7 @@ Item Level: 70
     assert_eq!(poe2_stats.len(), 2);
     assert_eq!(poe2_stats[1]["type"], "weight");
     assert_eq!(poe2_stats[1]["value"]["min"], 23.0);
-    assert_eq!(poe2_stats[1]["filters"].as_array().unwrap().len(), 3);
+    assert_eq!(poe2_stats[1]["filters"].as_array().unwrap().len(), 2);
     assert!(
         poe2_stats[1]["filters"]
             .as_array()
@@ -566,6 +572,128 @@ Item Level: 70
     assert_eq!(native_rp.weighted_terms, Vec::new());
     assert!(native_rp.enabled);
     assert_eq!(native_rp.rolled_value, Some(28.0));
+}
+
+#[test]
+fn poe2_weighted_pseudos_trim_irrelevant_enchant_and_non_jewellery_implicit() {
+    let groups = [
+        ("Explicit", "explicit", "explicit.stat_3917489142"),
+        ("Implicit", "implicit", "implicit.stat_3917489142"),
+        ("Augment", "rune", "rune.stat_3917489142"),
+        ("Desecrated", "desecrated", "desecrated.stat_3917489142"),
+        ("Fractured", "fractured", "fractured.stat_3917489142"),
+        ("Enchant", "enchant", "enchant.stat_3917489142"),
+    ]
+    .into_iter()
+    .map(|(label, stat_type, id)| TradeStatGroup {
+        label: label.to_owned(),
+        entries: vec![mk_stat_entry(
+            id,
+            "#% increased Rarity of Items found",
+            stat_type,
+        )],
+    })
+    .collect();
+    let idx = StatIndex::from_catalog(&TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_735_000_000),
+        stats: groups,
+        items: Vec::new(),
+        currencies: Vec::new(),
+    });
+
+    let rarity_ids_for = |clipboard: &str| -> Vec<String> {
+        let item = parse_item_text(clipboard).unwrap();
+        let filters = build_smart_filters(&item, &idx, Game::Poe2, 85);
+        filters
+            .mods
+            .into_iter()
+            .find(|m| m.is_pseudo && m.label.starts_with("Total Rarity"))
+            .expect("Total Rarity pseudo")
+            .weighted_terms
+            .into_iter()
+            .map(|t| t.stat_id)
+            .collect()
+    };
+
+    let helmet_ids = rarity_ids_for(
+        "Item Class: Helmets\nRarity: Rare\nRage Veil\nGuardian Greathelm\n--------\nArmour: 404\n--------\nItem Level: 82\n--------\n19% increased Rarity of Items found",
+    );
+    assert_eq!(
+        helmet_ids,
+        vec![
+            "explicit.stat_3917489142",
+            "rune.stat_3917489142",
+            "desecrated.stat_3917489142",
+            "fractured.stat_3917489142",
+        ]
+    );
+
+    // Explicit-only Rings and Amulets keep `implicit` rarity via jewellery slot detection.
+    for (slot_class, base) in [("Rings", "Ruby Ring"), ("Amulets", "Amber Amulet")] {
+        let jewellery_ids = rarity_ids_for(&format!(
+            "Item Class: {slot_class}\nRarity: Rare\nBrimstone Loop\n{base}\n--------\nItem Level: 82\n--------\n16% increased Rarity of Items found"
+        ));
+        assert!(
+            jewellery_ids
+                .iter()
+                .any(|id| id == "implicit.stat_3917489142")
+        );
+        assert!(
+            !jewellery_ids
+                .iter()
+                .any(|id| id == "enchant.stat_3917489142")
+        );
+        assert_eq!(jewellery_ids.len(), 5);
+    }
+
+    let ench_ids = rarity_ids_for(
+        "Item Class: Helmets\nRarity: Rare\nVaal Crown\nGuardian Greathelm\n--------\nItem Level: 82\n--------\n10% increased Rarity of Items found (enchant)\n--------\n19% increased Rarity of Items found\n--------\nCorrupted",
+    );
+    assert!(ench_ids.iter().any(|id| id == "enchant.stat_3917489142"));
+    assert!(!ench_ids.iter().any(|id| id == "implicit.stat_3917489142"));
+
+    let imp_ids = rarity_ids_for(
+        "Item Class: Helmets\nRarity: Rare\nVaal Mask\nGuardian Greathelm\n--------\nItem Level: 82\n--------\n10% increased Rarity of Items found (implicit)\n--------\n19% increased Rarity of Items found\n--------\nCorrupted",
+    );
+    assert!(imp_ids.iter().any(|id| id == "implicit.stat_3917489142"));
+    assert!(!imp_ids.iter().any(|id| id == "enchant.stat_3917489142"));
+}
+
+#[test]
+fn poe2_non_rarity_weighted_pseudo_retains_implicit_and_drops_enchant() {
+    let res_idx = StatIndex::from_catalog(&TradeCatalogResponse {
+        game: Game::Poe2,
+        updated_at: Some(1_735_000_000),
+        stats: [
+            ("Explicit", "explicit", "explicit.stat_fire"),
+            ("Implicit", "implicit", "implicit.stat_fire"),
+            ("Enchant", "enchant", "enchant.stat_fire"),
+        ]
+        .into_iter()
+        .map(|(label, stat_type, id)| TradeStatGroup {
+            label: label.to_owned(),
+            entries: vec![mk_stat_entry(id, "+#% to Fire Resistance", stat_type)],
+        })
+        .collect(),
+        items: Vec::new(),
+        currencies: Vec::new(),
+    });
+    let res_helmet = parse_item_text(
+        "Item Class: Helmets\nRarity: Rare\nAsh Crest\nGuardian Greathelm\n--------\nItem Level: 82\n--------\n+35% to Fire Resistance",
+    )
+    .unwrap();
+    let res_filters = build_smart_filters(&res_helmet, &res_idx, Game::Poe2, 85);
+    let ele_ids: Vec<&str> = res_filters
+        .mods
+        .iter()
+        .find(|m| m.is_pseudo && m.label.starts_with("Total Ele Res"))
+        .expect("Total Ele Res fallback")
+        .weighted_terms
+        .iter()
+        .map(|t| t.stat_id.as_str())
+        .collect();
+    assert_eq!(ele_ids, vec!["explicit.stat_fire", "implicit.stat_fire"]);
 }
 
 #[test]
