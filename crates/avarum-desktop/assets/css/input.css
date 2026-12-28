@@ -3806,7 +3806,7 @@
   }
 
   .nav-item.rail-category-trigger[aria-expanded="true"]:not([data-has-active="true"]),
-  .nav-item.rail-category-trigger[aria-expanded="true"]:not([data-has-active="true"]):hover:not(:disabled) {
+  .nav-item.rail-category-trigger[aria-expanded="true"]:not([data-has-active="true"]):hover:not(:disabled):not(:active) {
     background-color: var(--bg-control);
     border-color: var(--line-strong);
     color: var(--text-value);
@@ -3818,7 +3818,7 @@
   }
 
   .nav-item.rail-category-trigger[data-has-active="true"],
-  .nav-item.rail-category-trigger[data-has-active="true"]:hover:not(:disabled) {
+  .nav-item.rail-category-trigger[data-has-active="true"]:hover:not(:disabled):not(:active) {
     background-color: var(--bg-nav-active);
     border-color: var(--line-strong);
     box-shadow: var(--nav-active-shadow);
@@ -3826,7 +3826,7 @@
   }
 
   .nav-item.rail-category-trigger[data-has-active="true"][aria-expanded="true"],
-  .nav-item.rail-category-trigger[data-has-active="true"][aria-expanded="true"]:hover:not(:disabled) {
+  .nav-item.rail-category-trigger[data-has-active="true"][aria-expanded="true"]:hover:not(:disabled):not(:active) {
     border-color: var(--bronze-edge-soft);
   }
 
@@ -3936,7 +3936,7 @@
   }
 
   .sidebar-rail-menu-item[aria-current="page"],
-  .sidebar-rail-menu-item[aria-current="page"]:hover:not(:disabled) {
+  .sidebar-rail-menu-item[aria-current="page"]:hover:not(:disabled):not(:active) {
     background-color: var(--bg-nav-active);
     border-color: var(--line-strong);
     box-shadow: var(--nav-active-shadow);

@@ -233,7 +233,8 @@ pub fn focus_rail_trigger_if_pinned_or_contained(category: ToolCategory, pinned:
         r"(function(id) {{
             var active = document.activeElement;
             if (!active || !active.closest) return;
-            if (!active.closest('[data-rail-cat-menu]') && !active.closest('[data-rail-cat-trigger]')) {{
+            var trig = active.closest('[data-rail-cat-trigger]');
+            if (!active.closest('[data-rail-cat-menu]') && (!trig || trig.id !== id)) {{
                 return;
             }}
             var el = document.getElementById(id);
