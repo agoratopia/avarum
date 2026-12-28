@@ -1039,6 +1039,17 @@ impl OnboardingConfig {
     }
 }
 
+/// Returns the default folded sidebar category keys for fresh installs:
+/// `Crafting` and `Market` start collapsed while `Play` (pinned) and `Tools`
+/// start open.
+#[must_use]
+pub fn default_collapsed_categories() -> BTreeSet<String> {
+    ToolCategory::DEFAULT_COLLAPSED
+        .into_iter()
+        .map(|cat| cat.key().to_owned())
+        .collect()
+}
+
 /// Persistent desktop preferences and local session settings.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1064,7 +1075,7 @@ pub struct AppConfig {
     /// Whether the left sidebar is collapsed to compact mode.
     pub sidebar_collapsed: bool,
     /// Collapsible sidebar domain category keys currently folded (`"crafting"`, `"market"`, `"tools"`).
-    #[serde(default)]
+    #[serde(default = "default_collapsed_categories")]
     pub collapsed_categories: BTreeSet<String>,
     /// Price checker overlay, hotkey, and live trade search settings.
     pub price_check: PriceCheckConfig,
@@ -1159,7 +1170,7 @@ impl Default for AppConfig {
             legacy_budget: None,
             legacy_budget_div: None,
             sidebar_collapsed: false,
-            collapsed_categories: BTreeSet::new(),
+            collapsed_categories: default_collapsed_categories(),
             price_check: PriceCheckConfig::default(),
             remnant_pricer: RemnantPricerConfig::default(),
             notifications: NotificationConfig::default(),
@@ -2118,21 +2129,39 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_categories_round_trip_and_keep_play_pinned_open() {
+    fn collapsed_categories_default_to_crafting_and_market_and_round_trip() {
+        // Fresh default config collapses Crafting and Market while keeping Play and Tools open.
+        let fresh = AppConfig::default();
+        assert!(!fresh.is_category_collapsed(ToolCategory::Play));
+        assert!(fresh.is_category_collapsed(ToolCategory::Crafting));
+        assert!(fresh.is_category_collapsed(ToolCategory::Market));
+        assert!(!fresh.is_category_collapsed(ToolCategory::Tools));
+
+        // Legacy configs omitting `collapsed_categories` inherit the new defaults.
         let legacy: AppConfig =
             serde_json::from_str(r#"{"server_url":"http://127.0.0.1:4000","api_token":"tok"}"#)
                 .unwrap();
         assert!(!legacy.is_category_collapsed(ToolCategory::Play));
-        assert!(!legacy.is_category_collapsed(ToolCategory::Crafting));
-        assert!(!legacy.is_category_collapsed(ToolCategory::Market));
+        assert!(legacy.is_category_collapsed(ToolCategory::Crafting));
+        assert!(legacy.is_category_collapsed(ToolCategory::Market));
         assert!(!legacy.is_category_collapsed(ToolCategory::Tools));
+
+        // Existing user configs with an explicit empty list stay fully expanded.
+        let explicit_open: AppConfig =
+            serde_json::from_str(r#"{"last_game":"poe1","collapsed_categories":[]}"#).unwrap();
+        assert!(!explicit_open.is_category_collapsed(ToolCategory::Play));
+        assert!(!explicit_open.is_category_collapsed(ToolCategory::Crafting));
+        assert!(!explicit_open.is_category_collapsed(ToolCategory::Market));
+        assert!(!explicit_open.is_category_collapsed(ToolCategory::Tools));
 
         let path = temp_path("collapsed-categories");
         let mut cfg = AppConfig::default();
         cfg.set_category_collapsed(ToolCategory::Play, true);
+        cfg.set_category_collapsed(ToolCategory::Crafting, false);
         cfg.set_category_collapsed(ToolCategory::Market, true);
         cfg.set_category_collapsed(ToolCategory::Tools, true);
         assert!(!cfg.is_category_collapsed(ToolCategory::Play));
+        assert!(!cfg.is_category_collapsed(ToolCategory::Crafting));
         assert!(cfg.is_category_collapsed(ToolCategory::Market));
         assert!(cfg.is_category_collapsed(ToolCategory::Tools));
 
@@ -2148,8 +2177,15 @@ mod tests {
         assert!(reloaded.is_category_collapsed(ToolCategory::Market));
         assert!(reloaded.is_category_collapsed(ToolCategory::Tools));
 
+        // Explicitly expanding every category persists across save/load as `[]`.
         reloaded.set_category_collapsed(ToolCategory::Market, false);
-        assert!(!reloaded.is_category_collapsed(ToolCategory::Market));
+        reloaded.set_category_collapsed(ToolCategory::Tools, false);
+        save_config_to(&path, &reloaded).unwrap();
+        let all_open = load_config_from(&path).unwrap();
+        assert!(!all_open.is_category_collapsed(ToolCategory::Play));
+        assert!(!all_open.is_category_collapsed(ToolCategory::Crafting));
+        assert!(!all_open.is_category_collapsed(ToolCategory::Market));
+        assert!(!all_open.is_category_collapsed(ToolCategory::Tools));
 
         // Hand-edited `"play"` entry is pruned on load so Play stays pinned open.
         fs::write(
@@ -2160,6 +2196,7 @@ mod tests {
         let pruned = load_config_from(&path).unwrap();
         assert!(!pruned.is_category_collapsed(ToolCategory::Play));
         assert!(pruned.is_category_collapsed(ToolCategory::Crafting));
+        assert!(!pruned.is_category_collapsed(ToolCategory::Market));
         let _ = fs::remove_file(&path);
     }
 

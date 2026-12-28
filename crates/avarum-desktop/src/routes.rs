@@ -28,6 +28,9 @@ pub enum ToolCategory {
 }
 
 impl ToolCategory {
+    /// Categories collapsed by default on fresh installs (`Crafting` and `Market`).
+    pub const DEFAULT_COLLAPSED: [Self; 2] = [Self::Crafting, Self::Market];
+
     /// Human-readable small-caps section heading.
     pub const fn label(self) -> &'static str {
         match self {
@@ -51,6 +54,12 @@ impl ToolCategory {
     /// Returns `true` when this section can be folded in the desktop sidebar.
     pub const fn is_collapsible(self) -> bool {
         !matches!(self, Self::Play)
+    }
+
+    /// Returns `true` when this section renders as a compact category flyout
+    /// trigger in the collapsed `56px` desktop rail.
+    pub const fn is_rail_flyout(self) -> bool {
+        self.is_collapsible()
     }
 }
 
@@ -273,6 +282,19 @@ impl ToolId {
                 Game::Poe1,
             )
         )
+    }
+
+    /// Returns the collapsed-rail flyout category containing `self` when `self`
+    /// is available for `game`, or `None` for pinned `Play` tools and footer
+    /// utilities (`Settings`).
+    pub const fn active_flyout_category(self, game: Game) -> Option<ToolCategory> {
+        if !self.available_for(game) {
+            return None;
+        }
+        match self.category() {
+            Some(cat) if cat.is_rail_flyout() => Some(cat),
+            _ => None,
+        }
     }
 
     /// Returns the closest equivalent tool when switching to `game`.
@@ -1440,6 +1462,59 @@ mod tests {
         }
         assert_eq!(InvestTab::from_code(None), InvestTab::Faustus);
         assert_eq!(InvestTab::from_code(Some(99)), InvestTab::Faustus);
+    }
+
+    #[test]
+    fn active_flyout_category_identifies_collapsible_rail_groups_per_game() {
+        assert_eq!(
+            ToolCategory::DEFAULT_COLLAPSED,
+            [ToolCategory::Crafting, ToolCategory::Market]
+        );
+        assert!(!ToolCategory::Play.is_rail_flyout());
+        assert!(ToolCategory::Crafting.is_rail_flyout());
+        assert!(ToolCategory::Market.is_rail_flyout());
+        assert!(ToolCategory::Tools.is_rail_flyout());
+
+        // Play tools and footer Settings do not highlight a flyout trigger.
+        for game in Game::ALL {
+            assert_eq!(ToolId::Invest.active_flyout_category(game), None);
+            assert_eq!(ToolId::PriceCheck.active_flyout_category(game), None);
+            assert_eq!(ToolId::Sessions.active_flyout_category(game), None);
+            assert_eq!(ToolId::Ledger.active_flyout_category(game), None);
+            assert_eq!(ToolId::Watchlist.active_flyout_category(game), None);
+            assert_eq!(ToolId::Settings.active_flyout_category(game), None);
+
+            // Shared Crafting, Market, and Tools routes map cleanly in both games.
+            assert_eq!(
+                ToolId::BestCrafts.active_flyout_category(game),
+                Some(ToolCategory::Crafting)
+            );
+            assert_eq!(
+                ToolId::Exchange.active_flyout_category(game),
+                Some(ToolCategory::Market)
+            );
+            assert_eq!(
+                ToolId::Filter.active_flyout_category(game),
+                Some(ToolCategory::Tools)
+            );
+        }
+
+        // Game-exclusive tools only report an active category in their own game.
+        assert_eq!(
+            ToolId::Gems.active_flyout_category(Game::Poe1),
+            Some(ToolCategory::Crafting)
+        );
+        assert_eq!(ToolId::Gems.active_flyout_category(Game::Poe2), None);
+        assert_eq!(
+            ToolId::Chromatics.active_flyout_category(Game::Poe1),
+            Some(ToolCategory::Tools)
+        );
+        assert_eq!(ToolId::Chromatics.active_flyout_category(Game::Poe2), None);
+        assert_eq!(
+            ToolId::Reforge.active_flyout_category(Game::Poe2),
+            Some(ToolCategory::Crafting)
+        );
+        assert_eq!(ToolId::Reforge.active_flyout_category(Game::Poe1), None);
     }
 
     #[test]
