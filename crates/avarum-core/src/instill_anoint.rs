@@ -1,65 +1,6 @@
-//! PoE 2 Distilled / Liquid Emotion Waystone instilling and Amulet Anoint wire DTOs.
+//! PoE 2 Distilled / Liquid Emotion Amulet Anoint wire DTOs.
 
 use serde::{Deserialize, Serialize};
-
-/// One Liquid Emotion Waystone instilling cost & efficiency row (1-layer basis;
-/// 3-layer Waystone cost and stats scale linearly by `3x`, leaving `/ex` ratios invariant).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WaystoneEmotionRow {
-    /// 1-based ladder tier (`1..=10`).
-    pub tier: u8,
-    /// RePoE metadata path.
-    pub metadata_id: String,
-    /// Display name (e.g. `"Liquid Greed"` / `"Distilled Greed"`).
-    pub name: String,
-    /// Short emotion name (e.g. `"Greed"`).
-    pub short_name: String,
-    /// Optional cached icon filename served at `/icons/{file}`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    /// Delirium percentage added per single emotion layer.
-    pub delirium_pct: u8,
-    /// Single-layer Waystone modifier description.
-    pub mod_label: String,
-    /// Primary stat category label.
-    pub stat_label: String,
-    /// Primary stat magnitude per single layer, if applicable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stat_per_layer: Option<f64>,
-    /// Primary stat unit (`"%"` or `"mod"`).
-    pub stat_unit: String,
-    /// Direct Exchange instant-buy price in Exalted Orbs, if directly quoted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_buy_ex: Option<f64>,
-    /// Cheapest acquisition cost in Exalted Orbs (direct buy or 3-to-1 reforge chain).
-    pub best_buy_ex: f64,
-    /// Number of 3-to-1 Reforging Bench upgrade steps (`0` when direct buy is optimal).
-    pub reforge_steps: u8,
-    /// Starting tier to purchase when `reforge_steps > 0`.
-    pub source_tier: u8,
-    /// Display name of the emotion to purchase on the Exchange.
-    pub source_name: String,
-    /// Quantity of `source_name` needed per 1 target emotion (`3^reforge_steps`).
-    pub source_qty: u32,
-    /// Exalted Orbs saved per 1 emotion vs. direct buy (`0.0` when direct buy is optimal or unquoted).
-    pub savings_ex: f64,
-    /// Fractional savings vs. direct buy (`0.0..1.0`).
-    pub savings_pct: f64,
-    /// Primary stat gained per Exalted Orb spent (`stat_per_layer / best_buy_ex`), if applicable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stat_per_ex: Option<f64>,
-    /// Delirium percentage gained per Exalted Orb spent (`delirium_pct / best_buy_ex`).
-    pub delirium_per_ex: f64,
-    /// Direct Exchange market ID for this emotion, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_market_id: Option<i64>,
-    /// Exchange market ID for the optimal source emotion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub best_market_id: Option<i64>,
-    /// `true` when the optimal acquisition quote is thin.
-    #[serde(default)]
-    pub thin: bool,
-}
 
 /// One of the 3 emotions required for a PoE 2 Amulet Anoint recipe.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,16 +66,106 @@ pub struct AnointCostRow {
     pub thin: bool,
 }
 
-/// Complete PoE 2 Waystone Instilling & Amulet Anoint section attached to [`crate::conversions::ReforgeBoard`].
+/// PoE 2 Amulet Anoint section attached to [`crate::conversions::ReforgeBoard`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InstillAnointSection {
-    /// Priced Liquid Emotions (`1..=10`) with Waystone stat efficiency & direct vs. reforge costs.
-    #[serde(default, deserialize_with = "crate::serde_util::deserialize_lossy_vec")]
-    pub waystone_emotions: Vec<WaystoneEmotionRow>,
     /// Priced PoE 2 Amulet Anoint passive recipes sorted cheapest-first (liquid before thin).
     #[serde(default, deserialize_with = "crate::serde_util::deserialize_lossy_vec")]
     pub anoints: Vec<AnointCostRow>,
     /// Total ingested Amulet Anoint recipes in SQLite before pricing filter.
     #[serde(default)]
     pub total_recipes: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_legacy_payload_ignoring_waystone_emotions() {
+        let json = r#"{
+            "waystone_emotions": [
+                {
+                    "tier": 1,
+                    "metadata_id": "Metadata/Items/Currency/DistilledEmotion1",
+                    "name": "Liquid Ire",
+                    "short_name": "Ire",
+                    "delirium_pct": 7,
+                    "mod_label": "+20% Magic Monsters",
+                    "stat_label": "Magic Monsters",
+                    "stat_per_layer": 20.0,
+                    "stat_unit": "%",
+                    "best_buy_ex": 2.0,
+                    "reforge_steps": 0,
+                    "source_tier": 1,
+                    "source_name": "Liquid Ire",
+                    "source_qty": 1,
+                    "savings_ex": 0.0,
+                    "savings_pct": 0.0,
+                    "delirium_per_ex": 3.5
+                }
+            ],
+            "anoints": [
+                {
+                    "recipe_key": "r0",
+                    "passive_id": "p0",
+                    "passive_name": "Wild Storm",
+                    "is_anointment_only": true,
+                    "legs": [
+                        {
+                            "tier": 1,
+                            "metadata_id": "Metadata/Items/Currency/DistilledEmotion1",
+                            "name": "Liquid Ire",
+                            "short_name": "Ire",
+                            "best_buy_ex": 2.0,
+                            "reforge_steps": 0,
+                            "source_name": "Liquid Ire",
+                            "source_qty": 1
+                        },
+                        {
+                            "tier": 1,
+                            "metadata_id": "Metadata/Items/Currency/DistilledEmotion1",
+                            "name": "Liquid Ire",
+                            "short_name": "Ire",
+                            "best_buy_ex": 2.0,
+                            "reforge_steps": 0,
+                            "source_name": "Liquid Ire",
+                            "source_qty": 1
+                        },
+                        {
+                            "tier": 2,
+                            "metadata_id": "Metadata/Items/Currency/DistilledEmotion2",
+                            "name": "Liquid Guilt",
+                            "short_name": "Guilt",
+                            "direct_buy_ex": 8.0,
+                            "best_buy_ex": 6.0,
+                            "reforge_steps": 1,
+                            "source_name": "Liquid Ire",
+                            "source_qty": 3
+                        }
+                    ],
+                    "direct_cost_ex": 12.0,
+                    "best_cost_ex": 10.0,
+                    "savings_ex": 2.0,
+                    "savings_pct": 0.1666667,
+                    "uses_reforge": true,
+                    "thin": false
+                }
+            ],
+            "total_recipes": 1
+        }"#;
+
+        let parsed: InstillAnointSection =
+            serde_json::from_str(json).expect("legacy payload with waystone_emotions decodes");
+        assert_eq!(parsed.total_recipes, 1);
+        assert_eq!(parsed.anoints.len(), 1);
+        assert_eq!(parsed.anoints[0].passive_name, "Wild Storm");
+        assert!((parsed.anoints[0].best_cost_ex - 10.0).abs() < 1.0e-6);
+
+        let serialized = serde_json::to_string(&parsed).expect("serialize");
+        assert!(!serialized.contains("waystone_emotions"));
+        let round_trip: InstillAnointSection =
+            serde_json::from_str(&serialized).expect("payload without waystone_emotions decodes");
+        assert_eq!(round_trip, parsed);
+    }
 }

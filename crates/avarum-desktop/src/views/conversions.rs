@@ -9,7 +9,7 @@ use avarum_core::conversions::{
     ConversionRow, ConversionsBoard, POE2_UNIQUE_REFORGE_OVERVIEWS, ReforgeBoard, RerollRow,
     UniqueReforgeRow,
 };
-use avarum_core::instill_anoint::{AnointCostRow, WaystoneEmotionRow};
+use avarum_core::instill_anoint::AnointCostRow;
 use avarum_core::pricing::{DivineWorth, PricingCurrency};
 use chrono::Utc;
 use dioxus::core::Task;
@@ -38,9 +38,7 @@ use crate::ui::primitives::{
 };
 use crate::ui::tablist::{GroupedTabSelector, SegmentedTablist, TabGroup, TabItem};
 use crate::views::instill_anoint::{
-    AnointCostTable, AnointDetailPane, AnointSortCol, InstillAnointSubMode,
-    WaystoneEmotionDetailPane, WaystoneInstillTable, WaystoneSortCol, filter_and_sort_anoints,
-    filter_and_sort_waystone_emotions,
+    AnointCostTable, AnointDetailPane, AnointSortCol, filter_and_sort_anoints,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -186,7 +184,7 @@ impl Poe1Tab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Poe2Tab {
     Emotions,
-    InstillAnoint,
+    AmuletAnoints,
     Runes,
     Splinters,
     Shards,
@@ -198,7 +196,7 @@ enum Poe2Tab {
 impl Poe2Tab {
     const ALL: [Self; 8] = [
         Self::Emotions,
-        Self::InstillAnoint,
+        Self::AmuletAnoints,
         Self::Runes,
         Self::Splinters,
         Self::Shards,
@@ -210,7 +208,7 @@ impl Poe2Tab {
     const fn key(self) -> &'static str {
         match self {
             Self::Emotions => "emotions",
-            Self::InstillAnoint => "instill-anoint",
+            Self::AmuletAnoints => "anoints",
             Self::Runes => "runes",
             Self::Splinters => "splinters",
             Self::Shards => "shards",
@@ -223,7 +221,7 @@ impl Poe2Tab {
     const fn label(self) -> &'static str {
         match self {
             Self::Emotions => "Emotions",
-            Self::InstillAnoint => "Instill & Anoint",
+            Self::AmuletAnoints => "Amulet Anoints",
             Self::Runes => "Runes",
             Self::Splinters => "Splinters",
             Self::Shards => "Shards",
@@ -242,7 +240,7 @@ impl Poe2Tab {
 const POE2_REFORGE_TAB_GROUPS: &[(&str, &[Poe2Tab])] = &[
     (
         "Delirium & Anoints",
-        &[Poe2Tab::Emotions, Poe2Tab::InstillAnoint],
+        &[Poe2Tab::Emotions, Poe2Tab::AmuletAnoints],
     ),
     ("Runes & Socketables", &[Poe2Tab::Runes, Poe2Tab::SoulCores]),
     (
@@ -270,7 +268,6 @@ enum OpenCraft {
     Deterministic(Box<ConversionRow>),
     Reroll(Box<RerollRow>),
     UniqueReforge(Box<UniqueReforgeRow>),
-    WaystoneEmotion(Box<WaystoneEmotionRow>),
     Anoint(Box<AnointCostRow>),
 }
 
@@ -1141,9 +1138,7 @@ pub fn ConversionsView(
                             onclose: move |()| selected_id.set(None),
                         }
                     },
-                    OpenCraft::UniqueReforge(_)
-                    | OpenCraft::WaystoneEmotion(_)
-                    | OpenCraft::Anoint(_) => rsx! {},
+                    OpenCraft::UniqueReforge(_) | OpenCraft::Anoint(_) => rsx! {},
                 }
             }
         }
@@ -1174,12 +1169,9 @@ pub fn ReforgeView(
         Some(4) => Poe2Tab::Shards,
         Some(5) => Poe2Tab::Verisium,
         Some(6) => Poe2Tab::UniqueReforge,
-        Some(7) => Poe2Tab::InstillAnoint,
+        Some(7) => Poe2Tab::AmuletAnoints,
         _ => Poe2Tab::Emotions,
     });
-    let mut instill_sub_mode =
-        use_signal(|| InstillAnointSubMode::from_u8(init_saved.sub_mode.unwrap_or(0)));
-    let mut instill_layers = use_signal(|| 3_u8);
     let mut only_reforge_saves = use_signal(|| false);
     let mut only_anointment_only = use_signal(|| false);
     let mut search = use_debounced_query(|| init_saved.search.clone(), SEARCH_DEBOUNCE_MS);
@@ -1202,8 +1194,6 @@ pub fn ReforgeView(
     let reroll_sort_dir = use_signal(|| SortDir::Desc);
     let unique_sort_col = use_signal(|| UniqueReforgeSortCol::VsDivine);
     let unique_sort_dir = use_signal(|| SortDir::Desc);
-    let waystone_sort_col = use_signal(|| WaystoneSortCol::Tier);
-    let waystone_sort_dir = use_signal(|| WaystoneSortCol::Tier.default_dir());
     let anoint_sort_col = use_signal(|| AnointSortCol::BestCost);
     let anoint_sort_dir = use_signal(|| AnointSortCol::BestCost.default_dir());
     let mut loading = use_signal(|| false);
@@ -1226,7 +1216,7 @@ pub fn ReforgeView(
             Poe2Tab::Shards => 4,
             Poe2Tab::Verisium => 5,
             Poe2Tab::UniqueReforge => 6,
-            Poe2Tab::InstillAnoint => 7,
+            Poe2Tab::AmuletAnoints => 7,
         };
         let saved_scope = last_scope();
         mem_save.set_board(
@@ -1236,7 +1226,6 @@ pub fn ReforgeView(
                 scope_key: (!saved_scope.is_empty()).then_some(saved_scope),
                 search: search.committed_value(),
                 mode: Some(mode_code),
-                sub_mode: Some(instill_sub_mode().to_u8()),
                 flag: Some(include_thin()),
                 tags_a: unique_category().into_iter().collect(),
                 selected: selected_id(),
@@ -1355,7 +1344,7 @@ pub fn ReforgeView(
         let cur_tab = tab();
         if matches!(
             cur_tab,
-            Poe2Tab::SoulCores | Poe2Tab::UniqueReforge | Poe2Tab::InstillAnoint
+            Poe2Tab::SoulCores | Poe2Tab::UniqueReforge | Poe2Tab::AmuletAnoints
         ) {
             return Arc::from([]);
         }
@@ -1376,7 +1365,7 @@ pub fn ReforgeView(
             Poe2Tab::Splinters => b.splinters.clone(),
             Poe2Tab::Shards => b.shards.clone(),
             Poe2Tab::Verisium => b.verisium.clone(),
-            Poe2Tab::SoulCores | Poe2Tab::UniqueReforge | Poe2Tab::InstillAnoint => {
+            Poe2Tab::SoulCores | Poe2Tab::UniqueReforge | Poe2Tab::AmuletAnoints => {
                 return Arc::from([]);
             }
         };
@@ -1451,27 +1440,8 @@ pub fn ReforgeView(
         Arc::from(rows)
     });
 
-    let waystone_rows_memo: Memo<Arc<[WaystoneEmotionRow]>> = use_memo(move || {
-        if tab() != Poe2Tab::InstillAnoint || instill_sub_mode() != InstillAnointSubMode::Waystones
-        {
-            return Arc::from([]);
-        }
-        let board_ref = board_state.read();
-        let Some(sec) = board_ref.as_ref().and_then(|b| b.instill_anoint.as_ref()) else {
-            return Arc::from([]);
-        };
-        let rows = filter_and_sort_waystone_emotions(
-            &sec.waystone_emotions,
-            include_thin(),
-            &search.committed_value(),
-            waystone_sort_col(),
-            waystone_sort_dir(),
-        );
-        Arc::from(rows)
-    });
-
     let anoint_rows_memo: Memo<Arc<[AnointCostRow]>> = use_memo(move || {
-        if tab() != Poe2Tab::InstillAnoint || instill_sub_mode() != InstillAnointSubMode::Anoints {
+        if tab() != Poe2Tab::AmuletAnoints {
             return Arc::from([]);
         }
         let board_ref = board_state.read();
@@ -1513,15 +1483,12 @@ pub fn ReforgeView(
     let has_filters = !needle.is_empty()
         || !show_thin
         || (cur_tab == Poe2Tab::UniqueReforge && effective_unique_cat.is_some())
-        || (cur_tab == Poe2Tab::InstillAnoint
-            && instill_sub_mode() == InstillAnointSubMode::Anoints
-            && (only_reforge_saves() || only_anointment_only()));
+        || (cur_tab == Poe2Tab::AmuletAnoints && (only_reforge_saves() || only_anointment_only()));
     let has_budget = budget.applied().is_some();
 
     let det_rows = det_rows_memo();
     let reroll_rows = reroll_rows_memo();
     let unique_rows = unique_rows_memo();
-    let waystone_rows = waystone_rows_memo();
     let anoint_rows = anoint_rows_memo();
     let total_anoint_recipes = snap
         .as_ref()
@@ -1538,18 +1505,13 @@ pub fn ReforgeView(
     let vwin = match cur_tab {
         Poe2Tab::SoulCores => vboard.window(reroll_rows.len()),
         Poe2Tab::UniqueReforge => unique_vboard.window(unique_rows.len()),
-        Poe2Tab::InstillAnoint => anoint_vboard.window(anoint_rows.len()),
+        Poe2Tab::AmuletAnoints => anoint_vboard.window(anoint_rows.len()),
         _ => vboard.window(det_rows.len()),
     };
     let sort_key = match cur_tab {
         Poe2Tab::SoulCores => format!("{:?}:{:?}", reroll_sort_col(), reroll_sort_dir()),
         Poe2Tab::UniqueReforge => format!("{:?}:{:?}", unique_sort_col(), unique_sort_dir()),
-        Poe2Tab::InstillAnoint => format!(
-            "{:?}:{:?}:{:?}",
-            instill_sub_mode(),
-            anoint_sort_col(),
-            anoint_sort_dir()
-        ),
+        Poe2Tab::AmuletAnoints => format!("{:?}:{:?}", anoint_sort_col(), anoint_sort_dir()),
         _ => format!("{:?}:{:?}", det_sort_col(), det_sort_dir()),
     };
     let view_key = format!(
@@ -1566,7 +1528,7 @@ pub fn ReforgeView(
     }));
     let diff_prefix = match cur_tab {
         Poe2Tab::Emotions => "em",
-        Poe2Tab::InstillAnoint => "ia",
+        Poe2Tab::AmuletAnoints => "ia",
         Poe2Tab::Runes => "rn",
         Poe2Tab::Splinters => "sp",
         Poe2Tab::Shards => "sh",
@@ -1586,18 +1548,11 @@ pub fn ReforgeView(
             .find(|r| r.id == id)
             .cloned()
             .map(|r| OpenCraft::UniqueReforge(Box::new(r))),
-        Poe2Tab::InstillAnoint => match instill_sub_mode() {
-            InstillAnointSubMode::Waystones => waystone_rows
-                .iter()
-                .find(|r| r.metadata_id == id)
-                .cloned()
-                .map(|r| OpenCraft::WaystoneEmotion(Box::new(r))),
-            InstillAnointSubMode::Anoints => anoint_rows
-                .iter()
-                .find(|r| r.recipe_key == id)
-                .cloned()
-                .map(|r| OpenCraft::Anoint(Box::new(r))),
-        },
+        Poe2Tab::AmuletAnoints => anoint_rows
+            .iter()
+            .find(|r| r.recipe_key == id)
+            .cloned()
+            .map(|r| OpenCraft::Anoint(Box::new(r))),
         _ => det_rows
             .iter()
             .find(|r| r.id == id)
@@ -1668,7 +1623,7 @@ pub fn ReforgeView(
                             anoint_vboard.reset();
                         },
                     }
-                    if cur_tab != Poe2Tab::InstillAnoint {
+                    if cur_tab != Poe2Tab::AmuletAnoints {
                         BudgetWell {
                             id: "reforge-budget".to_owned(),
                             state: budget,
@@ -1702,77 +1657,30 @@ pub fn ReforgeView(
                             anoint_vboard.reset();
                         },
                     }
-                }
-
-                if cur_tab != Poe2Tab::InstillAnoint {
-                    BudgetErrorStrip {
-                        id: "reforge-budget".to_owned(),
-                        state: budget,
+                    if cur_tab == Poe2Tab::AmuletAnoints {
+                        SwitchToggle {
+                            label: "Reforge saves".to_owned(),
+                            checked: only_reforge_saves(),
+                            onchange: move |v| {
+                                only_reforge_saves.set(v);
+                                anoint_vboard.reset();
+                            },
+                        }
+                        SwitchToggle {
+                            label: "Anoint-only".to_owned(),
+                            checked: only_anointment_only(),
+                            onchange: move |v| {
+                                only_anointment_only.set(v);
+                                anoint_vboard.reset();
+                            },
+                        }
                     }
                 }
 
-                if cur_tab == Poe2Tab::InstillAnoint {
-                    div { class: "flex shrink-0 flex-wrap items-center gap-3",
-                        SegmentedTablist {
-                            id_prefix: "reforge-instill-mode".to_owned(),
-                            aria_label: "Instill or Anoint mode".to_owned(),
-                            tabs: vec![
-                                TabItem::new("waystones", "Waystone Instilling"),
-                                TabItem::new("anoints", "Amulet Anoints"),
-                            ],
-                            active_key: match instill_sub_mode() {
-                                InstillAnointSubMode::Waystones => "waystones",
-                                InstillAnointSubMode::Anoints => "anoints",
-                            }
-                            .to_owned(),
-                            on_select: move |key: String| {
-                                let target = match key.as_str() {
-                                    "anoints" => InstillAnointSubMode::Anoints,
-                                    _ => InstillAnointSubMode::Waystones,
-                                };
-                                instill_sub_mode.set(target);
-                                selected_id.set(None);
-                                if target == InstillAnointSubMode::Anoints {
-                                    anoint_vboard.reset();
-                                }
-                            },
-                        }
-
-                        if instill_sub_mode() == InstillAnointSubMode::Waystones {
-                            div { class: "seg", role: "group", aria_label: "Waystone layers",
-                                button {
-                                    r#type: "button",
-                                    class: "seg-btn",
-                                    aria_pressed: (instill_layers() == 1).to_string(),
-                                    onclick: move |_| instill_layers.set(1),
-                                    "1× Layer"
-                                }
-                                button {
-                                    r#type: "button",
-                                    class: "seg-btn",
-                                    aria_pressed: (instill_layers() == 3).to_string(),
-                                    onclick: move |_| instill_layers.set(3),
-                                    "3× Waystone"
-                                }
-                            }
-                        } else {
-                            SwitchToggle {
-                                label: "Reforge saves".to_owned(),
-                                checked: only_reforge_saves(),
-                                onchange: move |v| {
-                                    only_reforge_saves.set(v);
-                                    anoint_vboard.reset();
-                                },
-                            }
-                            SwitchToggle {
-                                label: "Anoint-only".to_owned(),
-                                checked: only_anointment_only(),
-                                onchange: move |v| {
-                                    only_anointment_only.set(v);
-                                    anoint_vboard.reset();
-                                },
-                            }
-                        }
+                if cur_tab != Poe2Tab::AmuletAnoints {
+                    BudgetErrorStrip {
+                        id: "reforge-budget".to_owned(),
+                        state: budget,
                     }
                 }
 
@@ -1898,44 +1806,24 @@ pub fn ReforgeView(
                         league: league.clone(),
                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
-                } else if cur_tab == Poe2Tab::InstillAnoint {
-                    if instill_sub_mode() == InstillAnointSubMode::Waystones {
-                        WaystoneInstillTable {
-                            rows: waystone_rows,
-                            layers: instill_layers(),
-                            divine_rate: poe2_divine_rate,
-                            is_stale,
-                            refetching: loading() && snap.is_some(),
-                            has_filters,
-                            selected_id: selected_id(),
-                            client: client.clone(),
-                            sort_col: waystone_sort_col,
-                            sort_dir: waystone_sort_dir,
-                            on_select: move |id| selected_id.set(id),
-                            on_clear: on_clear_filters,
-                            game,
-                            league: league.clone(),
-                            on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
-                        }
-                    } else {
-                        AnointCostTable {
-                            rows: anoint_rows,
-                            total_recipes: total_anoint_recipes,
-                            divine_rate: poe2_divine_rate,
-                            is_stale,
-                            refetching: loading() && snap.is_some(),
-                            has_filters,
-                            vboard: anoint_vboard,
-                            selected_id: selected_id(),
-                            client: client.clone(),
-                            sort_col: anoint_sort_col,
-                            sort_dir: anoint_sort_dir,
-                            on_select: move |id| selected_id.set(id),
-                            on_clear: on_clear_filters,
-                            game,
-                            league: league.clone(),
-                            on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
-                        }
+                } else if cur_tab == Poe2Tab::AmuletAnoints {
+                    AnointCostTable {
+                        rows: anoint_rows,
+                        total_recipes: total_anoint_recipes,
+                        divine_rate: poe2_divine_rate,
+                        is_stale,
+                        refetching: loading() && snap.is_some(),
+                        has_filters,
+                        vboard: anoint_vboard,
+                        selected_id: selected_id(),
+                        client: client.clone(),
+                        sort_col: anoint_sort_col,
+                        sort_dir: anoint_sort_dir,
+                        on_select: move |id| selected_id.set(id),
+                        on_clear: on_clear_filters,
+                        game,
+                        league: league.clone(),
+                        on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
                 } else {
                     DeterministicTable {
@@ -1991,15 +1879,6 @@ pub fn ReforgeView(
                             row: *row,
                             currency,
                             phase: Some(pane_phase),
-                            onclose: move |()| selected_id.set(None),
-                        }
-                    },
-                    OpenCraft::WaystoneEmotion(row) => rsx! {
-                        WaystoneEmotionDetailPane {
-                            row: *row,
-                            layers: instill_layers(),
-                            divine_rate: poe2_divine_rate,
-                            on_navigate,
                             onclose: move |()| selected_id.set(None),
                         }
                     },
