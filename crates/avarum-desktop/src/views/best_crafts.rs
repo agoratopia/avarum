@@ -37,11 +37,11 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key, league_scope_prefix};
 use crate::ui::price_check_parts::format_dual_price_parts;
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
-    BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane,
-    EmptyState, FigureSize, FreshnessNote, LeagueUnavailableState, PresencePhase, PriceFigure,
-    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead,
-    SwitchToggle, Tip, VelocityDetailSection, WindowStat, activate_modal_focus_guard,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
+    BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
+    FreshnessNote, LeagueUnavailableState, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS,
+    SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, Tip,
+    VelocityDetailSection, WindowStat, activate_modal_focus_guard,
     capture_focus_and_focus_container, cmp_f64, cmp_opt_f64, cmp_str_ci,
     deactivate_modal_focus_guard, market_jargon_tip, next_sort_state, position_fixed_popover,
     restore_focus_slot, use_budget_state, use_debounced_query, use_presence, use_presence_list,
@@ -1668,7 +1668,6 @@ pub fn BestCraftsView(
                         EmptyState {
                             title: "No craft opportunities yet".to_owned(),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",

@@ -26,12 +26,12 @@ use crate::ui::charts::ProfileBarChart;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
-    BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
-    FocusNoticeBanner, FreshnessNote, ItemLabel, LeagueUnavailableState, MarketCrossLinks,
-    PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedPercent, SkeletonBoard, SortDir,
-    SortableColHead, WindowStat, cmp_f64, cmp_str_ci, next_sort_state, use_debounced_query,
-    use_presence_value, use_virtual_board,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
+    DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize, FocusNoticeBanner, FreshnessNote,
+    ItemLabel, LeagueUnavailableState, MarketCrossLinks, PresencePhase, PriceFigure,
+    SEARCH_DEBOUNCE_MS, SignedPercent, SkeletonBoard, SortDir, SortableColHead, WindowStat,
+    cmp_f64, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
+    use_virtual_board,
 };
 use crate::ui::tablist::{SegmentedTablist, TabItem};
 
@@ -607,7 +607,12 @@ pub fn SwingsView(
                             EmptyState {
                                 title: "Not enough league history yet".to_owned(),
                                 note: data.daily.opens.map(|ts| format!("Opens {}", format_local_timestamp(ts, true))),
-                                AlternateLeagueButton { game, current_league: league.clone() }
+                                button {
+                                    r#type: "button",
+                                    class: "btn-ghost",
+                                    onclick: move |_| manual_reload.set(manual_reload().wrapping_add(1)),
+                                    "Refresh"
+                                }
                             }
                         } else if daily_indices.is_empty() {
                             if !needle.is_empty() {
@@ -625,7 +630,6 @@ pub fn SwingsView(
                                 EmptyState {
                                     title: "No daily swing data for this league yet".to_owned(),
                                     note: None,
-                                    AlternateLeagueButton { game, current_league: league.clone() }
                                     button {
                                         r#type: "button",
                                         class: "btn-ghost",
@@ -847,7 +851,12 @@ pub fn SwingsView(
                         EmptyState {
                             title: "Not enough weeks recorded yet".to_owned(),
                             note: data.weekly.opens.map(|ts| format!("Opens {}", format_utc_day(ts))),
-                            AlternateLeagueButton { game, current_league: league.clone() }
+                            button {
+                                r#type: "button",
+                                class: "btn-ghost",
+                                onclick: move |_| manual_reload.set(manual_reload().wrapping_add(1)),
+                                "Refresh"
+                            }
                         }
                     } else if weekly_indices.is_empty() {
                         if !needle.is_empty() {
@@ -865,7 +874,6 @@ pub fn SwingsView(
                             EmptyState {
                                 title: "No weekly swing data for this league yet".to_owned(),
                                 note: None,
-                                AlternateLeagueButton { game, current_league: league.clone() }
                                 button {
                                     r#type: "button",
                                     class: "btn-ghost",

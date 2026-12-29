@@ -26,11 +26,11 @@ use crate::ui::faustus_ratio::{
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key, league_scope_prefix};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
-    BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane,
-    EmptyState, FigureSize, FocusNoticeBanner, FreshnessNote, GoldBudgetErrorStrip, GoldBudgetWell,
-    ItemLabel, LeagueUnavailableState, MarketCrossLinks, PresencePhase, PriceFigure,
-    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
+    BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
+    FocusNoticeBanner, FreshnessNote, GoldBudgetErrorStrip, GoldBudgetWell, ItemLabel,
+    LeagueUnavailableState, MarketCrossLinks, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS,
+    SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip,
     VelocityDetailSection, WindowStat, cmp_f64, cmp_opt_f64, market_jargon_tip, next_sort_state,
     sell_trap_tooltip, use_budget_state, use_debounced_query, use_gold_budget_state,
     use_presence_value, use_virtual_board,
@@ -987,7 +987,6 @@ pub fn SpreadsView(
                             EmptyState {
                                 title: "No maker spread data for this league yet".to_owned(),
                                 note: None,
-                                AlternateLeagueButton { game, current_league: league.clone() }
                                 button {
                                     r#type: "button",
                                     class: "btn-ghost",
@@ -1326,7 +1325,6 @@ pub fn SpreadsView(
                         EmptyState {
                             title: "No cross-quote spread data for this league yet".to_owned(),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",

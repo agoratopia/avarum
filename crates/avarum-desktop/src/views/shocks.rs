@@ -31,11 +31,11 @@ use crate::routes::{
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner,
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState,
-    FigureSize, FocusNoticeBanner, FreshnessNote, ItemLabel, LeagueUnavailableState,
-    MarketCrossLinks, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedPercent, SkeletonBoard,
-    SortDir, SortableColHead, SwitchToggle, Tip, WindowStat, cmp_f64, cmp_str_ci, next_sort_state,
+    BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
+    BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
+    FocusNoticeBanner, FreshnessNote, ItemLabel, LeagueUnavailableState, MarketCrossLinks,
+    PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedPercent, SkeletonBoard, SortDir,
+    SortableColHead, SwitchToggle, Tip, WindowStat, cmp_f64, cmp_str_ci, next_sort_state,
     use_debounced_query, use_presence_value, use_virtual_board, use_virtual_board_with_row_height,
 };
 use crate::ui::tablist::{SegmentedTablist, TabItem};
@@ -938,7 +938,12 @@ pub fn ShocksView(
                             .as_ref()
                             .and_then(|b| b.opens)
                             .map(|ts| format!("Opens {}", format_local_timestamp(ts, true))),
-                        AlternateLeagueButton { game, current_league: league.clone() }
+                        button {
+                            r#type: "button",
+                            class: "btn-ghost",
+                            onclick: move |_| manual_reload.set(manual_reload().wrapping_add(1)),
+                            "Refresh"
+                        }
                     }
                 } else if active_tab == ShocksTab::ItemDrain
                     && radar_snap.as_ref().is_some_and(|b| !b.enough_history)

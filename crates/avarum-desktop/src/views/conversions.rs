@@ -27,14 +27,14 @@ use crate::ui::faustus_ratio::{FaustusRatioSection, conversion_ratios, reroll_ra
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner,
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell,
-    DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize, FreshnessNote, ItemIcon, ItemLabel,
-    LeagueUnavailableState, PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure,
-    SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, Tip, VirtualBoard,
-    VirtualWindow, WindowStat, cmp_f64, cmp_opt_u64, cmp_str_ci, handle_board_row_keydown,
-    market_jargon_tip, next_sort_state, use_budget_state, use_debounced_query, use_presence_value,
-    use_virtual_board, use_virtual_board_with_row_height,
+    BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
+    BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane,
+    EmptyState, FigureSize, FreshnessNote, ItemIcon, ItemLabel, LeagueUnavailableState,
+    PresencePhase, PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard,
+    SortDir, SortableColHead, SwitchToggle, Tip, VirtualBoard, VirtualWindow, WindowStat, cmp_f64,
+    cmp_opt_u64, cmp_str_ci, handle_board_row_keydown, market_jargon_tip, next_sort_state,
+    use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
+    use_virtual_board_with_row_height,
 };
 use crate::ui::tablist::{GroupedTabSelector, SegmentedTablist, TabGroup, TabItem};
 use crate::views::instill_anoint::{
@@ -1009,7 +1009,6 @@ pub fn ConversionsView(
                             EmptyState {
                                 title: "No Harvest data for this league yet".to_owned(),
                                 note: None,
-                                AlternateLeagueButton { game, current_league: league.clone() }
                                 button {
                                     r#type: "button",
                                     class: "btn-ghost",
@@ -1052,8 +1051,6 @@ pub fn ConversionsView(
                                         sort_dir: reroll_sort_dir,
                                         on_select: move |id| selected_id.set(id),
                                         on_clear: on_clear_filters,
-                                        game,
-                                        league: league.clone(),
                                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                                     }
                                 }
@@ -1084,8 +1081,6 @@ pub fn ConversionsView(
                                         sort_dir: inf_sort_dir,
                                         on_select: move |id| selected_id.set(id),
                                         on_clear: on_clear_filters,
-                                        game,
-                                        league: league.clone(),
                                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                                     }
                                 }
@@ -1113,8 +1108,6 @@ pub fn ConversionsView(
                         on_select: move |id| selected_id.set(id),
                         on_clear: on_clear_filters,
                         on_clear_budget,
-                        game,
-                        league: league.clone(),
                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
                 }
@@ -1872,8 +1865,6 @@ pub fn ReforgeView(
                         sort_dir: reroll_sort_dir,
                         on_select: move |id| selected_id.set(id),
                         on_clear: on_clear_filters,
-                        game,
-                        league: league.clone(),
                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
                 } else if cur_tab == Poe2Tab::UniqueReforge {
@@ -1894,8 +1885,6 @@ pub fn ReforgeView(
                         sort_dir: unique_sort_dir,
                         on_select: move |id| selected_id.set(id),
                         on_clear: on_clear_filters,
-                        game,
-                        league: league.clone(),
                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
                 } else if cur_tab == Poe2Tab::InstillAnoint {
@@ -1913,8 +1902,6 @@ pub fn ReforgeView(
                             sort_dir: waystone_sort_dir,
                             on_select: move |id| selected_id.set(id),
                             on_clear: on_clear_filters,
-                            game,
-                            league: league.clone(),
                             on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                         }
                     } else {
@@ -1932,8 +1919,6 @@ pub fn ReforgeView(
                             sort_dir: anoint_sort_dir,
                             on_select: move |id| selected_id.set(id),
                             on_clear: on_clear_filters,
-                            game,
-                            league: league.clone(),
                             on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                         }
                     }
@@ -1958,8 +1943,6 @@ pub fn ReforgeView(
                         on_select: move |id| selected_id.set(id),
                         on_clear: on_clear_filters,
                         on_clear_budget,
-                        game,
-                        league: league.clone(),
                         on_refresh: move |()| manual_reload.set(manual_reload().wrapping_add(1)),
                     }
                 }
@@ -2039,8 +2022,6 @@ fn DeterministicTable(
     on_select: EventHandler<Option<String>>,
     on_clear: EventHandler<()>,
     on_clear_budget: EventHandler<()>,
-    game: Game,
-    league: Option<String>,
     on_refresh: EventHandler<()>,
 ) -> Element {
     if rows.is_empty() {
@@ -2072,7 +2053,6 @@ fn DeterministicTable(
                 EmptyState {
                     title: "No conversion data for this league yet".to_owned(),
                     note: None,
-                    AlternateLeagueButton { game, current_league: league }
                     button {
                         r#type: "button",
                         class: "btn-ghost",
@@ -2341,8 +2321,6 @@ fn RerollTable(
     mut sort_dir: Signal<SortDir>,
     on_select: EventHandler<Option<String>>,
     on_clear: EventHandler<()>,
-    game: Game,
-    league: Option<String>,
     on_refresh: EventHandler<()>,
 ) -> Element {
     if rows.is_empty() {
@@ -2364,7 +2342,6 @@ fn RerollTable(
                 EmptyState {
                     title: "No reroll data for this league yet".to_owned(),
                     note: None,
-                    AlternateLeagueButton { game, current_league: league }
                     button {
                         r#type: "button",
                         class: "btn-ghost",
@@ -2653,8 +2630,6 @@ fn UniqueReforgeTable(
     mut sort_dir: Signal<SortDir>,
     on_select: EventHandler<Option<String>>,
     on_clear: EventHandler<()>,
-    game: Game,
-    league: Option<String>,
     on_refresh: EventHandler<()>,
 ) -> Element {
     if rows.is_empty() {
@@ -2676,7 +2651,6 @@ fn UniqueReforgeTable(
                 EmptyState {
                     title: "No 3→1 unique data for this league yet".to_owned(),
                     note: None,
-                    AlternateLeagueButton { game, current_league: league }
                     button {
                         r#type: "button",
                         class: "btn-ghost",

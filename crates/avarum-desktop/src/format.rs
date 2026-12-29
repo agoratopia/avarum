@@ -540,38 +540,43 @@ pub fn resolve_active_league(
     })
 }
 
-/// Finds the best populated alternate `(game, league_name)` when the active
-/// league is missing or empty, checking other leagues in the same game first
-/// and then the other game when the current game has no active leagues.
-pub fn pick_alternate_league(
-    leagues: &[LeagueInfo],
-    game: Game,
-    current_league: Option<&str>,
-) -> Option<(Game, String)> {
-    let same_game_groups = group_leagues(leagues, game);
-    if let Some(best_same) = same_game_groups
+fn is_softcore_trade_league(name: &str) -> bool {
+    if is_permanent_league(name) {
+        permanent_rank(name) == 0
+    } else {
+        league_variant_rank(name) == 0
+    }
+}
+
+fn pick_populated_in_groups(groups: &[LeagueGroup]) -> Option<&LeagueInfo> {
+    groups
         .iter()
         .flat_map(|g| g.leagues.iter())
-        .find(|l| Some(l.name.as_str()) != current_league && l.rated_markets > 0)
-    {
+        .find(|l| l.rated_markets > 0 && is_softcore_trade_league(&l.name))
+        .or_else(|| {
+            groups
+                .iter()
+                .flat_map(|g| g.leagues.iter())
+                .find(|l| l.rated_markets > 0)
+        })
+}
+
+/// Finds the best populated fallback `(game, league_name)` when no active
+/// league is available for `game`, preferring populated softcore trade leagues
+/// in `game` first and then falling back to the other game.
+pub fn pick_alternate_league(leagues: &[LeagueInfo], game: Game) -> Option<(Game, String)> {
+    let same_game_groups = group_leagues(leagues, game);
+    if let Some(best_same) = pick_populated_in_groups(&same_game_groups) {
         return Some((game, best_same.name.clone()));
     }
-    if current_league.is_none() {
-        let other_game = match game {
-            Game::Poe1 => Game::Poe2,
-            Game::Poe2 => Game::Poe1,
-        };
-        let other_groups = group_leagues(leagues, other_game);
-        if let Some(best_other) = other_groups
-            .iter()
-            .flat_map(|g| g.leagues.iter())
-            .find(|l| l.rated_markets > 0)
-            .or_else(|| other_groups.first().and_then(|g| g.leagues.first()))
-        {
-            return Some((other_game, best_other.name.clone()));
-        }
-    }
-    None
+    let other_game = match game {
+        Game::Poe1 => Game::Poe2,
+        Game::Poe2 => Game::Poe1,
+    };
+    let other_groups = group_leagues(leagues, other_game);
+    pick_populated_in_groups(&other_groups)
+        .or_else(|| other_groups.first().and_then(|g| g.leagues.first()))
+        .map(|best_other| (other_game, best_other.name.clone()))
 }
 
 /// Formats an [`ItemKey`] into a concise human-readable label.
@@ -889,26 +894,43 @@ mod tests {
     }
 
     #[test]
-    fn picks_alternate_populated_league_in_same_or_other_game() {
+    fn picks_fallback_populated_league_in_same_or_other_game() {
         let leagues = vec![
-            league(1, Game::Poe1, "Hardcore Settlers", 0),
+            league(1, Game::Poe1, "Hardcore Settlers", 180),
             league(2, Game::Poe1, "Settlers", 250),
             league(3, Game::Poe2, "Dawn of the Hunt", 120),
         ];
+        // Prefers the softcore challenge league in the requested game.
         assert_eq!(
-            pick_alternate_league(&leagues, Game::Poe1, Some("Hardcore Settlers")),
+            pick_alternate_league(&leagues, Game::Poe1),
             Some((Game::Poe1, "Settlers".to_owned()))
         );
         // When PoE 2 has no leagues, falls back to PoE 1's top league.
         let poe1_only = vec![league(2, Game::Poe1, "Settlers", 250)];
         assert_eq!(
-            pick_alternate_league(&poe1_only, Game::Poe2, None),
+            pick_alternate_league(&poe1_only, Game::Poe2),
             Some((Game::Poe1, "Settlers".to_owned()))
         );
+        // When the requested game only has zero-market leagues, falls back to the other game.
+        let poe2_empty = vec![
+            league(1, Game::Poe2, "Dawn of the Hunt", 0),
+            league(2, Game::Poe1, "Settlers", 250),
+        ];
         assert_eq!(
-            pick_alternate_league(&poe1_only, Game::Poe1, Some("Settlers")),
-            None
+            pick_alternate_league(&poe2_empty, Game::Poe2),
+            Some((Game::Poe1, "Settlers".to_owned()))
         );
+        // Prefers populated Standard over Hardcore when the softcore challenge league has no markets.
+        let hc_vs_standard = vec![
+            league(1, Game::Poe1, "Settlers", 0),
+            league(2, Game::Poe1, "Hardcore Settlers", 5),
+            league(3, Game::Poe1, "Standard", 200),
+        ];
+        assert_eq!(
+            pick_alternate_league(&hc_vs_standard, Game::Poe1),
+            Some((Game::Poe1, "Standard".to_owned()))
+        );
+        assert_eq!(pick_alternate_league(&[], Game::Poe1), None);
     }
 
     #[test]

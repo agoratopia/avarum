@@ -1332,7 +1332,7 @@ pub fn PriceCheckView(
                                     EmptyState {
                                         title: "No active league".to_owned(),
                                         note: None,
-                                        AlternateLeagueButton { game, current_league: league.clone() }
+                                        AlternateLeagueButton { game }
                                         button {
                                             r#type: "button",
                                             class: "btn-ghost btn-sm",

@@ -31,12 +31,12 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::price_check_parts::{copy_to_clipboard, format_dual_price_parts};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
-    BoardSearchInput, BoardSpacerRow, BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane,
-    EmptyState, FieldErrorBanner, FigureSize, FreshnessNote, LeagueUnavailableState, PresencePhase,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir,
-    SortableColHead, Tip, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, market_jargon_tip,
-    next_sort_state, use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
+    BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane, EmptyState, FieldErrorBanner,
+    FigureSize, FreshnessNote, LeagueUnavailableState, PresencePhase, PriceFigure,
+    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip,
+    WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, market_jargon_tip, next_sort_state,
+    use_budget_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
 use crate::ui::tablist::{SegmentedTablist, TabItem};
 
@@ -677,7 +677,6 @@ pub fn CardsView(
                         EmptyState {
                             title: "No Divination Card data for this league yet".to_owned(),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",
