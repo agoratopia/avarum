@@ -304,7 +304,7 @@ pub struct ReforgeBoard {
     /// (`2 * uncorrupted floor < 1 Divine Orb`).
     #[serde(default, deserialize_with = "crate::serde_util::deserialize_lossy_vec")]
     pub unique_reforge: Vec<UniqueReforgeRow>,
-    /// PoE 2 Liquid Emotion Waystone instilling efficiency & Amulet Anoint cost optimizer.
+    /// PoE 2 Liquid Emotion Amulet Anoint cost optimizer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instill_anoint: Option<InstillAnointSection>,
 }
