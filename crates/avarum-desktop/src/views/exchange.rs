@@ -29,12 +29,11 @@ use crate::ui::charts::{
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
-    BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
-    FocusNoticeBanner, FreshnessNote, ItemLabel, LeagueUnavailableState, MarketCrossLinks,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SkeletonBoard, SortDir, SortableColHead, Tip, WindowStat,
-    cmp_opt_f64, cmp_str_ci, next_sort_state, use_debounced_query, use_presence_value,
-    use_virtual_board,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
+    DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize, FocusNoticeBanner, FreshnessNote,
+    ItemLabel, LeagueUnavailableState, MarketCrossLinks, PriceFigure, SEARCH_DEBOUNCE_MS,
+    SkeletonBoard, SortDir, SortableColHead, Tip, WindowStat, cmp_opt_f64, cmp_str_ci,
+    next_sort_state, use_debounced_query, use_presence_value, use_virtual_board,
 };
 use crate::ui::tablist::{SegmentedTablist, TabItem};
 use crate::views::exchange_playbook::ExchangePlaybookPanel;
@@ -863,7 +862,6 @@ pub fn ExchangeView(
                         EmptyState {
                             title: "No rated markets yet".to_owned(),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",

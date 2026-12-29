@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use avarum_core::Game;
 use avarum_core::instill_anoint::AnointCostRow;
 use dioxus::prelude::*;
 
@@ -13,9 +12,8 @@ use crate::routes::{MarketNavTarget, ToolId};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::format_dual_price_parts;
 use crate::ui::primitives::{
-    AlternateLeagueButton, BoardRowAction, BoardSpacerRow, DetailPane, EmptyState, ItemIcon,
-    SortDir, SortableColHead, VirtualBoard, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci,
-    next_sort_state,
+    BoardRowAction, BoardSpacerRow, DetailPane, EmptyState, ItemIcon, SortDir, SortableColHead,
+    VirtualBoard, WindowStat, cmp_f64, cmp_opt_f64, cmp_str_ci, next_sort_state,
 };
 
 /// Sort column for the Amulet Anoint cost optimizer table.
@@ -100,8 +98,6 @@ pub fn AnointCostTable(
     mut sort_dir: Signal<SortDir>,
     on_select: EventHandler<Option<String>>,
     on_clear: EventHandler<()>,
-    game: Game,
-    league: Option<String>,
     on_refresh: EventHandler<()>,
 ) -> Element {
     if rows.is_empty() {
@@ -128,7 +124,6 @@ pub fn AnointCostTable(
                 EmptyState {
                     title: title.to_owned(),
                     note: None,
-                    AlternateLeagueButton { game, current_league: league }
                     button {
                         r#type: "button",
                         class: "btn-ghost",

@@ -24,13 +24,13 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, changed_tint_class, figure_key};
 use crate::ui::price_check_parts::{format_dual_price_parts, scale_signed_dual_price};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner,
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState,
-    FieldErrorBanner, FigureSize, FreshnessNote, ItemIcon, LeagueUnavailableState, PresencePhase,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir,
-    SortableColHead, SwitchToggle, WindowStat, cmp_f64, cmp_opt_u64, cmp_str_ci,
-    is_transient_decimal_draft, next_sort_state, select_visible_calc_error, use_debounced_query,
-    use_deferred_validation, use_presence_value, use_virtual_board_with_row_height,
+    BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
+    BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FieldErrorBanner,
+    FigureSize, FreshnessNote, ItemIcon, LeagueUnavailableState, PresencePhase, PriceFigure,
+    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead,
+    SwitchToggle, WindowStat, cmp_f64, cmp_opt_u64, cmp_str_ci, is_transient_decimal_draft,
+    next_sort_state, select_visible_calc_error, use_debounced_query, use_deferred_validation,
+    use_presence_value, use_virtual_board_with_row_height,
 };
 
 /// Pool-size filter for the break-even gamble board.
@@ -939,7 +939,6 @@ pub fn GamblesView(
                         EmptyState {
                             title: format!("No {heading} data for this league yet"),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",

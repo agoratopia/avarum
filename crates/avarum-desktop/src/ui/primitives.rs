@@ -795,7 +795,7 @@ pub fn LeagueUnavailableState(
         EmptyState {
             title: empty_title,
             note: None,
-            AlternateLeagueButton { game, current_league: None }
+            AlternateLeagueButton { game }
             button {
                 r#type: "button",
                 class: "btn-ghost",
@@ -1165,18 +1165,16 @@ pub fn UndoBanner(
     }
 }
 
-/// Renders an `"Open {league}"` action button when an alternate populated
-/// league is available for the current game (or the other game when the current
-/// game has no active leagues).
+/// Renders an `"Open {league}"` action button when no active league is
+/// available for `game` and a populated fallback league exists in the same or
+/// other game.
 #[component]
-pub fn AlternateLeagueButton(game: Game, current_league: Option<String>) -> Element {
+pub fn AlternateLeagueButton(game: Game) -> Element {
     let Some(handle) = try_use_context::<LeagueSwitchHandle>() else {
         return rsx! {};
     };
     let all = (handle.leagues)();
-    let Some((target_game, target_name)) =
-        pick_alternate_league(&all, game, current_league.as_deref())
-    else {
+    let Some((target_game, target_name)) = pick_alternate_league(&all, game) else {
         return rsx! {};
     };
     let label = if target_game == game {

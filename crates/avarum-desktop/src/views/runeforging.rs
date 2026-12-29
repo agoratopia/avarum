@@ -26,9 +26,9 @@ use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key};
 use crate::ui::price_check_parts::{format_dual_price_parts, scale_signed_dual_price};
 use crate::ui::primitives::{
-    AlternateLeagueButton, BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner,
-    BoardRowAction, BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState,
-    FigureSize, FreshnessNote, ItemIcon, LeagueUnavailableState, PresencePhase, PriceFigure,
+    BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
+    BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
+    FreshnessNote, ItemIcon, LeagueUnavailableState, PresencePhase, PriceFigure,
     SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead,
     SwitchToggle, WindowStat, cmp_f64, cmp_opt_u64, next_sort_state, use_debounced_query,
     use_presence_value, use_virtual_board_with_row_height,
@@ -728,7 +728,6 @@ pub fn RuneforgingView(
                         EmptyState {
                             title: "No Runeforging data for this league yet".to_owned(),
                             note: None,
-                            AlternateLeagueButton { game, current_league: league.clone() }
                             button {
                                 r#type: "button",
                                 class: "btn-ghost",
