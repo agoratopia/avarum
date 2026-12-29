@@ -17,12 +17,12 @@ use dioxus::prelude::*;
 use crate::api::ApiClient;
 use crate::format::{
     format_amount, format_freshness, format_int, format_signed, format_signed_percent,
-    is_unnamed_path, short_metadata_path,
 };
 use crate::routes::{
     MarketNavTarget, SavedRouterState, ToolId, ViewMemoryHandle, should_reset_on_scope_change,
 };
 use crate::ui::glyphs::{Glyph, GlyphKind};
+use crate::ui::path_chain::{LegItemPair, PathChain, display_hop_name, route_path_sequence};
 use crate::ui::primitives::{
     BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, DEFAULT_EXIT_MS, DetailPane,
     EmptyState, FieldErrorBanner, FigureSize, FreshnessNote, ItemIcon, ItemLabel,
@@ -106,9 +106,9 @@ pub fn route_path_summary(route: &RouteOption) -> String {
         return route.id.clone();
     }
     let mut parts = Vec::with_capacity(route.legs.len() + 1);
-    parts.push(display_item_name(&route.legs[0].from_name));
+    parts.push(display_hop_name(&route.legs[0].from_name));
     for leg in &route.legs {
-        parts.push(display_item_name(&leg.to_name));
+        parts.push(display_hop_name(&leg.to_name));
     }
     parts.join(" → ")
 }
@@ -119,20 +119,12 @@ pub fn format_rate_pair(rate: f64, from_name: &str, to_name: &str) -> String {
     if !rate.is_finite() || rate <= 0.0 {
         return "—".to_owned();
     }
-    let from = display_item_name(from_name);
-    let to = display_item_name(to_name);
+    let from = display_hop_name(from_name);
+    let to = display_hop_name(to_name);
     if rate >= 1.0 {
         format!("1 {from} = {} {to}", format_amount(rate))
     } else {
         format!("{} {from} = 1 {to}", format_amount(1.0 / rate))
-    }
-}
-
-fn display_item_name(name: &str) -> String {
-    if is_unnamed_path(name) {
-        short_metadata_path(name)
-    } else {
-        name.to_owned()
     }
 }
 
@@ -1101,34 +1093,6 @@ pub fn RouterView(
                                         }
                                     }
                                 }
-
-                                // Rank objective toggle (Output | Gold)
-                                div { class: "shrink-0 space-y-1",
-                                    span { class: "label-sc block", "Rank" }
-                                    div { class: "seg", role: "group", aria_label: "Route ranking objective",
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            aria_pressed: (sort() == RouteSort::Output).to_string(),
-                                            onclick: move |_| {
-                                                sort.set(RouteSort::Output);
-                                                sort_dir.set(default_route_sort_dir(RouteSort::Output));
-                                            },
-                                            "Output"
-                                        }
-                                        button {
-                                            r#type: "button",
-                                            class: "seg-btn",
-                                            title: "Lowest gold fee per output unit",
-                                            aria_pressed: (sort() == RouteSort::Gold).to_string(),
-                                            onclick: move |_| {
-                                                sort.set(RouteSort::Gold);
-                                                sort_dir.set(default_route_sort_dir(RouteSort::Gold));
-                                            },
-                                            "Gold"
-                                        }
-                                    }
-                                }
                         }
                         FieldErrorBanner {
                             id: Some("router-amount-err".to_owned()),
@@ -1203,8 +1167,8 @@ pub fn RouterView(
                         EmptyState {
                             title: format!(
                                 "No path from {} to {}",
-                                display_item_name(&resp.from.name),
-                                display_item_name(&resp.to.name)
+                                display_hop_name(&resp.from.name),
+                                display_hop_name(&resp.to.name)
                             ),
                             note: None,
                             if applied_max_gold().is_some() {
@@ -1255,8 +1219,8 @@ pub fn RouterView(
                                 (Some(file), Some(api)) if !file.is_empty() => Some(api.icon_url(file)),
                                 _ => None,
                             };
-                            let to_name = display_item_name(&resp.to.name);
-                            let from_name = display_item_name(&resp.from.name);
+                            let to_name = display_hop_name(&resp.to.name);
+                            let from_name = display_hop_name(&resp.from.name);
                             let rate_text = format_rate_pair(
                                 if best.out_amount > 0 { best.effective_rate } else { best.continuous_rate },
                                 &resp.from.name,
@@ -1373,8 +1337,8 @@ pub fn RouterView(
                                                 let side_cls = if is_buy { "text-buy" } else { "text-sell" };
                                                 let side_word = if is_buy { "Buy" } else { "Sell" };
                                                 let mid = leg.market_id;
-                                                let f_name = display_item_name(&leg.from_name);
-                                                let t_name = display_item_name(&leg.to_name);
+                                                let f_name = display_hop_name(&leg.from_name);
+                                                let t_name = display_hop_name(&leg.to_name);
                                                 let to_leg_icon = match (leg.to_icon.as_deref(), client.as_ref()) {
                                                     (Some(file), Some(api)) if !file.is_empty() => Some(api.icon_url(file)),
                                                     _ => None,
@@ -1423,13 +1387,6 @@ pub fn RouterView(
                         // Ranked figure (`Output`) sits in the rightmost column with descending sort semantics.
                         {
                             let cur_sort = sort();
-                            let gold_prominent =
-                                cur_sort == RouteSort::Gold || applied_max_gold().is_some();
-                            let gold_col_cls = if gold_prominent {
-                                "text-right"
-                            } else {
-                                "board-detail text-right"
-                            };
                             let board_dim_cls = if route_loading() {
                                 "refetch-dim"
                             } else if amount_error().is_some() || max_gold_error().is_some() {
@@ -1441,7 +1398,7 @@ pub fn RouterView(
                                 div {
                                     class: "board-card short-vp-board refetch-dim-wrap min-h-[200px] min-[1120px]:min-h-0 flex-1 {board_dim_cls}",
                                     aria_busy: route_loading().to_string(),
-                                    table { class: "board",
+                                    table { class: "board board-path-fluid",
                                         thead {
                                             tr {
                                                 th { scope: "col", "Route" }
@@ -1452,7 +1409,6 @@ pub fn RouterView(
                                                     label: "Gold".to_owned(),
                                                     active: cur_sort == RouteSort::Gold,
                                                     sort_dir: sort_dir(),
-                                                    detail_col: !gold_prominent,
                                                     tip: Some("Lowest gold fee per output unit.".to_owned()),
                                                     onclick: move |()| {
                                                         let (next_col, next_dir) = next_sort_state(
@@ -1492,7 +1448,7 @@ pub fn RouterView(
                                                     let is_open = selected_route_id().as_deref() == Some(id.as_str());
                                                     let is_direct = route.legs.len() == 1;
                                                     let is_muted = route.out_amount == 0 || route.exceeds_cap || route.thin;
-                                                    let path_label = route_path_summary(route);
+                                                    let path_seq = route_path_sequence(route, client.as_ref());
                                                     let hops_lbl = if is_direct {
                                                         "Direct".to_owned()
                                                     } else {
@@ -1536,9 +1492,9 @@ pub fn RouterView(
                                                                 Some(BoardRowAction::Close) => selected_route_id.set(None),
                                                                 None => {}
                                                             },
-                                                            td { class: "max-w-[400px]",
-                                                                div { class: "flex items-center gap-2 min-w-0",
-                                                                    span { class: "row-primary truncate text-sm", title: "{path_label}", "{path_label}" }
+                                                            td {
+                                                                PathChain {
+                                                                    sequence: path_seq,
                                                                     span { class: "tag nums shrink-0", "{hops_lbl}" }
                                                                     if route.exceeds_cap {
                                                                         span { class: "tag tag-warn shrink-0",
@@ -1612,7 +1568,7 @@ pub fn RouterView(
                                                                     }
                                                                 }
                                                             }
-                                                            td { class: "{gold_col_cls} nums text-sm text-muted whitespace-nowrap",
+                                                            td { class: "text-right nums text-sm text-muted whitespace-nowrap",
                                                                 if let Some(g) = route.gold {
                                                                     "{format_int(g)} g"
                                                                 } else {
@@ -2135,8 +2091,8 @@ fn RouteDetailPane(
         },
     ];
 
-    let to_name = display_item_name(&to_item.name);
-    let from_name = display_item_name(&from_item.name);
+    let to_name = display_hop_name(&to_item.name);
+    let from_name = display_hop_name(&from_item.name);
     let eff_rate_text = format_rate_pair(
         if route.out_amount > 0 {
             route.effective_rate
@@ -2308,8 +2264,8 @@ fn RouteLegCard(
         RouteLegSide::Unknown => ("step-neutral", "Step", "text-label"),
     };
     let mid = leg.market_id;
-    let f_name = display_item_name(&leg.from_name);
-    let t_name = display_item_name(&leg.to_name);
+    let f_name = display_hop_name(&leg.from_name);
+    let t_name = display_hop_name(&leg.to_name);
     let from_icon_src = match (leg.from_icon.as_deref(), client.as_ref()) {
         (Some(file), Some(api)) if !file.is_empty() => Some(api.icon_url(file)),
         _ => None,
@@ -2322,28 +2278,21 @@ fn RouteLegCard(
     rsx! {
         li { class: "{step_cls} space-y-1.5 px-3 py-2.5",
             div { class: "flex items-center justify-between gap-2",
-                div { class: "flex items-center gap-1.5 min-w-0",
+                div { class: "flex flex-wrap items-center gap-1.5 min-w-0",
                     span { class: "nums text-xs font-medium {action_cls}", "{index}" }
                     span { class: "label-sc {action_cls}", "{action_lbl}" }
-                    if let Some(src) = from_icon_src {
-                        ItemIcon {
-                            src,
-                            size: 16,
-                            lazy: false,
-                            class: "h-4 w-4".to_owned(),
+                    if leg.thin {
+                        span { class: "tag tag-warn shrink-0",
+                            Glyph { kind: GlyphKind::Warn, size: 11 }
+                            "Thin"
                         }
                     }
-                    span { class: "truncate text-sm text-value", "{f_name}" }
-                    Glyph { kind: GlyphKind::ArrowRight, size: 11, class: "text-faint shrink-0".to_owned() }
-                    if let Some(src) = to_icon_src {
-                        ItemIcon {
-                            src,
-                            size: 16,
-                            lazy: false,
-                            class: "h-4 w-4".to_owned(),
+                    if leg.stale {
+                        span { class: "tag tag-stale shrink-0",
+                            Glyph { kind: GlyphKind::Clock, size: 11 }
+                            "Stale"
                         }
                     }
-                    span { class: "truncate text-sm text-value", "{t_name}" }
                 }
                 button {
                     r#type: "button",
@@ -2355,6 +2304,15 @@ fn RouteLegCard(
                     "Chart"
                     Glyph { kind: GlyphKind::ArrowRight, size: 11 }
                 }
+            }
+
+            LegItemPair {
+                from_name: f_name.clone(),
+                from_full: leg.from_name.clone(),
+                from_icon: from_icon_src,
+                to_name: t_name,
+                to_full: leg.to_name.clone(),
+                to_icon: to_icon_src,
             }
 
             div { class: "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs",
@@ -2590,6 +2548,66 @@ mod tests {
         assert_eq!(
             sort_route_indices(&with_unexecutable, RouteSort::Gold, SortDir::Desc),
             vec![2, 3, 0, 1]
+        );
+    }
+
+    #[test]
+    fn route_path_summary_formats_hops_and_shortens_metadata_paths() {
+        let mk_leg = |from_name: &str, to_name: &str| RouteLeg {
+            market_id: 1,
+            side: RouteLegSide::Buy,
+            from: from_name.to_owned(),
+            to: to_name.to_owned(),
+            from_name: from_name.to_owned(),
+            to_name: to_name.to_owned(),
+            from_icon: None,
+            to_icon: None,
+            rate: 1.0,
+            market_best: 1.0,
+            market_worst: 1.0,
+            in_amount: 10,
+            out_amount: 10,
+            cap_units: 100.0,
+            cap_div: None,
+            turnover_div: None,
+            exceeds_cap: false,
+            thin: false,
+            coarse: false,
+            stale: false,
+            rate_kind: avarum_core::quotes::RateKind::Live,
+            hour: 0,
+            gold: None,
+        };
+        let raw_meta = "Metadata/Items/Currency/CurrencySpecialShard";
+        let route = RouteOption {
+            id: "r".to_owned(),
+            legs: vec![
+                mk_leg("Divine Orb", raw_meta),
+                mk_leg(raw_meta, "Chaos Orb"),
+            ],
+            in_amount: 10,
+            out_amount: 100,
+            continuous_out: 100.0,
+            continuous_rate: 10.0,
+            effective_rate: 10.0,
+            min_input_units: 1,
+            savings_units: None,
+            savings_pct: None,
+            savings_div: None,
+            savings_base: None,
+            bottleneck_cap_units: 100.0,
+            bottleneck_cap_div: None,
+            exceeds_cap: false,
+            thin: false,
+            coarse: false,
+            stale: false,
+            items_moved: 100,
+            gold: None,
+        };
+        let expected_mid = crate::format::short_metadata_path(raw_meta);
+        assert_eq!(
+            route_path_summary(&route),
+            format!("Divine Orb → {expected_mid} → Chaos Orb")
         );
     }
 }
