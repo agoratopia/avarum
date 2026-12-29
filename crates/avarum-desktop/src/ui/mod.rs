@@ -7,6 +7,7 @@ pub mod faustus_ratio;
 pub mod floor_verify_panel;
 pub mod glyphs;
 pub mod live_diff;
+pub mod path_chain;
 pub mod poe2_craft_inspector;
 pub mod price_check_parts;
 pub mod primitives;

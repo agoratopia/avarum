@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use avarum_core::Game;
 use avarum_core::api::BoardEventKind;
-use avarum_core::loops::{LoopLegKind, LoopRow, LoopSort, LoopsBoard};
+use avarum_core::loops::{LoopLegKind, LoopRow, LoopSort, LoopsBoard, MAX_LEGS};
 use chrono::Utc;
 use dioxus::core::Task;
 use dioxus::prelude::*;
@@ -19,26 +19,83 @@ use crate::routes::{
 };
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::live_diff::{LiveDiffTracker, figure_key, league_scope_prefix};
+use crate::ui::path_chain::{
+    LegItemPair, PathChain, display_hop_name, loop_leg_icons, loop_matches_query,
+    loop_path_sequence, loop_path_summary,
+};
 use crate::ui::primitives::{
-    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BoardSpacerRow,
-    BudgetErrorStrip, BudgetWell, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize,
-    FreshnessNote, GoldBudgetErrorStrip, GoldBudgetWell, LeagueUnavailableState, PresencePhase,
-    PriceFigure, SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir,
-    SortableColHead, Tip, WindowStat, cmp_f64, cmp_opt_f64, market_jargon_tip, next_sort_state,
+    BoardErrorState, BoardRefreshErrorBanner, BoardRowAction, BoardSearchInput, BudgetErrorStrip,
+    BudgetWell, DEFAULT_EXIT_MS, DetailPane, EmptyState, FigureSize, FreshnessNote,
+    GoldBudgetErrorStrip, GoldBudgetWell, LeagueUnavailableState, PresencePhase, PriceFigure,
+    SEARCH_DEBOUNCE_MS, SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, Tip,
+    WindowStat, cmp_f64, cmp_opt_f64, handle_board_row_keydown, market_jargon_tip, next_sort_state,
     use_budget_state, use_debounced_query, use_gold_budget_state, use_presence_value,
-    use_virtual_board,
 };
 
-fn loop_path_summary(row: &LoopRow) -> String {
-    if row.legs.is_empty() {
-        return row.id.clone();
+const LOOPS_PAGE_SIZE: usize = 120;
+
+fn effective_max_legs(board: Option<&LoopsBoard>) -> usize {
+    board
+        .and_then(|b| b.loops.iter().map(|r| r.legs.len()).max())
+        .unwrap_or(MAX_LEGS)
+        .max(MAX_LEGS)
+}
+
+fn active_leg_cap(max_legs: Option<usize>, max_cap: usize) -> Option<usize> {
+    max_legs.filter(|&cap| cap < max_cap)
+}
+
+fn loop_tier(row: &LoopRow) -> u8 {
+    if row.gold_capped_out {
+        return 2;
     }
-    let mut parts = Vec::with_capacity(row.legs.len() + 1);
-    parts.push(row.legs[0].from_name.as_str());
-    for leg in &row.legs {
-        parts.push(leg.to_name.as_str());
+    match row.profit.filter(|p| p.is_finite()) {
+        Some(p) if p > 0.0 => 0,
+        Some(_) => 1,
+        None => 2,
     }
-    parts.join(" → ")
+}
+
+fn sort_loop_indices(
+    loops: &[LoopRow],
+    mut indices: Vec<usize>,
+    col: LoopSort,
+    dir: SortDir,
+) -> Vec<usize> {
+    indices.sort_by(|&ai, &bi| {
+        let a = &loops[ai];
+        let b = &loops[bi];
+        let ta = loop_tier(a);
+        let tb = loop_tier(b);
+        let a_profit = a.profit.filter(|p| p.is_finite());
+        let b_profit = b.profit.filter(|p| p.is_finite());
+        let a_gold = a.gold.profit_per_10k_gold.filter(|g| g.is_finite());
+        let b_gold = b.gold.profit_per_10k_gold.filter(|g| g.is_finite());
+
+        ta.cmp(&tb)
+            .then_with(|| match (ta, dir, col) {
+                (0, SortDir::Desc, LoopSort::Profit) => {
+                    cmp_opt_f64(a_profit, b_profit, SortDir::Desc)
+                        .then_with(|| cmp_f64(a.instant, b.instant, SortDir::Desc))
+                }
+                (0, SortDir::Desc, LoopSort::Instant) => {
+                    cmp_f64(a.instant, b.instant, SortDir::Desc)
+                        .then_with(|| cmp_opt_f64(a_profit, b_profit, SortDir::Desc))
+                }
+                (0, SortDir::Desc, LoopSort::Gold) => cmp_opt_f64(a_gold, b_gold, SortDir::Desc)
+                    .then_with(|| cmp_opt_f64(a_profit, b_profit, SortDir::Desc))
+                    .then_with(|| cmp_f64(a.instant, b.instant, SortDir::Desc)),
+                (_, SortDir::Desc, _) => cmp_opt_f64(a_profit, b_profit, SortDir::Desc)
+                    .then_with(|| cmp_f64(a.instant, b.instant, SortDir::Desc)),
+                (_, SortDir::Asc, LoopSort::Profit) => {
+                    cmp_opt_f64(a_profit, b_profit, SortDir::Asc)
+                }
+                (_, SortDir::Asc, LoopSort::Instant) => cmp_f64(a.instant, b.instant, SortDir::Asc),
+                (_, SortDir::Asc, LoopSort::Gold) => cmp_opt_f64(a_gold, b_gold, SortDir::Asc),
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    indices
 }
 
 fn loops_figure_snapshot(board: &LoopsBoard) -> HashMap<String, String> {
@@ -96,7 +153,7 @@ pub fn LoopsView(
     let mut max_legs = use_signal(|| init_saved.option_num);
     let mut budget = use_budget_state(game, initial_budget.as_deref(), on_budget_change);
     let mut gold = use_gold_budget_state(game, initial_gold.as_deref(), on_gold_change);
-    let vboard = use_virtual_board("loops-board");
+    let mut visible_limit = use_signal(|| LOOPS_PAGE_SIZE);
     let mut selected_id = use_signal(|| init_saved.selected.clone());
     let mut manual_reload = use_signal(|| 0u64);
     let mut last_manual = use_signal(|| 0u64);
@@ -208,7 +265,7 @@ pub fn LoopsView(
                 last_scope.set(scope_now.clone());
                 diff_tracker.write().reset();
                 if scope_changed {
-                    vboard.reset();
+                    visible_limit.set(LOOPS_PAGE_SIZE);
                 }
                 if !same_league || board_state.peek().is_none() {
                     board_state.set(None);
@@ -265,10 +322,11 @@ pub fn LoopsView(
             return Arc::from([]);
         };
         let needle = search.committed_value().trim().to_ascii_lowercase();
-        let leg_cap = max_legs();
+        let leg_ceiling = effective_max_legs(Some(board));
+        let leg_cap = active_leg_cap(max_legs(), leg_ceiling);
         let cur_sort = sort();
         let cur_sort_dir = sort_dir();
-        let mut indices: Vec<usize> = board
+        let indices: Vec<usize> = board
             .loops
             .iter()
             .enumerate()
@@ -278,44 +336,16 @@ pub fn LoopsView(
                 {
                     return false;
                 }
-                if needle.is_empty() {
-                    return true;
-                }
-                loop_path_summary(row)
-                    .to_ascii_lowercase()
-                    .contains(&needle)
+                loop_matches_query(row, &needle)
             })
             .map(|(idx, _)| idx)
             .collect();
-        if cur_sort_dir == SortDir::Asc {
-            indices.sort_by(|&ai, &bi| {
-                let a = &board.loops[ai];
-                let b = &board.loops[bi];
-                let tier = |r: &LoopRow| {
-                    if r.gold_capped_out {
-                        return 2u8;
-                    }
-                    match r.profit {
-                        Some(p) if p > 0.0 => 0u8,
-                        Some(_) => 1u8,
-                        None => 2u8,
-                    }
-                };
-                tier(a)
-                    .cmp(&tier(b))
-                    .then_with(|| match cur_sort {
-                        LoopSort::Profit => cmp_opt_f64(a.profit, b.profit, SortDir::Asc),
-                        LoopSort::Instant => cmp_f64(a.instant, b.instant, SortDir::Asc),
-                        LoopSort::Gold => cmp_opt_f64(
-                            a.gold.profit_per_10k_gold,
-                            b.gold.profit_per_10k_gold,
-                            SortDir::Asc,
-                        ),
-                    })
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-        }
-        Arc::from(indices)
+        Arc::from(sort_loop_indices(
+            &board.loops,
+            indices,
+            cur_sort,
+            cur_sort_dir,
+        ))
     });
 
     let snap = board_state();
@@ -323,22 +353,21 @@ pub fn LoopsView(
         .as_ref()
         .map(|b| format_freshness(b.newest_hour, Utc::now().timestamp()));
     let needle = search.committed_value().trim().to_ascii_lowercase();
-    let leg_cap = max_legs();
+    let leg_ceiling = effective_max_legs(snap.as_deref());
+    let leg_cap = active_leg_cap(max_legs(), leg_ceiling);
+    let selected_leg_cap = leg_cap.unwrap_or(leg_ceiling);
     let cur_sort = sort();
     let cur_sort_dir = sort_dir();
     let filtered_indices = filtered_indices_memo();
 
-    let vwin = vboard.window(filtered_indices.len());
+    let visible_count = filtered_indices.len().min(visible_limit());
+    let remaining_count = filtered_indices.len().saturating_sub(visible_count);
     let first_gold_idx = snap.as_ref().and_then(|board| {
-        filtered_indices[vwin.start..vwin.end]
+        filtered_indices[..visible_count]
             .iter()
             .position(|&src_idx| board.loops[src_idx].gold_capped_out)
-            .map(|i| vwin.start + i)
     });
-    let view_key = format!(
-        "{cur_sort:?}|{cur_sort_dir:?}|{needle}|{leg_cap:?}|{}..{}",
-        vwin.start, vwin.end
-    );
+    let view_key = format!("{cur_sort:?}|{cur_sort_dir:?}|{needle}|{leg_cap:?}|0..{visible_count}");
     use_effect(use_reactive(&view_key, move |vk| {
         if *latest_view_key.peek() != vk {
             latest_view_key.set(vk.clone());
@@ -397,11 +426,11 @@ pub fn LoopsView(
                         aria_label: "Filter loops".to_owned(),
                         oninput: move |v| {
                             search.set(v);
-                            vboard.reset();
+                            visible_limit.set(LOOPS_PAGE_SIZE);
                         },
                         onclear: move |()| {
                             search.clear();
-                            vboard.reset();
+                            visible_limit.set(LOOPS_PAGE_SIZE);
                         },
                     }
 
@@ -416,14 +445,15 @@ pub fn LoopsView(
                         state: gold,
                     }
 
-                    // Max legs filter
+                    // Max legs filter aligned with MAX_LEGS (and any larger board count)
                     div { class: "flex items-center gap-2",
                         span { class: "label-sc", "Legs" }
                         div { class: "seg", role: "group", aria_label: "Maximum legs",
-                            for opt in [None, Some(2usize), Some(3), Some(4)] {
+                            for n in 2..=leg_ceiling {
                                 {
-                                    let active = max_legs() == opt;
-                                    let lbl = opt.map_or_else(|| "Any".to_owned(), |n| format!("≤{n}"));
+                                    let active = selected_leg_cap == n;
+                                    let opt = (n < leg_ceiling).then_some(n);
+                                    let lbl = format!("≤{n}");
                                     rsx! {
                                         button {
                                             r#type: "button",
@@ -431,49 +461,13 @@ pub fn LoopsView(
                                             aria_pressed: active.to_string(),
                                             onclick: move |_| {
                                                 max_legs.set(opt);
-                                                vboard.reset();
+                                                visible_limit.set(LOOPS_PAGE_SIZE);
                                             },
                                             "{lbl}"
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    div { class: "seg seg-wrap", role: "group", aria_label: "Sort loops",
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (cur_sort == LoopSort::Profit).to_string(),
-                            onclick: move |_| {
-                                sort.set(LoopSort::Profit);
-                                sort_dir.set(SortDir::Desc);
-                                vboard.reset();
-                            },
-                            "Profit"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (cur_sort == LoopSort::Instant).to_string(),
-                            onclick: move |_| {
-                                sort.set(LoopSort::Instant);
-                                sort_dir.set(SortDir::Desc);
-                                vboard.reset();
-                            },
-                            "Instant %"
-                        }
-                        button {
-                            r#type: "button",
-                            class: "seg-btn",
-                            aria_pressed: (cur_sort == LoopSort::Gold).to_string(),
-                            onclick: move |_| {
-                                sort.set(LoopSort::Gold);
-                                sort_dir.set(SortDir::Desc);
-                                vboard.reset();
-                            },
-                            "Profit / 10k Gold"
                         }
                     }
                 }
@@ -527,14 +521,14 @@ pub fn LoopsView(
                     SkeletonBoard {}
                 } else if filtered_indices.is_empty() {
                     if !needle.is_empty()
-                        || max_legs().is_some()
+                        || leg_cap.is_some()
                         || budget.applied().is_some()
                         || gold.applied().is_some()
                     {
                         EmptyState {
                             title: "No arbitrage loops match".to_owned(),
                             note: None,
-                            if !needle.is_empty() || max_legs().is_some() {
+                            if !needle.is_empty() || leg_cap.is_some() {
                                 button {
                                     r#type: "button",
                                     class: "btn-ghost",
@@ -578,10 +572,8 @@ pub fn LoopsView(
                     div {
                         class: "board-card short-vp-board board-enter refetch-dim-wrap {dim_cls} min-h-[200px] min-[1120px]:min-h-0 flex-1",
                         aria_busy: refetching_in_place().to_string(),
-                        "data-vboard": vboard.id(),
-                        onmounted: move |_| vboard.measure(),
                         table {
-                            class: "board",
+                            class: "board board-path-fluid",
                             aria_rowcount: (filtered_indices.len() + 1).to_string(),
                             thead {
                                 tr {
@@ -601,14 +593,13 @@ pub fn LoopsView(
                                             );
                                             sort.set(col);
                                             sort_dir.set(dir);
-                                            vboard.reset();
+                                            visible_limit.set(LOOPS_PAGE_SIZE);
                                         },
                                     }
                                     SortableColHead {
                                         label: "Profit / 10k Gold".to_owned(),
                                         active: cur_sort == LoopSort::Gold,
                                         sort_dir: cur_sort_dir,
-                                        detail_col: cur_sort != LoopSort::Gold,
                                         tip: market_jargon_tip("Profit / 10k Gold").map(str::to_owned),
                                         onclick: move |()| {
                                             let (col, dir) = next_sort_state(
@@ -619,7 +610,7 @@ pub fn LoopsView(
                                             );
                                             sort.set(col);
                                             sort_dir.set(dir);
-                                            vboard.reset();
+                                            visible_limit.set(LOOPS_PAGE_SIZE);
                                         },
                                     }
                                     SortableColHead {
@@ -635,67 +626,63 @@ pub fn LoopsView(
                                             );
                                             sort.set(col);
                                             sort_dir.set(dir);
-                                            vboard.reset();
+                                            visible_limit.set(LOOPS_PAGE_SIZE);
                                         },
                                     }
                                 }
                             }
                             tbody {
-                                if vwin.top_spacer_px > 0 {
-                                    BoardSpacerRow { height_px: vwin.top_spacer_px }
-                                }
                                 if let Some(board) = snap.as_ref() {
-                                    for (offset, &src_idx) in filtered_indices[vwin.start..vwin.end].iter().enumerate() {
+                                    for (row_idx, &src_idx) in filtered_indices[..visible_count].iter().enumerate() {
                                         {
                                             let row = &board.loops[src_idx];
-                                            let row_idx = vwin.start + offset;
-                                            let total_len = filtered_indices.len();
-                                        let id = row.id.clone();
-                                        let id_key = row.id.clone();
-                                        let is_open = selected_id().as_deref() == Some(id.as_str());
-                                        let path = loop_path_summary(row);
-                                        let is_muted = row.gold_capped_out || row.profit.is_none_or(|p| p <= 0.0);
-                                        let held_tint = diff_snap.tint_class(&view_key, &figure_key(&id, "held"));
-                                        let entry_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "entry"));
-                                        let instant_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "instant"));
-                                        let p10k_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "p10k"));
-                                        let profit_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "profit"));
+                                            let id = row.id.clone();
+                                            let id_key = row.id.clone();
+                                            let is_open = selected_id().as_deref() == Some(id.as_str());
+                                            let path_seq = loop_path_sequence(row, client.as_ref());
+                                            let is_muted = row.gold_capped_out || row.profit.is_none_or(|p| p <= 0.0);
+                                            let held_tint = diff_snap.tint_class(&view_key, &figure_key(&id, "held"));
+                                            let entry_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "entry"));
+                                            let instant_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "instant"));
+                                            let p10k_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "p10k"));
+                                            let profit_gen = diff_snap.gen_for(&view_key, &figure_key(&id, "profit"));
 
-                                        rsx! {
-                                            tr {
-                                                id: "loops-row-{row_idx}",
-                                                key: "{id}",
-                                                tabindex: "0",
-                                                aria_rowindex: (row_idx + 2).to_string(),
-                                                aria_current: is_open.then_some("true"),
-                                                "data-lit": is_open.to_string(),
-                                                "data-muted": is_muted.to_string(),
-                                                onclick: move |_| {
-                                                    if selected_id().as_deref() == Some(id.as_str()) {
-                                                        selected_id.set(None);
-                                                    } else {
-                                                        selected_id.set(Some(id.clone()));
-                                                    }
-                                                },
-                                                onkeydown: move |ev| match vboard.handle_row_keydown(
-                                                    &ev,
-                                                    row_idx,
-                                                    total_len,
-                                                    "loops-row",
-                                                ) {
-                                                    Some(BoardRowAction::Activate) => {
-                                                        if selected_id().as_deref() == Some(id_key.as_str()) {
+                                            rsx! {
+                                                tr {
+                                                    id: "loops-row-{row_idx}",
+                                                    key: "{id}",
+                                                    tabindex: "0",
+                                                    aria_rowindex: (row_idx + 2).to_string(),
+                                                    aria_current: is_open.then_some("true"),
+                                                    "data-lit": is_open.to_string(),
+                                                    "data-muted": is_muted.to_string(),
+                                                    onclick: move |_| {
+                                                        if selected_id().as_deref() == Some(id.as_str()) {
                                                             selected_id.set(None);
                                                         } else {
-                                                            selected_id.set(Some(id_key.clone()));
+                                                            selected_id.set(Some(id.clone()));
                                                         }
-                                                    }
-                                                    Some(BoardRowAction::Close) => selected_id.set(None),
-                                                    None => {}
-                                                },
-                                                td { class: "max-w-[380px]",
-                                                    div { class: "flex items-center gap-2 min-w-0",
-                                                        span { class: "row-primary truncate", title: "{path}", "{path}" }
+                                                    },
+                                                    onkeydown: move |ev| match handle_board_row_keydown(
+                                                        &ev,
+                                                        row_idx,
+                                                        visible_count,
+                                                        "loops-row",
+                                                    ) {
+                                                        Some(BoardRowAction::Activate) => {
+                                                            if selected_id().as_deref() == Some(id_key.as_str()) {
+                                                                selected_id.set(None);
+                                                            } else {
+                                                                selected_id.set(Some(id_key.clone()));
+                                                            }
+                                                        }
+                                                        Some(BoardRowAction::Close) => selected_id.set(None),
+                                                        None => {}
+                                                    },
+                                                td {
+                                                    PathChain {
+                                                        sequence: path_seq,
+                                                        is_loop_style: true,
                                                         span { class: "tag nums shrink-0", "{row.legs.len()} legs" }
                                                         if row.gold_capped_out {
                                                             span { class: "tag tag-warn shrink-0",
@@ -721,7 +708,7 @@ pub fn LoopsView(
                                                 td { class: "text-right",
                                                     SignedPercent { ratio: row.instant, change_gen: instant_gen, muted: is_muted }
                                                 }
-                                                td { class: if cur_sort == LoopSort::Gold { "text-right" } else { "board-detail text-right" },
+                                                td { class: "text-right",
                                                     if let Some(p10k) = row.gold.profit_per_10k_gold {
                                                         SignedFigure { value: p10k, unit: "div".to_owned(), change_gen: p10k_gen, muted: is_muted }
                                                     } else {
@@ -740,8 +727,18 @@ pub fn LoopsView(
                                     }
                                 }
                                 }
-                                if vwin.bottom_spacer_px > 0 {
-                                    BoardSpacerRow { height_px: vwin.bottom_spacer_px }
+                            }
+                        }
+                        if remaining_count > 0 {
+                            div { class: "flex items-center justify-center border-t border-line py-2.5",
+                                button {
+                                    r#type: "button",
+                                    class: "btn-ghost btn-sm",
+                                    onclick: move |_| {
+                                        let next = visible_limit.peek().saturating_add(LOOPS_PAGE_SIZE);
+                                        visible_limit.set(next);
+                                    },
+                                    "Show more ({remaining_count} remaining)"
                                 }
                             }
                         }
@@ -752,6 +749,7 @@ pub fn LoopsView(
             if let Some((row, pane_phase)) = present_row {
                 LoopDetailPane {
                     row,
+                    client: client.clone(),
                     phase: Some(pane_phase),
                     on_navigate,
                     onclose: move |()| selected_id.set(None),
@@ -764,6 +762,7 @@ pub fn LoopsView(
 #[component]
 fn LoopDetailPane(
     row: LoopRow,
+    client: Option<ApiClient>,
     #[props(default = None)] phase: Option<PresencePhase>,
     on_navigate: EventHandler<MarketNavTarget>,
     onclose: EventHandler<()>,
@@ -834,33 +833,45 @@ fn LoopDetailPane(
                             let in_qty = row.run.as_ref().and_then(|r| r.amounts.get(idx).copied());
                             let out_qty = row.run.as_ref().and_then(|r| r.amounts.get(idx + 1).copied());
                             let market_id = leg.market.as_ref().map(|m| m.id);
+                            let (from_icon_file, to_icon_file) = loop_leg_icons(leg);
+                            let from_icon = from_icon_file
+                                .and_then(|f| client.as_ref().map(|api| api.icon_url(f)));
+                            let to_icon = to_icon_file
+                                .and_then(|f| client.as_ref().map(|api| api.icon_url(f)));
+                            let from_name = display_hop_name(&leg.from_name);
+                            let to_name = display_hop_name(&leg.to_name);
 
                             rsx! {
-                                li { class: "{step_cls} flex items-center justify-between gap-2 px-3 py-2.5",
-                                    div { class: "min-w-0 space-y-0.5",
-                                        div { class: "flex items-center gap-2",
+                                li { class: "{step_cls} space-y-1.5 px-3 py-2.5",
+                                    div { class: "flex items-center justify-between gap-2",
+                                        div { class: "flex items-center gap-1.5 min-w-0",
                                             span { class: "nums text-xs font-medium {action.1}", "{idx + 1}" }
                                             span { class: "label-sc {action.1}", "{action.0}" }
-                                            span { class: "truncate text-sm text-value",
-                                                "{leg.from_name} → {leg.to_name}"
-                                            }
                                         }
-                                        if let (Some(q_in), Some(q_out)) = (in_qty, out_qty) {
-                                            div { class: "nums text-xs text-muted",
-                                                "{format_int(q_in)} → {format_int(q_out)}"
+                                        if let Some(mid) = market_id {
+                                            button {
+                                                r#type: "button",
+                                                class: "btn-ghost btn-sm shrink-0",
+                                                onclick: move |_| on_navigate.call(MarketNavTarget {
+                                                    tool: ToolId::Exchange,
+                                                    market_id: Some(mid),
+                                                }),
+                                                "Chart"
+                                                Glyph { kind: GlyphKind::ArrowRight, size: 11 }
                                             }
                                         }
                                     }
-                                    if let Some(mid) = market_id {
-                                        button {
-                                            r#type: "button",
-                                            class: "btn-ghost btn-sm shrink-0",
-                                            onclick: move |_| on_navigate.call(MarketNavTarget {
-                                                tool: ToolId::Exchange,
-                                                market_id: Some(mid),
-                                            }),
-                                            "Chart"
-                                            Glyph { kind: GlyphKind::ArrowRight, size: 11 }
+                                    LegItemPair {
+                                        from_name,
+                                        from_full: leg.from_name.clone(),
+                                        from_icon,
+                                        to_name,
+                                        to_full: leg.to_name.clone(),
+                                        to_icon,
+                                    }
+                                    if let (Some(q_in), Some(q_out)) = (in_qty, out_qty) {
+                                        div { class: "nums text-xs text-muted",
+                                            "{format_int(q_in)} → {format_int(q_out)}"
                                         }
                                     }
                                 }
@@ -933,5 +944,127 @@ fn LoopDetailPane(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use avarum_core::loops::{LegRates, LoopLeg};
+    use avarum_core::quotes::GoldCost;
+
+    use super::*;
+
+    fn mk_leg(from: &str, to: &str) -> LoopLeg {
+        LoopLeg {
+            kind: LoopLegKind::Buy,
+            from: from.to_owned(),
+            to: to.to_owned(),
+            from_name: from.to_owned(),
+            to_name: to.to_owned(),
+            market: None,
+            latest: LegRates {
+                best: 1.0,
+                worst: 1.0,
+            },
+            day: LegRates {
+                best: 1.0,
+                worst: 1.0,
+            },
+            turnover: None,
+            listed: None,
+            history: HashMap::new(),
+            at: None,
+            stack: 1,
+            count: 1,
+            listings: None,
+            receive_gold_fee: None,
+        }
+    }
+
+    fn mk_row(
+        id: &str,
+        leg_count: usize,
+        instant: f64,
+        profit: Option<f64>,
+        p10k: Option<f64>,
+        gold_capped_out: bool,
+    ) -> LoopRow {
+        let legs = (0..leg_count)
+            .map(|i| mk_leg(&format!("n{i}"), &format!("n{}", (i + 1) % leg_count)))
+            .collect();
+        LoopRow {
+            id: id.to_owned(),
+            legs,
+            instant,
+            conversion: 1.0 + instant,
+            start_worth: 1.0,
+            turnover: None,
+            listed: None,
+            entry: 1.0,
+            run: None,
+            profit,
+            gold: GoldCost {
+                gold: Some(10_000),
+                profit_per_10k_gold: p10k,
+            },
+            gold_capped_out,
+            hours: 24,
+            held: 12,
+            is_new: false,
+        }
+    }
+
+    #[test]
+    fn leg_filter_ceiling_aligns_with_max_legs_and_larger_boards() {
+        assert_eq!(effective_max_legs(None), MAX_LEGS);
+        assert_eq!(active_leg_cap(Some(MAX_LEGS), MAX_LEGS), None);
+        assert_eq!(active_leg_cap(Some(4), MAX_LEGS), Some(4));
+
+        let board = LoopsBoard {
+            newest_hour: None,
+            divine_worth: None,
+            loops: vec![mk_row("six", 6, 0.05, Some(1.0), Some(1.0), false)],
+        };
+        assert_eq!(effective_max_legs(Some(&board)), 6);
+        assert_eq!(active_leg_cap(Some(5), 6), Some(5));
+        assert_eq!(active_leg_cap(Some(6), 6), None);
+    }
+
+    #[test]
+    fn sort_loop_indices_orders_profit_instant_and_gold_bidirectionally() {
+        let rows = vec![
+            mk_row("low", 2, 0.12, Some(1.0), Some(0.5), false),
+            mk_row("high", 3, 0.04, Some(5.0), Some(0.2), false),
+            mk_row("gold", 5, 0.08, Some(2.0), Some(4.0), false),
+            mk_row("capped", 2, 0.50, Some(9.0), Some(9.0), true),
+        ];
+        let all = vec![0, 1, 2, 3];
+
+        assert_eq!(
+            sort_loop_indices(&rows, all.clone(), LoopSort::Profit, SortDir::Desc),
+            vec![1, 2, 0, 3]
+        );
+        assert_eq!(
+            sort_loop_indices(&rows, all.clone(), LoopSort::Profit, SortDir::Asc),
+            vec![0, 2, 1, 3]
+        );
+        assert_eq!(
+            sort_loop_indices(&rows, all.clone(), LoopSort::Instant, SortDir::Desc),
+            vec![0, 2, 1, 3]
+        );
+        assert_eq!(
+            sort_loop_indices(&rows, all.clone(), LoopSort::Instant, SortDir::Asc),
+            vec![1, 2, 0, 3]
+        );
+        assert_eq!(
+            sort_loop_indices(&rows, all.clone(), LoopSort::Gold, SortDir::Desc),
+            vec![2, 0, 1, 3]
+        );
+        assert_eq!(
+            sort_loop_indices(&rows, all, LoopSort::Gold, SortDir::Asc),
+            vec![1, 0, 2, 3]
+        );
     }
 }
