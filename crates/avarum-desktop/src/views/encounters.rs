@@ -109,6 +109,39 @@ impl BossSort {
     }
 }
 
+/// Returns the active boss drop-rate mode, pinning unauthenticated views to
+/// curated priors until authenticated drop submissions are available.
+#[must_use]
+pub(crate) const fn effective_boss_rate_mode(
+    authenticated: bool,
+    selected: DropRateMode,
+) -> DropRateMode {
+    if authenticated {
+        selected
+    } else {
+        DropRateMode::Priors
+    }
+}
+
+/// Returns the active boss sort column and direction, falling back from the
+/// hidden `Runs` column when unauthenticated.
+const fn effective_boss_sort(
+    authenticated: bool,
+    sort: BossSort,
+    dir: SortDir,
+) -> (BossSort, SortDir) {
+    if !authenticated && matches!(sort, BossSort::Logged) {
+        (BossSort::NetProfit, BossSort::NetProfit.default_dir())
+    } else {
+        (sort, dir)
+    }
+}
+
+/// Returns the boss table column count for empty-state `colspan`.
+const fn boss_table_colspan(authenticated: bool) -> u8 {
+    if authenticated { 8 } else { 7 }
+}
+
 /// Formats a losing-streak probability with semantic color and warning-glyph flag
 /// (`The Never Alone Rule`).
 #[must_use]
@@ -424,16 +457,19 @@ pub fn EncountersView(
     let notif_bus = try_use_context::<NotificationBus>();
     let init_saved = use_hook(|| std::rc::Rc::new(view_mem.get_board(ToolId::Encounters, game)));
 
+    let is_authenticated = client.as_ref().is_some_and(ApiClient::is_authenticated);
     let init_tab = EncountersTab::from_u8(init_saved.mode.unwrap_or(0), game);
     let mut active_tab = use_signal(move || init_tab);
-    let mut boss_sort = use_signal(|| {
-        if init_tab == EncountersTab::Bosses {
+    let (init_boss_sort, init_boss_dir) = {
+        let raw = if init_tab == EncountersTab::Bosses {
             BossSort::from_u8(init_saved.sort.unwrap_or(0))
         } else {
             BossSort::NetProfit
-        }
-    });
-    let mut boss_dir = use_signal(|| boss_sort.peek().default_dir());
+        };
+        effective_boss_sort(is_authenticated, raw, raw.default_dir())
+    };
+    let mut boss_sort = use_signal(move || init_boss_sort);
+    let mut boss_dir = use_signal(move || init_boss_dir);
     let mut boss_category = use_signal(|| Option::<EncounterCategory>::None);
     let mut rate_mode = use_signal(|| DropRateMode::Blended);
     let mut boss_search = use_signal(|| {
@@ -623,7 +659,10 @@ pub fn EncountersView(
         .and_then(|b| b.fetched_at)
         .map(|ts| format_timestamp_freshness(Some(ts), Utc::now().timestamp()));
 
-    let cur_rate_mode = rate_mode();
+    let cur_rate_mode = effective_boss_rate_mode(is_authenticated, rate_mode());
+    let (cur_boss_sort, cur_boss_dir) =
+        effective_boss_sort(is_authenticated, boss_sort(), boss_dir());
+    let boss_colspan = boss_table_colspan(is_authenticated);
     let boss_rows = board.as_ref().map_or_else(Vec::new, |b| {
         filter_and_sort_boss_rows(
             &b.bosses,
@@ -634,8 +673,8 @@ pub fn EncountersView(
             },
             cur_rate_mode,
             &boss_search(),
-            boss_sort(),
-            boss_dir(),
+            cur_boss_sort,
+            cur_boss_dir,
         )
     });
     let open_boss = if cur_tab == EncountersTab::Bosses {
@@ -840,19 +879,21 @@ pub fn EncountersView(
                                         }
                                     }
 
-                                    div { class: "seg", role: "group", aria_label: "Drop rate source",
-                                        for mode in [
-                                            DropRateMode::Blended,
-                                            DropRateMode::Priors,
-                                            DropRateMode::Logged,
-                                        ] {
-                                            button {
-                                                key: "{mode.label()}",
-                                                r#type: "button",
-                                                class: "seg-btn",
-                                                aria_pressed: (cur_rate_mode == mode).to_string(),
-                                                onclick: move |_| rate_mode.set(mode),
-                                                "{mode.label()}"
+                                    if is_authenticated {
+                                        div { class: "seg", role: "group", aria_label: "Drop rate source",
+                                            for mode in [
+                                                DropRateMode::Blended,
+                                                DropRateMode::Priors,
+                                                DropRateMode::Logged,
+                                            ] {
+                                                button {
+                                                    key: "{mode.label()}",
+                                                    r#type: "button",
+                                                    class: "seg-btn",
+                                                    aria_pressed: (cur_rate_mode == mode).to_string(),
+                                                    onclick: move |_| rate_mode.set(mode),
+                                                    "{mode.label()}"
+                                                }
                                             }
                                         }
                                     }
@@ -984,7 +1025,7 @@ pub fn EncountersView(
                         }
 
                         if cur_tab == EncountersTab::Bosses {
-                            if client.as_ref().is_some_and(ApiClient::is_authenticated)
+                            if is_authenticated
                                 && let (Some(prompt), Some(bus)) =
                                     (pending_boss_prompt.as_ref(), notif_bus)
                                 && let Some(lg) =
@@ -1069,12 +1110,12 @@ pub fn EncountersView(
                                             th { scope: "col", "Encounter" }
                                             SortableColHead {
                                                 label: "Entry".to_owned(),
-                                                active: boss_sort() == BossSort::Entry,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::Entry,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::Entry,
                                                         BossSort::Entry.default_dir(),
                                                     );
@@ -1084,12 +1125,12 @@ pub fn EncountersView(
                                             }
                                             SortableColHead {
                                                 label: "Gross EV".to_owned(),
-                                                active: boss_sort() == BossSort::GrossEv,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::GrossEv,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::GrossEv,
                                                         BossSort::GrossEv.default_dir(),
                                                     );
@@ -1099,12 +1140,12 @@ pub fn EncountersView(
                                             }
                                             SortableColHead {
                                                 label: "Net / Run".to_owned(),
-                                                active: boss_sort() == BossSort::NetProfit,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::NetProfit,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::NetProfit,
                                                         BossSort::NetProfit.default_dir(),
                                                     );
@@ -1114,12 +1155,12 @@ pub fn EncountersView(
                                             }
                                             SortableColHead {
                                                 label: "ROI".to_owned(),
-                                                active: boss_sort() == BossSort::Roi,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::Roi,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::Roi,
                                                         BossSort::Roi.default_dir(),
                                                     );
@@ -1129,12 +1170,12 @@ pub fn EncountersView(
                                             }
                                             SortableColHead {
                                                 label: "Break-Even".to_owned(),
-                                                active: boss_sort() == BossSort::Breakeven,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::Breakeven,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::Breakeven,
                                                         BossSort::Breakeven.default_dir(),
                                                     );
@@ -1144,12 +1185,12 @@ pub fn EncountersView(
                                             }
                                             SortableColHead {
                                                 label: "Loss (25r)".to_owned(),
-                                                active: boss_sort() == BossSort::Loss25,
-                                                sort_dir: boss_dir(),
+                                                active: cur_boss_sort == BossSort::Loss25,
+                                                sort_dir: cur_boss_dir,
                                                 onclick: move |()| {
                                                     let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
+                                                        cur_boss_sort,
+                                                        cur_boss_dir,
                                                         BossSort::Loss25,
                                                         BossSort::Loss25.default_dir(),
                                                     );
@@ -1157,27 +1198,29 @@ pub fn EncountersView(
                                                     boss_dir.set(d);
                                                 },
                                             }
-                                            SortableColHead {
-                                                label: "Runs".to_owned(),
-                                                active: boss_sort() == BossSort::Logged,
-                                                sort_dir: boss_dir(),
-                                                onclick: move |()| {
-                                                    let (s, d) = next_sort_state(
-                                                        boss_sort(),
-                                                        boss_dir(),
-                                                        BossSort::Logged,
-                                                        BossSort::Logged.default_dir(),
-                                                    );
-                                                    boss_sort.set(s);
-                                                    boss_dir.set(d);
-                                                },
+                                            if is_authenticated {
+                                                SortableColHead {
+                                                    label: "Runs".to_owned(),
+                                                    active: cur_boss_sort == BossSort::Logged,
+                                                    sort_dir: cur_boss_dir,
+                                                    onclick: move |()| {
+                                                        let (s, d) = next_sort_state(
+                                                            cur_boss_sort,
+                                                            cur_boss_dir,
+                                                            BossSort::Logged,
+                                                            BossSort::Logged.default_dir(),
+                                                        );
+                                                        boss_sort.set(s);
+                                                        boss_dir.set(d);
+                                                    },
+                                                }
                                             }
                                         }
                                     }
                                     tbody {
                                         if boss_rows.is_empty() {
                                             tr {
-                                                td { colspan: "8", class: "py-8 text-center text-sm text-muted",
+                                                td { colspan: "{boss_colspan}", class: "py-8 text-center text-sm text-muted",
                                                     "No matching boss encounters."
                                                 }
                                             }
@@ -1332,11 +1375,13 @@ pub fn EncountersView(
                                                                     "{loss_lbl}"
                                                                 }
                                                             }
-                                                            td { class: "nums text-right whitespace-nowrap text-xs text-muted",
-                                                                if row.logged_runs > 0 {
-                                                                    "{format_int(row.logged_runs)}"
-                                                                } else {
-                                                                    "—"
+                                                            if is_authenticated {
+                                                                td { class: "nums text-right whitespace-nowrap text-xs text-muted",
+                                                                    if row.logged_runs > 0 {
+                                                                        "{format_int(row.logged_runs)}"
+                                                                    } else {
+                                                                        "—"
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -2197,5 +2242,41 @@ mod tests {
         );
         assert_eq!(logged_only.len(), 1);
         assert!(logged_only[0].1.is_none());
+    }
+
+    #[test]
+    fn unauthenticated_boss_view_pins_priors_and_falls_back_from_logged_sort() {
+        assert_eq!(
+            effective_boss_rate_mode(false, DropRateMode::Blended),
+            DropRateMode::Priors
+        );
+        assert_eq!(
+            effective_boss_rate_mode(false, DropRateMode::Logged),
+            DropRateMode::Priors
+        );
+        assert_eq!(
+            effective_boss_rate_mode(true, DropRateMode::Blended),
+            DropRateMode::Blended
+        );
+        assert_eq!(
+            effective_boss_rate_mode(true, DropRateMode::Logged),
+            DropRateMode::Logged
+        );
+
+        assert_eq!(
+            effective_boss_sort(false, BossSort::Logged, SortDir::Asc),
+            (BossSort::NetProfit, SortDir::Desc)
+        );
+        assert_eq!(
+            effective_boss_sort(false, BossSort::Roi, SortDir::Asc),
+            (BossSort::Roi, SortDir::Asc)
+        );
+        assert_eq!(
+            effective_boss_sort(true, BossSort::Logged, SortDir::Asc),
+            (BossSort::Logged, SortDir::Asc)
+        );
+
+        assert_eq!(boss_table_colspan(false), 7);
+        assert_eq!(boss_table_colspan(true), 8);
     }
 }
