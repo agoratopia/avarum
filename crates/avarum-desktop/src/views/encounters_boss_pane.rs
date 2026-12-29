@@ -21,7 +21,9 @@ use crate::ui::price_check_parts::{format_dual_price_parts, scale_signed_dual_pr
 use crate::ui::primitives::{
     DetailPane, FieldErrorBanner, FigureSize, ItemIcon, PresencePhase, SignedFigure, WindowStat,
 };
-use crate::views::encounters::{format_loss_prob_parts, parse_entry_cost_input};
+use crate::views::encounters::{
+    effective_boss_rate_mode, format_loss_prob_parts, parse_entry_cost_input,
+};
 
 const HORIZON_OPTIONS: [u32; 4] = [10, 25, 50, 100];
 
@@ -60,6 +62,18 @@ fn format_rate_pct(rate: f64) -> String {
 
 fn can_use_boss_submissions(client: Option<&ApiClient>, league: Option<&str>) -> bool {
     client.is_some_and(ApiClient::is_authenticated) && league.is_some()
+}
+
+fn boss_net_run_label(authenticated: bool, mode: DropRateMode) -> String {
+    if authenticated {
+        format!("Net / Run ({})", mode.label())
+    } else {
+        "Net / Run".to_owned()
+    }
+}
+
+const fn boss_prior_col_label(authenticated: bool) -> &'static str {
+    if authenticated { "Prior" } else { "Rate" }
 }
 
 /// Right-hand detail pane for a selected [`BossEncounterRow`].
@@ -157,6 +171,9 @@ pub fn BossDetailPane(
         },
     ));
 
+    let is_authenticated = client.as_ref().is_some_and(ApiClient::is_authenticated);
+    let effective_rate_mode = effective_boss_rate_mode(is_authenticated, rate_mode);
+
     let cost_parsed = parse_entry_cost_input(&cost_override_input(), "Entry");
     let effective_entry_cost = if cost_user_edited() {
         cost_parsed.as_ref().copied().ok()
@@ -164,12 +181,12 @@ pub fn BossDetailPane(
         row.entry_cost
     };
     let active_metrics = if cost_user_edited() {
-        effective_entry_cost.and_then(|c| row.recompute_metrics(rate_mode, c))
+        effective_entry_cost.and_then(|c| row.recompute_metrics(effective_rate_mode, c))
     } else {
-        row.metrics_for(rate_mode)
+        row.metrics_for(effective_rate_mode)
     };
 
-    let priced_inputs = row.priced_drop_inputs(rate_mode);
+    let priced_inputs = row.priced_drop_inputs(effective_rate_mode);
     let cur_horizon = horizon();
     let horizon_loss_prob = effective_entry_cost
         .filter(|_| active_metrics.is_some())
@@ -196,7 +213,7 @@ pub fn BossDetailPane(
             format!("{n} {u}")
         },
     );
-    let stats = vec![
+    let mut stats = vec![
         WindowStat {
             label: "Entry".to_owned(),
             value: entry_stat,
@@ -209,14 +226,15 @@ pub fn BossDetailPane(
             label: "σ / Run".to_owned(),
             value: std_stat,
         },
-        WindowStat {
+    ];
+    if is_authenticated {
+        stats.push(WindowStat {
             label: "Logged".to_owned(),
             value: format_int(row.logged_runs),
-        },
-    ];
+        });
+    }
 
     let is_single = row.prompt_mode == DropPromptMode::SinglePick;
-    let is_authenticated = client.as_ref().is_some_and(ApiClient::is_authenticated);
     let exiting = phase.is_exiting();
     let can_submit =
         !exiting && can_use_boss_submissions(client.as_ref(), league.as_deref()) && !submitting();
@@ -306,7 +324,7 @@ pub fn BossDetailPane(
                 // Net EV + Variance horizon card
                 div { class: "well space-y-2.5 p-3",
                     div { class: "flex items-baseline justify-between gap-2",
-                        span { class: "label-sc", "Net / Run ({rate_mode.label()})" }
+                        span { class: "label-sc", "{boss_net_run_label(is_authenticated, effective_rate_mode)}" }
                         if let Some(m) = active_metrics {
                             {
                                 let (val, unit) = scale_signed_dual_price(
@@ -325,7 +343,7 @@ pub fn BossDetailPane(
                             }
                         } else {
                             span { class: "nums text-sm text-faint",
-                                if rate_mode == DropRateMode::Logged && row.logged_runs == 0 {
+                                if effective_rate_mode == DropRateMode::Logged && row.logged_runs == 0 {
                                     "No runs logged"
                                 } else {
                                     "—"
@@ -601,8 +619,10 @@ pub fn BossDetailPane(
                                 tr { class: "border-b border-line bg-raised text-label",
                                     th { class: "px-2.5 py-1.5 font-medium", "Drop" }
                                     th { class: "px-2 py-1.5 text-right font-medium", "Floor" }
-                                    th { class: "px-2 py-1.5 text-right font-medium", "Prior" }
-                                    th { class: "px-2 py-1.5 text-right font-medium", "Logged" }
+                                    th { class: "px-2 py-1.5 text-right font-medium", "{boss_prior_col_label(is_authenticated)}" }
+                                    if is_authenticated {
+                                        th { class: "px-2 py-1.5 text-right font-medium", "Logged" }
+                                    }
                                     th { class: "px-2.5 py-1.5 text-right font-medium", "EV" }
                                 }
                             }
@@ -621,7 +641,7 @@ pub fn BossDetailPane(
                                             },
                                         );
                                         let eff_rate = effective_drop_rate(
-                                            rate_mode,
+                                            effective_rate_mode,
                                             drop.prior_rate,
                                             row.logged_runs,
                                             drop.logged_qty,
@@ -656,7 +676,9 @@ pub fn BossDetailPane(
                                                 }
                                                 td { class: "nums px-2 py-1 text-right text-body whitespace-nowrap", "{floor_lbl}" }
                                                 td { class: "nums px-2 py-1 text-right text-muted whitespace-nowrap", "{format_rate_pct(drop.prior_rate)}" }
-                                                td { class: "nums px-2 py-1 text-right text-muted whitespace-nowrap", "{logged_cell}" }
+                                                if is_authenticated {
+                                                    td { class: "nums px-2 py-1 text-right text-muted whitespace-nowrap", "{logged_cell}" }
+                                                }
                                                 td { class: "nums px-2.5 py-1 text-right font-medium text-value whitespace-nowrap", "{ev_lbl}" }
                                             }
                                         }
@@ -778,8 +800,9 @@ pub fn BossDetailPane(
 
 #[cfg(test)]
 mod tests {
-    use super::can_use_boss_submissions;
+    use super::{boss_net_run_label, boss_prior_col_label, can_use_boss_submissions};
     use crate::api::ApiClient;
+    use avarum_core::encounters::DropRateMode;
 
     #[test]
     fn boss_submissions_stay_disabled_for_public_client() {
@@ -791,5 +814,20 @@ mod tests {
             Some("Keepers")
         ));
         assert!(!can_use_boss_submissions(Some(&public_client), None));
+    }
+
+    #[test]
+    fn boss_pane_labels_omit_logged_mode_details_when_unauthenticated() {
+        assert_eq!(boss_net_run_label(false, DropRateMode::Priors), "Net / Run");
+        assert_eq!(
+            boss_net_run_label(true, DropRateMode::Blended),
+            "Net / Run (Blended)"
+        );
+        assert_eq!(
+            boss_net_run_label(true, DropRateMode::Logged),
+            "Net / Run (Logged)"
+        );
+        assert_eq!(boss_prior_col_label(false), "Rate");
+        assert_eq!(boss_prior_col_label(true), "Prior");
     }
 }
