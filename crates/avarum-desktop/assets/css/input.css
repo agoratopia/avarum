@@ -30,6 +30,7 @@
   --color-faint: var(--text-faint);
   --color-title: var(--text-title);
   --color-label: var(--text-label);
+  --color-chip-active-text: var(--chip-active-text);
 
   --color-normal: var(--rarity-normal);
   --color-magic: var(--rarity-magic);
@@ -1642,6 +1643,125 @@
     border-color: var(--warn-edge);
     color: var(--warn);
     box-shadow: none;
+  }
+
+  /* Framed sunken artwork wells and interactive item-art picker tiles. */
+  .art-well {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    position: relative;
+    overflow: hidden;
+    border-radius: 4px;
+    border: 1px solid var(--line-strong);
+    background: var(--art-well-bg);
+    box-shadow: var(--art-well-shadow);
+  }
+
+  .art-well-unique {
+    border-color: var(--art-well-unique-edge);
+    background: var(--art-well-unique-bg);
+  }
+
+  .art-well-fallback {
+    border-style: dashed;
+    border-color: var(--art-well-fallback-edge);
+    background: var(--bg-sunken);
+  }
+
+  .art-well-badge {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 0 3px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 13px;
+    color: var(--trim-gold);
+    background-color: var(--art-well-badge-bg);
+    border-top: 1px solid var(--line-strong);
+    border-left: 1px solid var(--line-strong);
+    border-top-left-radius: 3px;
+  }
+
+  .art-tile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px 6px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--line-strong);
+    background-color: var(--bg-control);
+    color: var(--text-value);
+    text-align: left;
+    box-shadow: inset 0 1px 0 var(--specular-subtle);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .art-tile:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+    border-color: var(--hairline-control);
+  }
+
+  .art-tile:active:not(:disabled) {
+    background-color: var(--bg-sunken);
+    box-shadow: none;
+  }
+
+  .art-tile[aria-pressed="true"] {
+    background-color: var(--chip-active-fill);
+    border-color: var(--chip-active-edge);
+    color: var(--chip-active-text);
+    box-shadow: var(--chip-active-shadow);
+  }
+
+  .art-tile[aria-pressed="true"]:hover:not(:disabled) {
+    background-color: var(--chip-active-fill-hi);
+    border-color: var(--chip-active-edge-hi);
+  }
+
+  .art-tile[aria-pressed="true"]:active:not(:disabled) {
+    background-color: var(--chip-active-fill-active);
+    border-color: var(--chip-active-edge);
+    box-shadow: none;
+  }
+
+  .art-tile[aria-pressed="true"] .art-well {
+    border-color: var(--art-well-selected-edge);
+  }
+
+  .art-tile:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .art-check {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid var(--hairline-checkbox);
+    background-color: var(--bg-sunken);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .art-tile[aria-pressed="true"] .art-check,
+  .art-check-selected {
+    background-color: var(--mod-check-bg);
+    border-color: var(--mod-check-bg);
+    color: var(--mod-check-ink);
   }
 
   .pill-toggle-exclude[aria-pressed="true"]:hover:not(:disabled) {

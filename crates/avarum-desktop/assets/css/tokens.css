@@ -131,6 +131,14 @@
   --chip-active-specular: rgb(214 232 248 / 0.10);
   --seg-cap-fill: #24211e;
   --seg-cap-edge: rgb(255 248 236 / 0.16);
+  --art-well-bg: radial-gradient(circle at 50% 35%, #191613 0%, #0d0c0b 78%);
+  --art-well-unique-bg: radial-gradient(circle at 50% 30%, rgb(175 96 37 / 0.13) 0%, #0d0c0b 76%);
+  --art-well-unique-edge: rgb(175 96 37 / 0.44);
+  --art-well-fallback-edge: rgb(255 248 236 / 0.20);
+  --art-well-fallback-unique-fill: rgb(175 96 37 / 0.08);
+  --art-well-selected-edge: rgb(123 170 212 / 0.48);
+  --art-well-badge-bg: rgb(13 12 11 / 0.92);
+  --art-well-shadow: inset 0 1px 5px rgb(0 0 0 / 0.72), inset 0 1px 0 rgb(255 248 236 / 0.05);
 
   /* Text, WCAG AA & APCA verified on #0d0c0b well, #1e1b18 Glance, and hover. */
   --text-value: #ede8df; /* L 0.93 - primary values (anti-halation ceiling) */

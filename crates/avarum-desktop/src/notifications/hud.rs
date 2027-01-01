@@ -39,7 +39,8 @@ use crate::notifications::{
 };
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    DEFAULT_EXIT_MS, ItemIcon, PresenceListItem, PresencePhase, use_presence_list,
+    DEFAULT_EXIT_MS, ItemArtTile, ItemArtWell, ItemIcon, PresenceListItem, PresencePhase,
+    use_presence_list,
 };
 
 /// Returns the screen edge (`"right"`, `"left"`, or `"top"`) from which HUD cards
@@ -618,7 +619,7 @@ fn estimate_hud_height(items: &[HudNotificationItem]) -> f64 {
             {
                 let drop_rows = p.variants.first().map_or(0, |v| v.drops.len().div_ceil(2));
                 let variant_h = if p.variants.len() > 1 { 32.0 } else { 0.0 };
-                variant_h + (drop_rows as f64) * 34.0 + 44.0
+                variant_h + (drop_rows as f64) * 56.0 + 44.0
             } else {
                 0.0
             };
@@ -790,6 +791,7 @@ pub fn BossDropPickerSection(
     notification_id: u64,
     picker: HudBossDropPicker,
     disabled: bool,
+    #[props(default = false)] wide: bool,
     onaction: EventHandler<(u64, NotificationAction)>,
     ondismiss: EventHandler<u64>,
 ) -> Element {
@@ -877,7 +879,12 @@ pub fn BossDropPickerSection(
                 }
             }
 
-            div { class: "grid grid-cols-2 gap-1.5",
+            div {
+                class: if wide {
+                    "grid grid-cols-2 gap-2 sm:grid-cols-3"
+                } else {
+                    "grid grid-cols-2 gap-1.5"
+                },
                 for drop in active.drops.iter().cloned() {
                     {
                         let item_name = drop.item_name.clone();
@@ -886,27 +893,22 @@ pub fn BossDropPickerSection(
                                 .read()
                                 .iter()
                                 .any(|s| s.eq_ignore_ascii_case(&item_name));
-                        let chip_cls = if is_selected {
-                            "flex min-w-0 items-center gap-1.5 rounded-sm border border-bronze-hi bg-open px-2 py-1.5 text-left text-xs text-title transition-colors"
-                        } else {
-                            "flex min-w-0 items-center gap-1.5 rounded-sm border border-line-strong bg-control px-2 py-1.5 text-left text-xs text-value transition-colors hover:bg-hover"
-                        };
+                        let art_px: u32 = if wide { 40 } else { 36 };
                         let enc_click = active.encounter_id.clone();
                         let boss_click = active.boss_name.clone();
                         let name_click = item_name.clone();
                         let emit_click = emit_submit.clone();
                         rsx! {
-                            button {
+                            ItemArtTile {
                                 key: "{item_name}",
-                                r#type: "button",
+                                name: item_name.clone(),
+                                price_label: drop.price_label.clone(),
+                                icon_src: drop.icon_url.clone(),
+                                art_size: art_px,
+                                selected: is_selected,
+                                multi_select: !is_single,
                                 disabled,
-                                class: "{chip_cls}",
-                                aria_pressed: if is_single { None } else { Some(is_selected.to_string()) },
-                                title: "{item_name}",
-                                onclick: move |_| {
-                                    if disabled {
-                                        return;
-                                    }
+                                onclick: move |()| {
                                     if is_single {
                                         emit_click(
                                             enc_click.clone(),
@@ -925,26 +927,6 @@ pub fn BossDropPickerSection(
                                         }
                                     }
                                 },
-                                if is_selected {
-                                    span { class: "shrink-0 text-bronze-hi",
-                                        Glyph { kind: GlyphKind::Check, size: 12 }
-                                    }
-                                } else if let Some(ref src) = drop.icon_url {
-                                    ItemIcon {
-                                        src: src.clone(),
-                                        size: 16,
-                                        lazy: false,
-                                        class: "h-4 w-4 shrink-0".to_owned(),
-                                    }
-                                }
-                                span { class: "font-nums min-w-0 flex-1 truncate font-medium",
-                                    "{item_name}"
-                                }
-                                if let Some(ref price) = drop.price_label {
-                                    span { class: "nums shrink-0 text-xs text-muted",
-                                        "{price}"
-                                    }
-                                }
                             }
                         }
                     }
@@ -1090,19 +1072,28 @@ fn HudCard(
                             }
                         },
 
-                        // Primary row: severity glyph + optional item icon + title + tabular metric + dismiss
+                        // Primary row: severity glyph or boss crest + title + tabular metric + dismiss
                         div { class: "flex items-start gap-2",
-                            span {
-                                class: "mt-0.5 shrink-0 {icon_cls}",
-                                title: "{item.severity.label()}",
-                                Glyph { kind: sev_glyph, size: 14 }
-                            }
-                            if let Some(ref src) = item.icon_url {
-                                ItemIcon {
-                                    src: src.clone(),
-                                    size: 18,
+                            if item.boss_picker.is_some() {
+                                ItemArtWell {
+                                    src: item.icon_url.clone(),
+                                    size: 28,
+                                    unique: false,
                                     lazy: false,
-                                    class: "mt-0.5 h-[18px] w-[18px]".to_owned(),
+                                }
+                            } else {
+                                span {
+                                    class: "mt-0.5 shrink-0 {icon_cls}",
+                                    title: "{item.severity.label()}",
+                                    Glyph { kind: sev_glyph, size: 14 }
+                                }
+                                if let Some(ref src) = item.icon_url {
+                                    ItemIcon {
+                                        src: src.clone(),
+                                        size: 18,
+                                        lazy: false,
+                                        class: "mt-0.5 h-[18px] w-[18px]".to_owned(),
+                                    }
                                 }
                             }
                             div { class: "min-w-0 flex-1",
@@ -2448,5 +2439,51 @@ mod tests {
             Some(&center_high)
         ));
         assert!(hud_grows_upward(HudCorner::BottomRight, None));
+    }
+
+    #[test]
+    fn estimate_hud_height_accounts_for_artwork_tile_rows_in_boss_picker() {
+        let drops = (0..6)
+            .map(|i| HudBossDropOption {
+                item_name: format!("Drop {i}"),
+                price_label: Some("10div".to_owned()),
+                icon_url: None,
+            })
+            .collect();
+        let item = HudNotificationItem {
+            id: 1,
+            category: NotificationCategory::Bosses,
+            severity: NotificationSeverity::Opportunity,
+            interaction: NotificationInteraction::Interactive,
+            title: "Uber Eater · Log drop".to_owned(),
+            summary: Some("Mirage · L85 · 1m 40s".to_owned()),
+            tag: Some("Boss".to_owned()),
+            metric: None,
+            icon_url: None,
+            actions: Vec::new(),
+            boss_picker: Some(HudBossDropPicker {
+                game: Game::Poe1,
+                league: "Mirage".to_owned(),
+                instance_key: Some("inst-1".to_owned()),
+                prompt_dedupe_key: None,
+                prompt_gen: 1,
+                area_level: Some(85),
+                duration_secs: Some(100),
+                variants: vec![HudBossPickerVariant {
+                    encounter_id: "poe1-uber-eater".to_owned(),
+                    boss_name: "Uber Eater".to_owned(),
+                    prompt_mode: DropPromptMode::MultiToggle,
+                    drops,
+                }],
+            }),
+            ttl: Some(Duration::ZERO),
+            dedupe_key: None,
+        };
+        let height = estimate_hud_height(&[item]);
+        // 68 base + 3 rows * 56 + 44 footer + 12 pad = 292
+        assert!(
+            height >= 290.0,
+            "expected multi-row artwork boss picker height >= 290, got {height}"
+        );
     }
 }

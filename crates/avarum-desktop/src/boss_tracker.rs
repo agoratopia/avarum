@@ -19,6 +19,7 @@ use avarum_core::encounters::{
     BossZoneDetection, CreateDropSubmissionRequest, DropSubmissionItem, EncountersBoard,
     detect_boss_zone,
 };
+use avarum_core::price_check::PriceIndexLookup;
 use avarum_core::{Game, Realm};
 use chrono::Utc;
 use dioxus::prelude::*;
@@ -576,6 +577,7 @@ pub fn build_boss_prompt_notification(
     prompt: &PendingBossPrompt,
     league: &str,
     board: Option<&EncountersBoard>,
+    price_index: Option<&PriceIndexLookup>,
     include_prices: bool,
 ) -> Option<NotificationRequest> {
     let board = board?;
@@ -585,8 +587,18 @@ pub fn build_boss_prompt_notification(
     }
 
     let mut variants = Vec::with_capacity(encounter_ids.len());
+    let mut primary_boss_icon: Option<String> = None;
     for enc_id in encounter_ids {
         if let Some(row) = board.bosses.iter().find(|r| r.id == enc_id) {
+            if variants.is_empty() {
+                primary_boss_icon = row.entry_items.iter().find_map(|e| {
+                    e.icon_file
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| price_index.and_then(|idx| idx.lookup_icon_by_name(&e.name)))
+                        .map(str::to_owned)
+                });
+            }
             let base_unit = &board.base_unit;
             let div_rate = board.divine_rate;
             let drops = row
@@ -599,10 +611,16 @@ pub fn build_boss_prompt_notification(
                             format!("{amt}{unit}")
                         })
                     });
+                    let icon_file = d
+                        .icon_file
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| price_index.and_then(|idx| idx.lookup_icon_by_name(&d.name)))
+                        .map(str::to_owned);
                     BossDropOption {
                         item_name: d.name.clone(),
                         price_label,
-                        icon_file: d.icon_file.clone(),
+                        icon_file,
                     }
                 })
                 .collect();
@@ -637,19 +655,21 @@ pub fn build_boss_prompt_notification(
         variants,
     };
 
-    Some(
-        NotificationRequest::interactive(
-            NotificationCategory::Bosses,
-            NotificationSeverity::Opportunity,
-            title,
-        )
-        .with_tag("Boss")
-        .with_summary(summary)
-        .with_boss_picker(picker)
-        .with_ttl(Duration::ZERO)
-        .with_dedupe(prompt.prompt_dedupe_key.clone(), Duration::ZERO)
-        .ephemeral(),
+    let mut req = NotificationRequest::interactive(
+        NotificationCategory::Bosses,
+        NotificationSeverity::Opportunity,
+        title,
     )
+    .with_tag("Boss")
+    .with_summary(summary)
+    .with_boss_picker(picker)
+    .with_ttl(Duration::ZERO)
+    .with_dedupe(prompt.prompt_dedupe_key.clone(), Duration::ZERO)
+    .ephemeral();
+    if let Some(icon) = primary_boss_icon {
+        req = req.with_icon(icon);
+    }
+    Some(req)
 }
 
 /// Shared reactive handle provided via Dioxus context so `EncountersView` can surface
@@ -779,6 +799,7 @@ pub fn use_boss_tracker(
     shutdown_tx: watch::Sender<bool>,
 ) -> BossTrackerHandle {
     let notif_bus = *notif_bus;
+    let sessions_ctx = use_signal(try_use_context::<crate::sessions::SessionsHandle>);
     let mut api_sig = use_signal(|| api_client.clone());
     if *api_sig.peek() != api_client {
         api_sig.set(api_client);
@@ -999,6 +1020,13 @@ pub fn use_boss_tracker(
                                         p.prompt_dedupe_key == prompt.prompt_dedupe_key
                                             && p.prompt_gen == prompt.prompt_gen
                                     });
+                                let cached_price_index =
+                                    sessions_ctx.peek().as_ref().and_then(|s| {
+                                        s.price_index.peek().clone().filter(|c| {
+                                            let r = c.response();
+                                            r.game == prompt.game && r.league == league
+                                        })
+                                    });
                                 if still_enabled
                                     && !in_combat
                                     && still_latest
@@ -1006,6 +1034,9 @@ pub fn use_boss_tracker(
                                         &prompt,
                                         &league,
                                         board.as_ref(),
+                                        cached_price_index
+                                            .as_ref()
+                                            .map(crate::sessions::CachedPriceIndex::lookup),
                                         include_prices,
                                     )
                                 {
@@ -1478,8 +1509,8 @@ mod tests {
     fn shaper_realm_prompt_includes_both_shaper_and_uber_elder_variants() {
         let prompt = sample_shaper_prompt();
         let board = sample_shaper_board();
-        let req =
-            build_boss_prompt_notification(&prompt, "Keepers", Some(&board), true).expect("prompt");
+        let req = build_boss_prompt_notification(&prompt, "Keepers", Some(&board), None, true)
+            .expect("prompt");
         let picker = req.boss_picker.expect("picker");
         assert_eq!(picker.variants.len(), 2);
         assert_eq!(picker.variants[0].encounter_id, "poe1-shaper");
@@ -1502,8 +1533,9 @@ mod tests {
     fn boss_prompt_notification_without_prices_keeps_drops_and_clears_price_labels() {
         let prompt = sample_shaper_prompt();
         let board = sample_shaper_board();
-        let no_prices = build_boss_prompt_notification(&prompt, "OtherLeague", Some(&board), false)
-            .expect("cross-league prompt still renders without prices");
+        let no_prices =
+            build_boss_prompt_notification(&prompt, "OtherLeague", Some(&board), None, false)
+                .expect("cross-league prompt still renders without prices");
         let no_prices_picker = no_prices.boss_picker.expect("picker");
         assert_eq!(no_prices_picker.variants.len(), 2);
         assert_eq!(no_prices_picker.variants[0].drops[0].item_name, "Dying Sun");
@@ -1514,7 +1546,59 @@ mod tests {
     #[test]
     fn boss_prompt_notification_returns_none_without_board() {
         let prompt = sample_shaper_prompt();
-        assert!(build_boss_prompt_notification(&prompt, "Keepers", None, true).is_none());
+        assert!(build_boss_prompt_notification(&prompt, "Keepers", None, None, true).is_none());
+    }
+
+    #[test]
+    fn boss_prompt_notification_falls_back_to_price_index_for_missing_drop_icons() {
+        use avarum_core::price_check::{
+            PriceIndexEntry, PriceIndexResponse, unique_base_lookup_key,
+        };
+        let prompt = sample_shaper_prompt();
+        let mut board = sample_shaper_board();
+        board.bosses[0].drops[0].icon_file = None;
+        let idx = PriceIndexLookup::from_response(PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Keepers".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![PriceIndexEntry {
+                lookup_key: unique_base_lookup_key("Dying Sun", "Ruby Flask", 0, false),
+                display_name: "Dying Sun".to_owned(),
+                base_type: Some("Ruby Flask".to_owned()),
+                variant: None,
+                category: "UniqueFlask".to_owned(),
+                links: None,
+                corrupted: false,
+                gem_level: None,
+                gem_quality: None,
+                item_level: None,
+                icon_file: Some("dying_sun.png".to_owned()),
+                base_value: Some(450.0),
+                divine_value: Some(3.0),
+                exchange_buy: None,
+                exchange_sell: None,
+                listings: Some(80),
+                volume_24h: None,
+                change_24h: None,
+                sparkline_48h: Vec::new(),
+                market_id: None,
+                stale: false,
+                profit_hooks: Vec::new(),
+            }],
+        });
+
+        let req =
+            build_boss_prompt_notification(&prompt, "Keepers", Some(&board), Some(&idx), true)
+                .expect("prompt");
+        let picker = req.boss_picker.expect("picker");
+        assert_eq!(
+            picker.variants[0].drops[0].icon_file.as_deref(),
+            Some("dying_sun.png")
+        );
     }
 
     #[test]

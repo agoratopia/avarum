@@ -764,6 +764,118 @@ impl PriceIndexLookup {
             .filter_map(|&idx| self.response.entries.get(idx))
             .collect()
     }
+
+    /// Resolves a cached `icon_file` for a named item (unique, Forbidden jewel,
+    /// currency, fragment, or invitation) without falling back to generic base types.
+    pub fn lookup_icon_by_name(&self, name: &str) -> Option<&str> {
+        let norm = normalize_lookup_name(name);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Some(indices) = self.unique_variants_by_name.get(&norm) {
+            let best = indices
+                .iter()
+                .filter_map(|&idx| self.response.entries.get(idx))
+                .filter(|e| e.icon_file.as_deref().is_some_and(|s| !s.is_empty()))
+                .max_by_key(|e| {
+                    (
+                        u8::from(e.variant.is_none()),
+                        u8::from(!e.corrupted),
+                        e.listings.unwrap_or(0),
+                    )
+                });
+            if let Some(file) = best.and_then(|e| e.icon_file.as_deref()) {
+                return Some(file);
+            }
+        }
+        if let Some(indices) = self.forbidden_jewels.get(&norm)
+            && let Some(file) = indices
+                .iter()
+                .filter_map(|&idx| self.response.entries.get(idx))
+                .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        {
+            return Some(file);
+        }
+        let named_key = named_lookup_key(name);
+        if let Some(indices) = self.by_key.get(&named_key)
+            && let Some(file) = indices
+                .iter()
+                .filter_map(|&idx| self.response.entries.get(idx))
+                .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        {
+            return Some(file);
+        }
+        None
+    }
+
+    /// Resolves a generic base-item `icon_file` for `base_type` (e.g. `"Heavy Belt"`,
+    /// `"Large Cluster Jewel"`), used as a pre-selection header graphic before an
+    /// unidentified unique is picked.
+    pub fn base_type_icon(&self, base_type: &str) -> Option<&str> {
+        let norm = normalize_lookup_name(base_type);
+        if norm.is_empty() {
+            return None;
+        }
+        let best_from_rows = |rows: &[(u8, usize)]| {
+            rows.iter()
+                .filter_map(|&(ilvl, idx)| {
+                    let entry = self.response.entries.get(idx)?;
+                    entry
+                        .icon_file
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .map(|file| (ilvl_bucket_rank(ilvl, entry, idx), file))
+                })
+                .max_by_key(|(rank, _)| *rank)
+                .map(|(_, file)| file)
+        };
+        if let Some(rows) = self.bases_by_key.get(&(norm.clone(), None))
+            && let Some(file) = best_from_rows(rows)
+        {
+            return Some(file);
+        }
+        if let Some((_, file)) = self
+            .bases_by_key
+            .iter()
+            .filter(|((base, inf), _)| *base == norm && inf.is_some())
+            .flat_map(|(_, rows)| rows.iter())
+            .filter_map(|&(ilvl, idx)| {
+                let entry = self.response.entries.get(idx)?;
+                entry
+                    .icon_file
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|file| (ilvl_bucket_rank(ilvl, entry, idx), file))
+            })
+            .max_by_key(|(rank, _)| *rank)
+        {
+            return Some(file);
+        }
+        if let Some((_, file)) = self
+            .clusters_by_key
+            .iter()
+            .filter(|((base, _, _), _)| *base == norm)
+            .flat_map(|(_, rows)| rows.iter())
+            .filter_map(|&(ilvl, idx)| {
+                let entry = self.response.entries.get(idx)?;
+                entry
+                    .icon_file
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|file| (ilvl_bucket_rank(ilvl, entry, idx), file))
+            })
+            .max_by_key(|(rank, _)| *rank)
+        {
+            return Some(file);
+        }
+        let named_key = named_lookup_key(base_type);
+        self.by_key.get(&named_key).and_then(|indices| {
+            indices
+                .iter()
+                .filter_map(|&idx| self.response.entries.get(idx))
+                .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        })
+    }
 }
 
 trait PriceIndexAccess {
@@ -4112,5 +4224,150 @@ Item Level: 82
         .unwrap();
         assert_eq!(indexed.lookup(&magic_exceptional), None);
         assert_eq!(lookup_parsed_item(&index, &magic_exceptional), None);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn icon_lookup_helpers_resolve_unique_forbidden_named_and_base_type_icons() {
+        let mk = |lookup_key: String,
+                  display_name: &str,
+                  base_type: Option<&str>,
+                  variant: Option<&str>,
+                  category: &str,
+                  corrupted: bool,
+                  listings: i64,
+                  icon_file: &str| PriceIndexEntry {
+            lookup_key,
+            display_name: display_name.to_owned(),
+            base_type: base_type.map(str::to_owned),
+            variant: variant.map(str::to_owned),
+            category: category.to_owned(),
+            links: None,
+            corrupted,
+            gem_level: None,
+            gem_quality: None,
+            item_level: Some(85),
+            icon_file: Some(icon_file.to_owned()),
+            base_value: Some(100.0),
+            divine_value: None,
+            exchange_buy: None,
+            exchange_sell: None,
+            listings: Some(listings),
+            volume_24h: None,
+            change_24h: None,
+            sparkline_48h: Vec::new(),
+            market_id: None,
+            stale: false,
+            profit_hooks: Vec::new(),
+        };
+
+        let entries = vec![
+            mk(
+                unique_base_lookup_key("Mageblood", "Heavy Belt", 0, true),
+                "Mageblood",
+                Some("Heavy Belt"),
+                Some("4 Flasks"),
+                "UniqueAccessory",
+                true,
+                15,
+                "mageblood_corr.png",
+            ),
+            mk(
+                unique_base_lookup_key("Mageblood", "Heavy Belt", 0, false),
+                "Mageblood",
+                Some("Heavy Belt"),
+                None,
+                "UniqueAccessory",
+                false,
+                400,
+                "mageblood.png",
+            ),
+            mk(
+                "forbidden:nine lives".to_owned(),
+                "Nine Lives",
+                Some("Forbidden Flesh"),
+                None,
+                "ForbiddenJewel",
+                false,
+                12,
+                "forbidden_flesh.png",
+            ),
+            mk(
+                named_lookup_key("Screaming Invitation"),
+                "Screaming Invitation",
+                None,
+                None,
+                "Fragment",
+                false,
+                90,
+                "screaming.png",
+            ),
+            mk(
+                base_type_lookup_key("Heavy Belt", 85, None),
+                "Heavy Belt",
+                Some("Heavy Belt"),
+                None,
+                "BaseType",
+                false,
+                50,
+                "heavy_belt_base.png",
+            ),
+            mk(
+                base_type_lookup_key("Opal Ring", 86, Some("Elder")),
+                "Opal Ring",
+                Some("Opal Ring"),
+                Some("Elder"),
+                "BaseType",
+                false,
+                25,
+                "opal_ring_base.png",
+            ),
+            mk(
+                "cluster:large cluster jewel:bow damage:8:84".to_owned(),
+                "Large Cluster Jewel",
+                Some("Large Cluster Jewel"),
+                None,
+                "ClusterJewel",
+                false,
+                30,
+                "large_cluster_base.png",
+            ),
+        ];
+        let lookup = PriceIndexLookup::from_response(PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: Some(1_734_500_000),
+            ninja_updated_at: Some(1_734_500_000),
+            entries,
+        });
+
+        assert_eq!(
+            lookup.lookup_icon_by_name("Mageblood"),
+            Some("mageblood.png")
+        );
+        assert_eq!(
+            lookup.lookup_icon_by_name("Forbidden Flesh"),
+            Some("forbidden_flesh.png")
+        );
+        assert_eq!(
+            lookup.lookup_icon_by_name("Screaming Invitation"),
+            Some("screaming.png")
+        );
+        assert_eq!(lookup.lookup_icon_by_name("Heavy Belt"), None);
+        assert_eq!(
+            lookup.base_type_icon("Heavy Belt"),
+            Some("heavy_belt_base.png")
+        );
+        assert_eq!(
+            lookup.base_type_icon("Opal Ring"),
+            Some("opal_ring_base.png")
+        );
+        assert_eq!(
+            lookup.base_type_icon("Large Cluster Jewel"),
+            Some("large_cluster_base.png")
+        );
     }
 }

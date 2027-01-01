@@ -5869,13 +5869,29 @@ fn OverlayBody(
     let resolved_unique_name = cur_filters.selected_unique_name.clone();
     let awaiting_unid_pick =
         is_unid_unique && unid_candidates.len() > 1 && resolved_unique_name.is_none();
-    let resolved_icon = matched.and_then(|m| m.icon_file.clone()).or_else(|| {
-        resolved_unique_name.as_deref().and_then(|uname| {
-            unid_candidates
-                .iter()
-                .find(|c| c.name.eq_ignore_ascii_case(uname))
-                .and_then(|c| c.icon_file.clone())
-        })
+    let resolved_icon = matched
+        .and_then(|m| m.icon_file.as_deref().filter(|s| !s.is_empty()))
+        .map(str::to_owned)
+        .or_else(|| {
+            resolved_unique_name.as_deref().and_then(|uname| {
+                unid_candidates
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(uname))
+                    .and_then(|c| c.icon_file.as_deref().filter(|s| !s.is_empty()))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        req.price_index
+                            .as_deref()
+                            .and_then(|idx| idx.lookup_icon_by_name(uname).map(str::to_owned))
+                    })
+            })
+        });
+    let header_icon = resolved_icon.clone().or_else(|| {
+        (is_unid_unique && resolved_unique_name.is_none()).then(|| {
+            req.price_index
+                .as_deref()
+                .and_then(|idx| idx.base_type_icon(&req.item.base_type).map(str::to_owned))
+        })?
     });
     let searched_f_snap = searched_filters();
     let saved_base_snap = saved_base_filters();
@@ -6597,9 +6613,10 @@ fn OverlayBody(
             },
             RarityHeader {
                 item: req.item.clone(),
-                icon_file: resolved_icon,
+                icon_file: header_icon,
                 client: req.api_client.clone(),
                 resolved_unique_name: resolved_unique_name.clone(),
+                unidentified_preselect: awaiting_unid_pick,
                 compact: compact_ui,
                 narrow: narrow_ui,
                 is_page_heading: true,
@@ -7085,6 +7102,8 @@ fn OverlayBody(
                             assessment,
                             base_unit: base_unit.clone(),
                             divine_in_base: divine_rate,
+                            client: req.api_client.clone(),
+                            fallback_icon_file: resolved_icon.clone(),
                             compact: compact_ui,
                         }
                     }
