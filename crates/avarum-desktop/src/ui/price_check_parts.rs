@@ -31,8 +31,8 @@ use crate::routes::{MarketNavTarget, Poe2CorruptionPrefill, ToolId};
 use crate::trade_client::{TradeClient, TradeSearchResult};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    DEFAULT_EXIT_MS, FigureSize, ItemIcon, PriceFigure, SignedFigure, SignedPercent,
-    focus_dom_field, is_activation_key, next_modal_uid, use_presence,
+    DEFAULT_EXIT_MS, FigureSize, ItemArtTile, ItemArtWell, PriceFigure, SignedFigure,
+    SignedPercent, focus_dom_field, is_activation_key, next_modal_uid, use_presence,
 };
 
 /// Maps a [`ParsedItem`] rarity (and corrupted state) to a `data-rarity` CSS slug.
@@ -683,6 +683,7 @@ pub fn RarityHeader(
     icon_file: Option<String>,
     client: Option<ApiClient>,
     #[props(default = None)] resolved_unique_name: Option<String>,
+    #[props(default = false)] unidentified_preselect: bool,
     #[props(default = false)] compact: bool,
     #[props(default = false)] narrow: bool,
     #[props(default = false)] sheet_top: bool,
@@ -692,9 +693,13 @@ pub fn RarityHeader(
 ) -> Element {
     let rarity_attr = rarity_slug(&item);
     let name_cls = rarity_text_class(item.rarity);
+    let is_unique = item.rarity == ItemRarity::Unique;
+    let is_unid_unique = is_unique && item.has_flag(ItemFlag::Unidentified);
     let icon_src = icon_file
         .as_deref()
+        .filter(|f| !f.is_empty())
         .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
+    let show_art_well = icon_src.is_some() || is_unid_unique;
     let display_title = resolved_unique_name
         .as_deref()
         .map(str::trim)
@@ -713,22 +718,14 @@ pub fn RarityHeader(
     } else {
         "font-nums text-base font-semibold leading-6 tracking-[0.005em] truncate"
     };
-    let (icon_box_cls, icon_px) = if narrow {
-        (
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-0.5",
-            28,
-        )
+    let art_px: u32 = if narrow {
+        34
     } else if compact {
-        (
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-1",
-            28,
-        )
+        40
     } else {
-        (
-            "flex h-11 w-11 shrink-0 items-center justify-center rounded-well border border-line-strong bg-sunken p-1",
-            36,
-        )
+        44
     };
+    let preselect_badge = (unidentified_preselect && is_unid_unique).then(|| "?".to_owned());
     let base_cls = if compact {
         "nums truncate text-xs text-muted"
     } else {
@@ -751,15 +748,13 @@ pub fn RarityHeader(
             "data-rarity": "{rarity_attr}",
             div { class: "{row_align}",
                 div { class: "flex min-w-0 items-center gap-2.5",
-                    if let Some(src) = icon_src {
-                        div { class: "{icon_box_cls}",
-                            ItemIcon {
-                                src,
-                                size: icon_px,
-                                lazy: false,
-                                keep_space: true,
-                                class: "h-full w-full".to_owned(),
-                            }
+                    if show_art_well {
+                        ItemArtWell {
+                            src: icon_src,
+                            size: art_px,
+                            unique: is_unique,
+                            lazy: false,
+                            badge: preselect_badge,
                         }
                     }
                     div { class: "min-w-0",
@@ -1683,7 +1678,7 @@ pub fn UnidUniquePickerStrip(
                 span { class: "nums truncate text-xs text-faint", "{candidates.len()} on {cur_base}" }
             }
             div {
-                class: "flex flex-wrap gap-1.5",
+                class: "grid grid-cols-2 gap-1.5",
                 role: "group",
                 aria_label: "Unidentified unique candidates",
                 for cand in candidates.iter().take(visible_len) {
@@ -1695,6 +1690,7 @@ pub fn UnidUniquePickerStrip(
                         let icon_src = cand
                             .icon_file
                             .as_deref()
+                            .filter(|f| !f.is_empty())
                             .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
                         let price_lbl = cand
                             .identified_max_value
@@ -1707,49 +1703,40 @@ pub fn UnidUniquePickerStrip(
                             (None, false) => cand.name.clone(),
                         };
                         rsx! {
-                            button {
+                            ItemArtTile {
                                 key: "{cand.name}",
-                                r#type: "button",
-                                class: "pill-toggle nums gap-1.5 max-w-full",
-                                aria_pressed: is_selected.to_string(),
-                                title: "{btn_tip}",
-                                onclick: move |_| on_select.call(name_for_click.clone()),
-                                if let Some(src) = icon_src {
-                                    ItemIcon {
-                                        src,
-                                        size: 16,
-                                        lazy: false,
-                                        class: "h-4 w-4".to_owned(),
-                                    }
-                                }
-                                span { class: "truncate", "{cand.name}" }
-                                if let Some(price) = price_lbl {
-                                    span {
-                                        class: if is_selected {
-                                            "shrink-0 text-xs text-value/80"
-                                        } else {
-                                            "shrink-0 text-xs text-faint"
-                                        },
-                                        "{price}"
-                                    }
-                                }
+                                name: cand.name.clone(),
+                                price_label: price_lbl,
+                                empty_price_dash: true,
+                                icon_src,
+                                art_size: 40,
+                                selected: is_selected,
+                                multi_select: false,
+                                toggleable: true,
+                                semibold_title: true,
+                                title: Some(btn_tip),
+                                onclick: move |()| on_select.call(name_for_click.clone()),
                             }
                         }
                     }
                 }
-                if hidden_count > 0 {
-                    button {
-                        r#type: "button",
-                        class: "pill-toggle nums text-faint",
-                        onclick: move |_| expanded.set(true),
-                        "+{hidden_count} more"
-                    }
-                } else if expanded() && candidates.len() > INITIAL_VISIBLE {
-                    button {
-                        r#type: "button",
-                        class: "pill-toggle text-faint",
-                        onclick: move |_| expanded.set(false),
-                        "Fewer"
+            }
+            if hidden_count > 0 || (expanded() && candidates.len() > INITIAL_VISIBLE) {
+                div { class: "flex justify-end",
+                    if hidden_count > 0 {
+                        button {
+                            r#type: "button",
+                            class: "pill-toggle nums text-faint",
+                            onclick: move |_| expanded.set(true),
+                            "+{hidden_count} more"
+                        }
+                    } else {
+                        button {
+                            r#type: "button",
+                            class: "pill-toggle text-faint",
+                            onclick: move |_| expanded.set(false),
+                            "Fewer"
+                        }
                     }
                 }
             }
@@ -1775,6 +1762,8 @@ pub fn UnidIdWorthStrip(
     assessment: UnidIdAssessment,
     base_unit: String,
     #[props(default = None)] divine_in_base: Option<f64>,
+    #[props(default = None)] client: Option<ApiClient>,
+    #[props(default = None)] fallback_icon_file: Option<String>,
     #[props(default = false)] compact: bool,
 ) -> Element {
     let mut expanded = use_signal(|| false);
@@ -1969,15 +1958,33 @@ pub fn UnidIdWorthStrip(
                                             } else {
                                                 rsx! { span { class: "nums text-xs text-faint", "—" } }
                                             };
+                                            let row_icon_src = row
+                                                .icon_file
+                                                .as_deref()
+                                                .filter(|f| !f.is_empty())
+                                                .or_else(|| {
+                                                    fallback_icon_file
+                                                        .as_deref()
+                                                        .filter(|f| !f.is_empty())
+                                                })
+                                                .and_then(|f| {
+                                                    client.as_ref().map(|c| c.icon_url(f))
+                                                });
                                             rsx! {
                                                 div {
                                                     key: "{row.label}",
                                                     class: if compact {
-                                                        "flex items-center justify-between gap-2 px-2.5 py-1"
+                                                        "flex items-center justify-between gap-2 px-2.5 py-1.5"
                                                     } else {
                                                         "flex items-center justify-between gap-3 px-3 py-1.5"
                                                     },
-                                                    div { class: "flex min-w-0 items-center gap-1.5",
+                                                    div { class: "flex min-w-0 items-center gap-2",
+                                                        ItemArtWell {
+                                                            src: row_icon_src,
+                                                            size: 28,
+                                                            unique: true,
+                                                            lazy: false,
+                                                        }
                                                         span {
                                                             class: "{label_cls}",
                                                             title: "{row.label}",

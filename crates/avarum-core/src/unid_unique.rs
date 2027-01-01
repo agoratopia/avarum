@@ -211,6 +211,9 @@ impl IdVerdict {
 pub struct IdOutcomeRow {
     /// Outcome label (e.g. `"1 passive"`, `"Nine Lives"`, `"Massive Ring"`).
     pub label: String,
+    /// Cached icon filename served at `/icons/<file>` for this outcome, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_file: Option<String>,
     /// Probability weight in `0.0..=1.0`.
     pub probability: f64,
     /// Priced value in base currency (`None` if missing from `PriceIndex`, valued at `0.0`).
@@ -690,8 +693,14 @@ fn summarize_candidate_price(
         let rows = select_corrupted_entries(&all_rows, true, corrupted);
         let icon = rows
             .iter()
-            .find_map(|e| e.icon_file.clone())
-            .or_else(|| all_rows.iter().find_map(|e| e.icon_file.clone()));
+            .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| {
+                all_rows
+                    .iter()
+                    .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+            })
+            .or_else(|| idx.lookup_icon_by_name(name))
+            .map(str::to_owned);
         let mut min_v: Option<f64> = None;
         let mut max_liquid: Option<f64> = None;
         let mut max_any: Option<f64> = None;
@@ -718,8 +727,14 @@ fn summarize_candidate_price(
     let all_variants = idx.unique_variants(name);
     let variants = select_corrupted_entries(&all_variants, allow_uncorrupted_fallback, corrupted);
     let icon = direct
-        .and_then(|e| e.icon_file.clone())
-        .or_else(|| all_variants.iter().find_map(|e| e.icon_file.clone()));
+        .and_then(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        .or_else(|| {
+            all_variants
+                .iter()
+                .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        })
+        .or_else(|| idx.lookup_icon_by_name(name))
+        .map(str::to_owned);
     let norm_base = normalize_lookup_name(base_type);
 
     let mut max_v: Option<f64> = direct
@@ -768,6 +783,34 @@ fn evaluate_poe1_exact_ev(
     }
 }
 
+fn non_empty_icon(icon: Option<&str>) -> Option<String> {
+    icon.filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn outcome_icon_with_fallback(
+    entry: Option<&PriceIndexEntry>,
+    fallback: Option<&str>,
+) -> Option<String> {
+    entry
+        .and_then(|e| non_empty_icon(e.icon_file.as_deref()))
+        .or_else(|| non_empty_icon(fallback))
+}
+
+fn unique_fallback_icon(
+    price_index: &PriceIndexLookup,
+    unique_name: &str,
+    entries: &[&PriceIndexEntry],
+) -> Option<String> {
+    price_index
+        .lookup_icon_by_name(unique_name)
+        .or_else(|| {
+            entries
+                .iter()
+                .find_map(|e| e.icon_file.as_deref().filter(|s| !s.is_empty()))
+        })
+        .map(str::to_owned)
+}
+
 fn eval_voices(
     unique_name: &str,
     item: &ParsedItem,
@@ -780,6 +823,7 @@ fn eval_voices(
     }
 
     let corrupted = item.has_flag(ItemFlag::Corrupted);
+    let fallback_icon = unique_fallback_icon(price_index, unique_name, &variants);
     let mut outcomes = Vec::with_capacity(VOICES_WEIGHTS.len());
     for (passives, label, prob) in VOICES_WEIGHTS {
         let matched = variants
@@ -803,6 +847,7 @@ fn eval_voices(
         let listings = matched.and_then(|e| e.listings);
         outcomes.push(IdOutcomeRow {
             label: label.to_owned(),
+            icon_file: outcome_icon_with_fallback(matched, fallback_icon.as_deref()),
             probability: prob,
             value_base: value,
             listings,
@@ -813,6 +858,7 @@ fn eval_voices(
     build_exact_ev_assessment(unique_name, "Simulacrum", unid_price_base, outcomes, true)
 }
 
+#[allow(clippy::too_many_lines)]
 fn eval_forbidden_jewel(
     unique_name: &str,
     item: &ParsedItem,
@@ -847,7 +893,7 @@ fn eval_forbidden_jewel(
     // layout B: `display_name = "Forbidden Flame"`, `variant = "<Notable>"`
     // Forbidden jewels always drop Corrupted, while poe.ninja often stores `corrupted == false`.
     let mut by_notable: HashMap<String, (String, &PriceIndexEntry)> = HashMap::new();
-    for entry in entries {
+    for entry in &entries {
         if !corrupted && entry.corrupted {
             continue;
         }
@@ -873,6 +919,8 @@ fn eval_forbidden_jewel(
             .or_insert((notable.to_owned(), entry));
     }
 
+    let fallback_icon = unique_fallback_icon(price_index, unique_name, &entries);
+
     if ilvl >= 87 {
         let prob = 1.0 / f64::from(u8::try_from(UBER_FORBIDDEN_NOTABLES.len()).unwrap_or(7));
         let outcomes: Vec<IdOutcomeRow> = UBER_FORBIDDEN_NOTABLES
@@ -886,6 +934,7 @@ fn eval_forbidden_jewel(
                 let listings = hit.and_then(|e| e.listings);
                 IdOutcomeRow {
                     label: notable.to_owned(),
+                    icon_file: outcome_icon_with_fallback(hit, fallback_icon.as_deref()),
                     probability: prob,
                     value_base: value,
                     listings,
@@ -919,6 +968,7 @@ fn eval_forbidden_jewel(
             let value = entry.base_value.filter(|v| v.is_finite() && *v > 0.0);
             IdOutcomeRow {
                 label,
+                icon_file: outcome_icon_with_fallback(Some(entry), fallback_icon.as_deref()),
                 probability: prob,
                 value_base: value,
                 listings: entry.listings,
@@ -977,11 +1027,14 @@ fn eval_thread_of_hope(
             .find(|e| matches_ring(e))
     };
 
+    let fallback_icon = unique_fallback_icon(price_index, unique_name, &variants);
+
     if ilvl >= 87 {
         let massive = find_ring("Massive Ring")?;
         let value = massive.base_value.filter(|v| v.is_finite() && *v > 0.0);
         let outcomes = vec![IdOutcomeRow {
             label: "Massive Ring".to_owned(),
+            icon_file: outcome_icon_with_fallback(Some(massive), fallback_icon.as_deref()),
             probability: 1.0,
             value_base: value,
             listings: massive.listings,
@@ -1007,6 +1060,7 @@ fn eval_thread_of_hope(
             let listings = hit.and_then(|e| e.listings);
             IdOutcomeRow {
                 label: ring.to_owned(),
+                icon_file: outcome_icon_with_fallback(hit, fallback_icon.as_deref()),
                 probability: prob,
                 value_base: value,
                 listings,
@@ -1042,6 +1096,7 @@ fn eval_impresence(
     }
 
     let corrupted = item.has_flag(ItemFlag::Corrupted);
+    let fallback_icon = unique_fallback_icon(price_index, unique_name, &variants);
     let prob = 1.0 / f64::from(u8::try_from(IMPRESENCE_REGULAR_ELEMENTS.len()).unwrap_or(5));
     let outcomes: Vec<IdOutcomeRow> = IMPRESENCE_REGULAR_ELEMENTS
         .iter()
@@ -1063,6 +1118,7 @@ fn eval_impresence(
             let listings = hit.and_then(|e| e.listings);
             IdOutcomeRow {
                 label: elem.to_owned(),
+                icon_file: outcome_icon_with_fallback(hit, fallback_icon.as_deref()),
                 probability: prob,
                 value_base: value,
                 listings,
@@ -1127,12 +1183,14 @@ fn eval_uniform_variants(
     #[allow(clippy::cast_precision_loss)]
     let prob = 1.0 / (by_variant.len() as f64);
     let pool_label = format!("{kind_noun} ({} indexed)", by_variant.len());
+    let fallback_icon = unique_fallback_icon(price_index, unique_name, &variants);
     let outcomes: Vec<IdOutcomeRow> = by_variant
         .into_values()
         .map(|(label, entry)| {
             let value = entry.base_value.filter(|v| v.is_finite() && *v > 0.0);
             IdOutcomeRow {
                 label,
+                icon_file: outcome_icon_with_fallback(Some(entry), fallback_icon.as_deref()),
                 probability: prob,
                 value_base: value,
                 listings: entry.listings,
@@ -2493,5 +2551,97 @@ mod tests {
                 ..
             } if (expected_value_base - 500.0).abs() < 1e-6
         ));
+    }
+
+    #[test]
+    fn exact_ev_outcomes_populate_variant_and_fallback_icon_files() {
+        let mut voices_1p = make_entry(
+            unique_base_lookup_key("Voices", "Large Cluster Jewel", 0, false),
+            "Voices",
+            Some("Large Cluster Jewel"),
+            Some("1 passive"),
+            "UniqueJewel",
+            50_000.0,
+            10,
+            false,
+        );
+        voices_1p.icon_file = Some("voices_art.png".to_owned());
+        let mut voices_3p = make_entry(
+            unique_base_lookup_key("Voices", "Large Cluster Jewel", 0, false),
+            "Voices",
+            Some("Large Cluster Jewel"),
+            Some("3 passives"),
+            "UniqueJewel",
+            8_000.0,
+            25,
+            false,
+        );
+        voices_3p.icon_file = None;
+        let mut imp_fire = make_entry(
+            unique_base_lookup_key("Impresence", "Onyx Amulet", 0, false),
+            "Impresence",
+            Some("Onyx Amulet"),
+            Some("Fire"),
+            "UniqueAccessory",
+            120.0,
+            40,
+            false,
+        );
+        imp_fire.icon_file = Some("impresence_fire.png".to_owned());
+        let mut imp_cold = make_entry(
+            unique_base_lookup_key("Impresence", "Onyx Amulet", 0, false),
+            "Impresence",
+            Some("Onyx Amulet"),
+            Some("Cold"),
+            "UniqueAccessory",
+            90.0,
+            30,
+            false,
+        );
+        imp_cold.icon_file = Some("impresence_cold.png".to_owned());
+
+        let idx = PriceIndexLookup::from_response(PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![voices_1p, voices_3p, imp_fire, imp_cold],
+        });
+
+        let voices_item = parse_item_text(
+            "Item Class: Jewels\nRarity: Unique\nLarge Cluster Jewel\n--------\nItem Level: 84\n--------\nCorrupted\n--------\nUnidentified",
+        )
+        .unwrap();
+        let eval =
+            evaluate_unid_unique_id(Game::Poe1, "Voices", &voices_item, None, Some(&idx)).unwrap();
+        let UnidIdMode::ExactEv { outcomes, .. } = eval.mode else {
+            panic!("expected ExactEv");
+        };
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| o.icon_file.as_deref() == Some("voices_art.png")),
+            "unpriced/missing-icon Voices outcomes should inherit canonical unique art"
+        );
+
+        let elder_imp = parse_item_text(
+            "Item Class: Amulets\nRarity: Unique\nOnyx Amulet\n--------\nItem Level: 85\n--------\nElder Item\n--------\nUnidentified",
+        )
+        .unwrap();
+        let imp_eval =
+            evaluate_unid_unique_id(Game::Poe1, "Impresence", &elder_imp, None, Some(&idx))
+                .unwrap();
+        let UnidIdMode::ExactEv { outcomes, .. } = imp_eval.mode else {
+            panic!("expected ExactEv");
+        };
+        let fire = outcomes.iter().find(|o| o.label == "Fire").unwrap();
+        let cold = outcomes.iter().find(|o| o.label == "Cold").unwrap();
+        let chaos = outcomes.iter().find(|o| o.label == "Chaos").unwrap();
+        assert_eq!(fire.icon_file.as_deref(), Some("impresence_fire.png"));
+        assert_eq!(cold.icon_file.as_deref(), Some("impresence_cold.png"));
+        assert_eq!(chaos.icon_file.as_deref(), Some("impresence_fire.png"));
     }
 }

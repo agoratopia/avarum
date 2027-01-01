@@ -4469,20 +4469,73 @@ pub fn DetailPane(
     }
 }
 
+/// Subtle geometric diamond-relic fallback mark rendered when item artwork is
+/// absent or fails to load, preserving slot alignment without broken-image icons.
+fn item_art_fallback_svg(unique: bool) -> Element {
+    let outer_stroke = if unique {
+        "var(--trim-bronze)"
+    } else {
+        "var(--wf-stone)"
+    };
+    let dot_fill = if unique {
+        "var(--rarity-unique)"
+    } else {
+        "var(--wf-stone-muted)"
+    };
+    rsx! {
+        svg {
+            view_box: "0 0 48 48",
+            class: "h-full w-full",
+            fill: "none",
+            "aria-hidden": "true",
+            polygon {
+                points: "24,9 37,24 24,39 11,24",
+                stroke: "{outer_stroke}",
+                stroke_width: "1.6",
+                stroke_dasharray: "3 2.5",
+                fill: if unique { "var(--art-well-fallback-unique-fill)" } else { "none" },
+            }
+            polygon {
+                points: "24,16 30,24 24,32 18,24",
+                stroke: "var(--wf-stone)",
+                stroke_width: "1.4",
+                fill: "none",
+            }
+            circle {
+                cx: "24",
+                cy: "24",
+                r: "2",
+                fill: "{dot_fill}",
+            }
+        }
+    }
+}
+
 /// Shared resilient item icon `<img>` primitive with intrinsic dimensions,
 /// `decoding="async"`, configurable `loading="lazy"`, decorative `alt=""`,
-/// and graceful `onerror` fallback so broken or offline CDN images never
-/// render Chromium's broken-image placeholder.
+/// and a visible geometric fallback when loading fails or `fallback_glyph` is set.
 #[component]
 pub fn ItemIcon(
     src: String,
     size: u32,
     #[props(default = true)] lazy: bool,
     #[props(default = false)] keep_space: bool,
+    #[props(default = false)] fallback_glyph: bool,
     #[props(default = String::new())] class: String,
 ) -> Element {
     let mut failed_src = use_signal(|| Option::<String>::None);
-    if src.is_empty() || failed_src().as_deref() == Some(src.as_str()) {
+    let load_failed = !src.is_empty() && failed_src().as_deref() == Some(src.as_str());
+    if src.is_empty() || load_failed {
+        if load_failed || fallback_glyph {
+            return rsx! {
+                span {
+                    class: "inline-flex shrink-0 items-center justify-center rounded-xs border border-dashed border-line-strong bg-sunken p-0.5 {class}",
+                    style: "width:{size}px;height:{size}px;",
+                    aria_hidden: "true",
+                    {item_art_fallback_svg(false)}
+                }
+            };
+        }
         return if keep_space {
             rsx! {
                 span {
@@ -4508,6 +4561,157 @@ pub fn ItemIcon(
             loading: "{loading_attr}",
             class: "shrink-0 object-contain {class}",
             onerror: move |_| failed_src.set(Some(src_for_err.clone())),
+        }
+    }
+}
+
+/// Framed sunken well displaying 2D item artwork at visual-recognition scale
+/// (`26px` to `44px`) with a visible fallback wireframe when `src` is missing
+/// or fails to load, plus an optional corner badge (such as `?` or `x2`).
+#[component]
+pub fn ItemArtWell(
+    src: Option<String>,
+    size: u32,
+    #[props(default = true)] unique: bool,
+    #[props(default = false)] lazy: bool,
+    #[props(default = false)] stale: bool,
+    #[props(default = None)] badge: Option<String>,
+    #[props(default = String::new())] class: String,
+) -> Element {
+    let mut failed_src = use_signal(|| Option::<String>::None);
+    let active_src = src.as_deref().filter(|s| !s.is_empty());
+    let show_fallback =
+        active_src.is_none() || (active_src.is_some() && failed_src().as_deref() == active_src);
+    let pad_px = if size >= 36 { 3 } else { 2 };
+    let well_cls = if show_fallback {
+        format!("art-well art-well-fallback {class}")
+    } else if unique {
+        format!("art-well art-well-unique {class}")
+    } else {
+        format!("art-well {class}")
+    };
+    let style_attr = if stale {
+        format!("width:{size}px;height:{size}px;padding:{pad_px}px;opacity:var(--stale-opacity);")
+    } else {
+        format!("width:{size}px;height:{size}px;padding:{pad_px}px;")
+    };
+    let loading_attr = if lazy { "lazy" } else { "eager" };
+
+    rsx! {
+        span {
+            class: "{well_cls}",
+            style: "{style_attr}",
+            "data-art-fallback": show_fallback.to_string(),
+            aria_hidden: "true",
+            if let Some(url) = active_src.filter(|_| !show_fallback) {
+                {
+                    let err_url = url.to_owned();
+                    let img_px = size.saturating_sub(pad_px * 2).max(12);
+                    rsx! {
+                        img {
+                            src: "{url}",
+                            alt: "",
+                            width: "{img_px}",
+                            height: "{img_px}",
+                            decoding: "async",
+                            loading: "{loading_attr}",
+                            class: "h-full w-full object-contain",
+                            onerror: move |_| failed_src.set(Some(err_url.clone())),
+                        }
+                    }
+                }
+            } else {
+                {item_art_fallback_svg(unique)}
+            }
+            if let Some(tag) = badge.as_deref().filter(|s| !s.is_empty()) {
+                span { class: "art-well-badge nums", "{tag}" }
+            }
+        }
+    }
+}
+
+/// Shared interactive unique-item artwork tile used across the unidentified
+/// unique candidate picker, Boss Tracker HUD / pending prompt, and Encounters
+/// Log Run panel. Keeps the framed [`ItemArtWell`] unobstructed when selected.
+#[component]
+pub fn ItemArtTile(
+    name: String,
+    #[props(default = None)] price_label: Option<String>,
+    #[props(default = false)] empty_price_dash: bool,
+    #[props(default = None)] icon_src: Option<String>,
+    #[props(default = 40)] art_size: u32,
+    #[props(default = false)] selected: bool,
+    #[props(default = false)] multi_select: bool,
+    #[props(default = false)] toggleable: bool,
+    #[props(default = false)] disabled: bool,
+    #[props(default = false)] semibold_title: bool,
+    #[props(default = None)] title: Option<String>,
+    onclick: EventHandler<()>,
+) -> Element {
+    let tooltip = title.unwrap_or_else(|| name.clone());
+    let title_weight = if semibold_title {
+        "font-semibold"
+    } else {
+        "font-medium"
+    };
+    let title_cls = if selected {
+        format!("font-nums truncate text-xs {title_weight} leading-tight text-chip-active-text")
+    } else {
+        format!("font-nums truncate text-xs {title_weight} leading-tight text-value")
+    };
+    let price_cls = if selected {
+        "nums truncate text-xs leading-tight text-chip-active-text/80"
+    } else {
+        "nums truncate text-xs leading-tight text-muted"
+    };
+    let show_check_slot = multi_select || selected;
+    let check_cls = if selected && !multi_select {
+        "art-check art-check-selected"
+    } else {
+        "art-check"
+    };
+
+    rsx! {
+        button {
+            r#type: "button",
+            disabled,
+            class: "art-tile",
+            aria_pressed: if toggleable || multi_select {
+                Some(selected.to_string())
+            } else {
+                None
+            },
+            title: "{tooltip}",
+            onclick: move |_| {
+                if !disabled {
+                    onclick.call(());
+                }
+            },
+            ItemArtWell {
+                src: icon_src,
+                size: art_size,
+                unique: true,
+                lazy: false,
+            }
+            div { class: "min-w-0 flex-1",
+                div { class: "{title_cls}", "{name}" }
+                div { class: "mt-0.5 flex items-center justify-between gap-1",
+                    if let Some(ref price) = price_label {
+                        span { class: "{price_cls}", "{price}" }
+                    } else if empty_price_dash {
+                        span { class: "nums text-xs leading-tight text-faint", "—" }
+                    } else {
+                        span { class: "flex-1" }
+                    }
+                    if show_check_slot {
+                        span { class: "{check_cls}", aria_hidden: "true",
+                            if selected {
+                                Glyph { kind: GlyphKind::Check, size: 10 }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

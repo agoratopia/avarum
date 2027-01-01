@@ -16,9 +16,9 @@ use crate::notifications::{
 use crate::routes::SettingsTab;
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::primitives::{
-    DEFAULT_EXIT_MS, ItemIcon, PresencePhase, ViewportSignals, activate_modal_focus_guard,
-    capture_focus_and_focus_container, deactivate_modal_focus_guard, restore_focus_slot,
-    use_presence, use_presence_list,
+    DEFAULT_EXIT_MS, ItemArtWell, ItemIcon, PresencePhase, ViewportSignals,
+    activate_modal_focus_guard, capture_focus_and_focus_container, deactivate_modal_focus_guard,
+    restore_focus_slot, use_presence, use_presence_list,
 };
 
 const IN_APP_TTL_TICK_MS: u64 = 100;
@@ -123,17 +123,26 @@ fn InAppNotificationCard(
                         onfocusout: move |_| focused.set(false),
 
                         div { class: "flex items-start gap-2.5",
-                            span {
-                                class: "mt-0.5 shrink-0 {icon_cls}",
-                                title: "{req.severity.label()}",
-                                Glyph { kind: sev_glyph, size: 15 }
-                            }
-                            if let Some(src) = icon_src {
-                                ItemIcon {
-                                    src,
-                                    size: 18,
+                            if req.boss_picker.is_some() {
+                                ItemArtWell {
+                                    src: icon_src,
+                                    size: 28,
+                                    unique: false,
                                     lazy: false,
-                                    class: "mt-0.5 h-[18px] w-[18px]".to_owned(),
+                                }
+                            } else {
+                                span {
+                                    class: "mt-0.5 shrink-0 {icon_cls}",
+                                    title: "{req.severity.label()}",
+                                    Glyph { kind: sev_glyph, size: 15 }
+                                }
+                                if let Some(src) = icon_src {
+                                    ItemIcon {
+                                        src,
+                                        size: 18,
+                                        lazy: false,
+                                        class: "mt-0.5 h-[18px] w-[18px]".to_owned(),
+                                    }
                                 }
                             }
                             div { class: "min-w-0 flex-1",

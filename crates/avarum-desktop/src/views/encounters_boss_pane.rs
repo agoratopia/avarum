@@ -4,9 +4,10 @@
 
 use avarum_core::Game;
 use avarum_core::encounters::{
-    BossEncounterRow, CreateDropSubmissionRequest, DropPromptMode, DropRateMode,
+    BossDropRow, BossEncounterRow, CreateDropSubmissionRequest, DropPromptMode, DropRateMode,
     DropSubmissionItem, DropSubmissionRecord, effective_drop_rate, losing_streak_probability,
 };
+use avarum_core::price_check::PriceIndexLookup;
 use chrono::{DateTime, Utc};
 use dioxus::core::Task;
 use dioxus::prelude::*;
@@ -19,13 +20,15 @@ use crate::routes::{MarketNavTarget, ToolId};
 use crate::ui::glyphs::{Glyph, GlyphKind};
 use crate::ui::price_check_parts::{format_dual_price_parts, scale_signed_dual_price};
 use crate::ui::primitives::{
-    DetailPane, FieldErrorBanner, FigureSize, ItemIcon, PresencePhase, SignedFigure, WindowStat,
+    DetailPane, FieldErrorBanner, FigureSize, ItemArtTile, ItemArtWell, ItemIcon, PresencePhase,
+    SignedFigure, WindowStat,
 };
 use crate::views::encounters::{
     effective_boss_rate_mode, format_loss_prob_parts, parse_entry_cost_input,
 };
 
 const HORIZON_OPTIONS: [u32; 4] = [10, 25, 50, 100];
+const MAX_RECENT_RUN_THUMBS: usize = 3;
 
 fn format_cost_input_val(val: Option<f64>) -> String {
     match val {
@@ -76,6 +79,26 @@ const fn boss_prior_col_label(authenticated: bool) -> &'static str {
     if authenticated { "Prior" } else { "Rate" }
 }
 
+/// Resolves a boss drop's cached `icon_file`, checking the direct row field,
+/// matching encounter drops (used by Recent Runs), and finally the cached
+/// league [`PriceIndexLookup`].
+fn resolve_boss_drop_icon_file<'a>(
+    direct: Option<&'a str>,
+    item_name: &str,
+    drops: &'a [BossDropRow],
+    price_index: Option<&'a PriceIndexLookup>,
+) -> Option<&'a str> {
+    direct
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            drops
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(item_name))
+                .and_then(|d| d.icon_file.as_deref().filter(|s| !s.is_empty()))
+        })
+        .or_else(|| price_index.and_then(|idx| idx.lookup_icon_by_name(item_name)))
+}
+
 /// Right-hand detail pane for a selected [`BossEncounterRow`].
 #[allow(clippy::too_many_lines)]
 #[component]
@@ -97,6 +120,15 @@ pub fn BossDetailPane(
     let mut selected_drops = use_signal(Vec::<String>::new);
     let mut submitting = use_signal(|| false);
     let mut submit_err = use_signal(|| Option::<String>::None);
+    let sessions_ctx = try_use_context::<crate::sessions::SessionsHandle>();
+    let cached_price_index = sessions_ctx.and_then(|s| {
+        let cur = s.price_index.read().clone()?;
+        let r = cur.response();
+        (r.game == game && league.as_deref() == Some(r.league.as_str())).then_some(cur)
+    });
+    let price_index_ref = cached_price_index
+        .as_ref()
+        .map(crate::sessions::CachedPriceIndex::lookup);
 
     let mut cost_override_input = use_signal(|| format_cost_input_val(row.entry_cost));
     let mut cost_user_edited = use_signal(|| false);
@@ -504,10 +536,13 @@ pub fn BossDetailPane(
                         for drop in &row.drops {
                             {
                                 let name = drop.name.clone();
-                                let icon = drop
-                                    .icon_file
-                                    .as_deref()
-                                    .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
+                                let icon = resolve_boss_drop_icon_file(
+                                    drop.icon_file.as_deref(),
+                                    &name,
+                                    &row.drops,
+                                    price_index_ref,
+                                )
+                                .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
                                 let price_hint = drop.unit_value.map(|v| {
                                     let (n, u, _) = format_dual_price_parts(v, &base_unit, divine_rate);
                                     format!("{n}{u}")
@@ -517,21 +552,19 @@ pub fn BossDetailPane(
                                         .read()
                                         .iter()
                                         .any(|s| s.eq_ignore_ascii_case(&name));
-                                let cls = if is_sel {
-                                    "flex min-w-0 items-center gap-1.5 rounded-sm border border-bronze-hi bg-open px-2 py-1.5 text-left text-xs text-title"
-                                } else {
-                                    "flex min-w-0 items-center gap-1.5 rounded-sm border border-line-strong bg-control px-2 py-1.5 text-left text-xs text-value hover:bg-hover disabled:opacity-50"
-                                };
                                 let mut submit_one = submit_drops.clone();
                                 let click_name = name.clone();
                                 rsx! {
-                                    button {
+                                    ItemArtTile {
                                         key: "{name}",
-                                        r#type: "button",
+                                        name: name.clone(),
+                                        price_label: price_hint,
+                                        icon_src: icon,
+                                        art_size: 40,
+                                        selected: is_sel,
+                                        multi_select: !is_single,
                                         disabled: !can_submit,
-                                        class: "{cls}",
-                                        aria_pressed: if is_single { None } else { Some(is_sel.to_string()) },
-                                        onclick: move |_| {
+                                        onclick: move |()| {
                                             if is_single {
                                                 submit_one(vec![click_name.clone()]);
                                             } else {
@@ -546,17 +579,6 @@ pub fn BossDetailPane(
                                                 }
                                             }
                                         },
-                                        if is_sel {
-                                            span { class: "shrink-0 text-bronze-hi",
-                                                Glyph { kind: GlyphKind::Check, size: 12 }
-                                            }
-                                        } else if let Some(src) = icon {
-                                            ItemIcon { src, size: 16, lazy: true }
-                                        }
-                                        span { class: "font-nums min-w-0 flex-1 truncate", "{name}" }
-                                        if let Some(p) = price_hint {
-                                            span { class: "nums shrink-0 text-xs text-muted", "{p}" }
-                                        }
                                     }
                                 }
                             }
@@ -629,10 +651,13 @@ pub fn BossDetailPane(
                             tbody { class: "divide-y divide-hairline-row",
                                 for drop in &row.drops {
                                     {
-                                        let icon = drop
-                                            .icon_file
-                                            .as_deref()
-                                            .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
+                                        let icon = resolve_boss_drop_icon_file(
+                                            drop.icon_file.as_deref(),
+                                            &drop.name,
+                                            &row.drops,
+                                            price_index_ref,
+                                        )
+                                        .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
                                         let floor_lbl = drop.unit_value.map_or_else(
                                             || "—".to_owned(),
                                             |v| {
@@ -665,11 +690,14 @@ pub fn BossDetailPane(
                                             "—".to_owned()
                                         };
                                         rsx! {
-                                            tr { key: "{drop.name}", class: "h-8",
-                                                td { class: "max-w-[140px] px-2.5 py-1",
-                                                    div { class: "flex items-center gap-1.5",
-                                                        if let Some(src) = icon {
-                                                            ItemIcon { src, size: 16, lazy: true }
+                                            tr { key: "{drop.name}", class: "h-10",
+                                                td { class: "max-w-[164px] px-2.5 py-1.5",
+                                                    div { class: "flex items-center gap-2",
+                                                        ItemArtWell {
+                                                            src: icon,
+                                                            size: 28,
+                                                            unique: true,
+                                                            lazy: true,
                                                         }
                                                         span { class: "truncate text-value", title: "{drop.name}", "{drop.name}" }
                                                     }
@@ -732,15 +760,75 @@ pub fn BossDetailPane(
                                         run_meta.push(d);
                                     }
                                     let run_meta_lbl = run_meta.join(" · ");
+                                    let run_thumbs: Vec<(String, Option<String>, Option<String>)> = rec
+                                        .drops
+                                        .iter()
+                                        .map(|d| {
+                                            let src = resolve_boss_drop_icon_file(
+                                                None,
+                                                &d.item_name,
+                                                &row.drops,
+                                                price_index_ref,
+                                            )
+                                            .and_then(|f| client.as_ref().map(|c| c.icon_url(f)));
+                                            let badge = (d.quantity > 1)
+                                                .then(|| format!("×{}", d.quantity));
+                                            (d.item_name.clone(), src, badge)
+                                        })
+                                        .collect();
+                                    let overflow_thumbs =
+                                        run_thumbs.len().saturating_sub(MAX_RECENT_RUN_THUMBS);
+                                    let visible_thumbs: Vec<(String, Option<String>, Option<String>)> =
+                                        run_thumbs
+                                            .into_iter()
+                                            .take(MAX_RECENT_RUN_THUMBS)
+                                            .collect();
+                                    let has_drops = !rec.drops.is_empty();
                                     let client_undo = client.clone();
                                     let league_undo = league.clone();
                                     rsx! {
                                         div {
                                             key: "{rec_id}",
-                                            class: "flex items-center justify-between gap-2 px-3 py-2 text-xs",
-                                            div { class: "min-w-0 flex-1",
-                                                div { class: "truncate font-medium text-value", "{drops_lbl}" }
-                                                div { class: "nums text-xs text-faint", "{run_meta_lbl}" }
+                                            class: "flex items-center justify-between gap-2.5 px-3 py-2 text-xs",
+                                            div { class: "flex min-w-0 flex-1 items-center gap-2.5",
+                                                if has_drops {
+                                                    div { class: "flex shrink-0 items-center gap-1",
+                                                        for (idx, (item_name, thumb_src, qty_badge)) in visible_thumbs.into_iter().enumerate() {
+                                                            ItemArtWell {
+                                                                key: "{rec_id}-{idx}-{item_name}",
+                                                                src: thumb_src,
+                                                                size: 26,
+                                                                unique: true,
+                                                                lazy: true,
+                                                                badge: qty_badge,
+                                                            }
+                                                        }
+                                                        if overflow_thumbs > 0 {
+                                                            span {
+                                                                class: "nums flex h-[26px] min-w-[26px] shrink-0 items-center justify-center rounded-well border border-line bg-sunken px-1 text-xs font-medium text-muted",
+                                                                title: "{overflow_thumbs} more drops",
+                                                                "+{overflow_thumbs}"
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    span {
+                                                        class: "flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-well border border-line bg-sunken text-xs text-faint",
+                                                        aria_hidden: "true",
+                                                        "—"
+                                                    }
+                                                }
+                                                div { class: "min-w-0 flex-1",
+                                                    div {
+                                                        class: if has_drops {
+                                                            "truncate font-medium text-value"
+                                                        } else {
+                                                            "truncate font-medium text-faint"
+                                                        },
+                                                        "{drops_lbl}"
+                                                    }
+                                                    div { class: "nums text-xs text-faint", "{run_meta_lbl}" }
+                                                }
                                             }
                                             button {
                                                 r#type: "button",
@@ -800,9 +888,16 @@ pub fn BossDetailPane(
 
 #[cfg(test)]
 mod tests {
-    use super::{boss_net_run_label, boss_prior_col_label, can_use_boss_submissions};
+    use super::{
+        boss_net_run_label, boss_prior_col_label, can_use_boss_submissions,
+        resolve_boss_drop_icon_file,
+    };
     use crate::api::ApiClient;
-    use avarum_core::encounters::DropRateMode;
+    use avarum_core::Game;
+    use avarum_core::encounters::{BossDropRow, DropRateMode};
+    use avarum_core::price_check::{
+        PriceIndexEntry, PriceIndexLookup, PriceIndexResponse, unique_base_lookup_key,
+    };
 
     #[test]
     fn boss_submissions_stay_disabled_for_public_client() {
@@ -829,5 +924,73 @@ mod tests {
         );
         assert_eq!(boss_prior_col_label(false), "Rate");
         assert_eq!(boss_prior_col_label(true), "Prior");
+    }
+
+    #[test]
+    fn boss_drop_icon_resolution_prefers_direct_then_encounter_drops_then_price_index() {
+        let drops = vec![BossDropRow {
+            name: "Nimis".to_owned(),
+            icon_file: Some("nimis_direct.png".to_owned()),
+            unit_value: Some(7200.0),
+            listings: Some(40),
+            prior_rate: 0.02,
+            logged_hits: 0,
+            logged_qty: 0,
+            logged_rate: None,
+            blended_rate: 0.02,
+            from_exchange: false,
+            market_id: None,
+            thin: false,
+        }];
+        let idx = PriceIndexLookup::from_response(PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Keepers".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![PriceIndexEntry {
+                lookup_key: unique_base_lookup_key("Ashes of the Stars", "Onyx Amulet", 0, false),
+                display_name: "Ashes of the Stars".to_owned(),
+                base_type: Some("Onyx Amulet".to_owned()),
+                variant: None,
+                category: "UniqueAccessory".to_owned(),
+                links: None,
+                corrupted: false,
+                gem_level: None,
+                gem_quality: None,
+                item_level: None,
+                icon_file: Some("ashes_index.png".to_owned()),
+                base_value: Some(2100.0),
+                divine_value: Some(14.0),
+                exchange_buy: None,
+                exchange_sell: None,
+                listings: Some(120),
+                volume_24h: None,
+                change_24h: None,
+                sparkline_48h: Vec::new(),
+                market_id: None,
+                stale: false,
+                profit_hooks: Vec::new(),
+            }],
+        });
+
+        assert_eq!(
+            resolve_boss_drop_icon_file(Some("explicit.png"), "Nimis", &drops, Some(&idx)),
+            Some("explicit.png")
+        );
+        assert_eq!(
+            resolve_boss_drop_icon_file(None, "nimis", &drops, Some(&idx)),
+            Some("nimis_direct.png")
+        );
+        assert_eq!(
+            resolve_boss_drop_icon_file(None, "Ashes of the Stars", &drops, Some(&idx)),
+            Some("ashes_index.png")
+        );
+        assert_eq!(
+            resolve_boss_drop_icon_file(None, "Unknown Relic", &drops, Some(&idx)),
+            None
+        );
     }
 }

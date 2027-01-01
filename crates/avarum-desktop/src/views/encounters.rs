@@ -27,9 +27,9 @@ use crate::ui::price_check_parts::{format_dual_price_parts, scale_signed_dual_pr
 use crate::ui::primitives::{
     BOARD_TALL_ROW_HEIGHT_PX, BoardErrorState, BoardRefreshErrorBanner, BoardRowAction,
     BoardSearchInput, BoardSpacerRow, DEFAULT_EXIT_MS, DetailPane, EmptyState, FieldErrorBanner,
-    FigureSize, FreshnessNote, ItemIcon, LeagueUnavailableState, PriceFigure, SignedFigure,
-    SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, WindowStat, cmp_f64,
-    handle_board_row_keydown, next_sort_state, use_presence_value,
+    FigureSize, FreshnessNote, ItemArtWell, ItemIcon, LeagueUnavailableState, PriceFigure,
+    SignedFigure, SignedPercent, SkeletonBoard, SortDir, SortableColHead, SwitchToggle, WindowStat,
+    cmp_f64, handle_board_row_keydown, next_sort_state, use_presence_value,
     use_virtual_board_with_row_height,
 };
 use crate::ui::tablist::{SegmentedTablist, TabItem};
@@ -1030,17 +1030,34 @@ pub fn EncountersView(
                                     (pending_boss_prompt.as_ref(), notif_bus)
                                 && let Some(lg) =
                                     prompt.league.as_deref().or(league.as_deref())
-                                && let Some(req) = build_boss_prompt_notification(
-                                    prompt,
-                                    lg,
-                                    Some(&b),
-                                    prompt.league.as_deref().is_none()
-                                        || prompt.league.as_deref() == league.as_deref(),
-                                )
+                                && let Some(req) = {
+                                    let cached_idx = try_use_context::<crate::sessions::SessionsHandle>()
+                                        .and_then(|s| s.price_index.read().clone())
+                                        .filter(|c| {
+                                            let r = c.response();
+                                            r.game == game && r.league == lg
+                                        });
+                                    build_boss_prompt_notification(
+                                        prompt,
+                                        lg,
+                                        Some(&b),
+                                        cached_idx
+                                            .as_ref()
+                                            .map(crate::sessions::CachedPriceIndex::lookup),
+                                        prompt.league.as_deref().is_none()
+                                            || prompt.league.as_deref() == league.as_deref(),
+                                    )
+                                }
                                 && let Some(picker_payload) = req.boss_picker
                             {
                                 {
                                     let hud_picker = picker_payload.to_hud(|file| {
+                                        client
+                                            .as_ref()
+                                            .filter(|_| !file.is_empty())
+                                            .map(|api| api.icon_url(file))
+                                    });
+                                    let boss_crest_src = req.icon.as_deref().and_then(|file| {
                                         client
                                             .as_ref()
                                             .filter(|_| !file.is_empty())
@@ -1070,18 +1087,24 @@ pub fn EncountersView(
                                             key: "{prompt_key}:{prompt_gen}",
                                             class: "panel-card shrink-0 border-bronze-edge bg-open px-4 py-3",
                                             div { class: "flex items-center justify-between gap-2",
-                                                div { class: "flex items-center gap-2",
-                                                    Glyph { kind: GlyphKind::Encounter, size: 14, class: "text-bronze-hi".to_owned() }
-                                                    span { class: "font-nums text-sm font-medium text-value", "{title}" }
+                                                div { class: "flex min-w-0 items-center gap-2.5",
+                                                    ItemArtWell {
+                                                        src: boss_crest_src,
+                                                        size: 36,
+                                                        unique: false,
+                                                        lazy: false,
+                                                    }
+                                                    span { class: "font-nums truncate text-sm font-semibold text-title", "{title}" }
                                                 }
                                                 if let Some(meta) = meta_tag {
-                                                    span { class: "nums text-xs text-muted", "{meta}" }
+                                                    span { class: "nums shrink-0 text-xs text-muted", "{meta}" }
                                                 }
                                             }
                                             BossDropPickerSection {
                                                 notification_id: 0,
                                                 picker: hud_picker,
                                                 disabled: prompt_submitting,
+                                                wide: true,
                                                 onaction: move |(nid, act)| {
                                                     bus.invoke_action(nid, act);
                                                 },

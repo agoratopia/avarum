@@ -4039,18 +4039,40 @@ fn WorkbenchInspector(
         Vec::new()
     };
     let resolved_unique_name = current_filters.selected_unique_name.clone();
+    let awaiting_unid_pick =
+        is_unid_unique && unid_candidates.len() > 1 && resolved_unique_name.is_none();
     let resolved_icon = matched_entry
         .as_ref()
-        .and_then(|m| m.icon_file.clone())
+        .and_then(|m| m.icon_file.as_deref().filter(|s| !s.is_empty()))
+        .map(str::to_owned)
         .or_else(|| {
             resolved_unique_name.as_deref().and_then(|uname| {
                 unid_candidates
                     .iter()
                     .find(|c| c.name.eq_ignore_ascii_case(uname))
-                    .and_then(|c| c.icon_file.clone())
+                    .and_then(|c| c.icon_file.as_deref().filter(|s| !s.is_empty()))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        price_index
+                            .as_deref()
+                            .and_then(|idx| idx.lookup_icon_by_name(uname).map(str::to_owned))
+                    })
             })
         })
-        .or_else(|| entry.icon_file.clone());
+        .or_else(|| {
+            entry
+                .icon_file
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        });
+    let header_icon = resolved_icon.clone().or_else(|| {
+        (is_unid_unique && resolved_unique_name.is_none()).then(|| {
+            price_index
+                .as_deref()
+                .and_then(|idx| idx.base_type_icon(&entry.item.base_type).map(str::to_owned))
+        })?
+    });
     let searched_pl_snap = searched_payload();
     let baseline_pl_snap = baseline_payload();
     let saved_base_snap = saved_base_filters();
@@ -4161,9 +4183,10 @@ fn WorkbenchInspector(
                     },
                     RarityHeader {
                         item: entry.item.clone(),
-                        icon_file: resolved_icon.clone(),
+                        icon_file: header_icon.clone(),
                         client: client.clone(),
                         resolved_unique_name: resolved_unique_name.clone(),
+                        unidentified_preselect: awaiting_unid_pick,
                         sheet_top: true,
                         danger_tags: evaluate_map_danger(&entry.item, &price_check_cfg.danger_mods)
                             .tags,
@@ -4420,6 +4443,8 @@ fn WorkbenchInspector(
                                         assessment,
                                         base_unit: base_unit.clone(),
                                         divine_in_base: divine_rate,
+                                        client: client.clone(),
+                                        fallback_icon_file: resolved_icon.clone(),
                                     }
                                 }
 
