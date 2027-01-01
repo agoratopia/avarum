@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Game;
 use crate::item_parser::{ItemFlag, ParsedItem};
 
 /// Built-in build-breaking Map (PoE 1) and Waystone (PoE 2) modifier presets.
@@ -72,6 +73,39 @@ impl DangerModPreset {
         Self::LessRecovery,
         Self::MinusMaxRes,
     ];
+
+    /// Returns `true` when this preset applies to `game`.
+    ///
+    /// Path of Exile 2 waystones do not roll PoE 1-only reflect or charge-steal
+    /// modifiers (`ElementalReflect`, `PhysicalReflect`, `StealCharges`).
+    #[must_use]
+    pub const fn applies_to(self, game: Game) -> bool {
+        match game {
+            Game::Poe1 => true,
+            Game::Poe2 => !matches!(
+                self,
+                Self::ElementalReflect | Self::PhysicalReflect | Self::StealCharges
+            ),
+        }
+    }
+
+    /// Returns all built-in presets applicable to `game` in canonical display order.
+    #[must_use]
+    pub fn all_for(game: Game) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|preset| preset.applies_to(game))
+            .collect()
+    }
+
+    /// Returns default presets applicable to `game` in canonical display order.
+    #[must_use]
+    pub fn defaults_for(game: Game) -> Vec<Self> {
+        Self::DEFAULTS
+            .into_iter()
+            .filter(|preset| preset.applies_to(game))
+            .collect()
+    }
 
     /// Short display label used in Settings toggles and `RarityHeader` danger tags.
     pub const fn label(self) -> &'static str {
@@ -483,5 +517,51 @@ mod tests {
         let empty_presets: DangerModConfig =
             serde_json::from_str(r#"{"enabled_presets":[]}"#).unwrap();
         assert_eq!(empty_presets.enabled_presets, Vec::<DangerModPreset>::new());
+    }
+
+    #[test]
+    fn preset_game_applicability_filters_poe1_only_mods_on_poe2() {
+        for preset in DangerModPreset::ALL {
+            assert!(preset.applies_to(Game::Poe1));
+        }
+        assert_eq!(
+            DangerModPreset::all_for(Game::Poe1),
+            DangerModPreset::ALL.to_vec()
+        );
+        assert_eq!(
+            DangerModPreset::defaults_for(Game::Poe1),
+            DangerModPreset::DEFAULTS.to_vec()
+        );
+
+        let poe1_only = [
+            DangerModPreset::ElementalReflect,
+            DangerModPreset::PhysicalReflect,
+            DangerModPreset::StealCharges,
+        ];
+        for preset in DangerModPreset::ALL {
+            let expected = !poe1_only.contains(&preset);
+            assert_eq!(
+                preset.applies_to(Game::Poe2),
+                expected,
+                "unexpected applies_to(Poe2) for {preset:?}"
+            );
+        }
+
+        let poe2_all = DangerModPreset::all_for(Game::Poe2);
+        assert_eq!(poe2_all.len(), DangerModPreset::ALL.len() - poe1_only.len());
+        for excluded in poe1_only {
+            assert!(!poe2_all.contains(&excluded));
+        }
+
+        let poe2_defaults = DangerModPreset::defaults_for(Game::Poe2);
+        assert_eq!(
+            poe2_defaults,
+            vec![
+                DangerModPreset::NoRegen,
+                DangerModPreset::NoLeech,
+                DangerModPreset::LessRecovery,
+                DangerModPreset::MinusMaxRes,
+            ]
+        );
     }
 }

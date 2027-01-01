@@ -1637,6 +1637,108 @@
     cursor: default;
   }
 
+  .pill-toggle-exclude[aria-pressed="true"] {
+    background-color: var(--warn-tint);
+    border-color: var(--warn-edge);
+    color: var(--warn);
+    box-shadow: none;
+  }
+
+  .pill-toggle-exclude[aria-pressed="true"]:hover:not(:disabled) {
+    background-color: var(--warn-tint);
+    border-color: var(--warn);
+    color: var(--text-value);
+  }
+
+  .pill-toggle-exclude[aria-pressed="true"]:active:not(:disabled) {
+    background-color: var(--bg-sunken);
+    border-color: var(--warn-edge);
+    box-shadow: none;
+    color: var(--warn);
+  }
+
+  .filter-chip-exclude {
+    border-color: var(--warn-edge);
+    background-color: var(--warn-tint);
+    color: var(--warn);
+    box-shadow: none;
+  }
+
+  .filter-chip-exclude:hover:not(:disabled) {
+    border-color: var(--warn);
+    background-color: var(--warn-tint);
+    color: var(--text-value);
+  }
+
+  .filter-chip-exclude:active:not(:disabled) {
+    background-color: var(--bg-sunken);
+    border-color: var(--warn-edge);
+    box-shadow: none;
+  }
+
+  /* Compact 24x24 override toggle button for Value Regex item board rows. */
+  .regex-row-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    border: 1px solid var(--hairline-control);
+    background-color: var(--bg-raised);
+    color: var(--text-muted);
+    font-family: var(--face-num);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .regex-row-action:hover:not(:disabled) {
+    background-color: var(--bg-control);
+    border-color: var(--hairline-control);
+    color: var(--text-value);
+  }
+
+  .regex-row-action:active:not(:disabled) {
+    background-color: var(--bg-sunken);
+    border-color: var(--line-strong);
+    box-shadow: none;
+  }
+
+  .regex-row-action:focus-visible {
+    outline: 2px solid var(--focus-outline);
+    outline-offset: 2px;
+  }
+
+  .regex-row-action-pin:hover:not(:disabled) {
+    border-color: var(--chip-active-edge);
+    background-color: var(--chip-active-fill);
+    color: var(--chip-active-text);
+  }
+
+  .regex-row-action-exclude:hover:not(:disabled) {
+    border-color: var(--warn-edge);
+    background-color: var(--warn-tint);
+    color: var(--warn);
+  }
+
+  .regex-row-action-reset {
+    border-color: var(--chip-active-edge);
+    background-color: var(--chip-active-fill);
+    color: var(--chip-active-text);
+  }
+
+  .regex-row-action-reset-excl {
+    border-color: var(--warn-edge);
+    background-color: var(--warn-tint);
+    color: var(--warn);
+  }
+
   /* Board table */
   .board-card {
     border: 1px solid var(--line-strong);
