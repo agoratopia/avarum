@@ -652,14 +652,30 @@ pub struct SavedRelicRegexState {
 /// Preserved inputs for `RegexBuilderView` per game.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedRegexBuilderState {
-    /// Mode index (`0` = Value Regex, `1` = Map / Waystone Rolling, `2` = Tablets, `3` = Relics).
+    /// Mode index (`0` = Value, `1` = Map / Waystone Rolling, `2` = Tablets, `3` = Relics).
     pub mode: u8,
-    /// Selected value-regex category slug (e.g. `"beasts"`, `"divination_cards"`).
-    pub category_id: Option<String>,
+    /// Selected value-regex category slugs (e.g. `["uniques", "divination_cards"]`).
+    pub selected_categories: Vec<String>,
+    /// Whether initial default category selection has been seeded for this game.
+    pub categories_initialized: bool,
     /// Minimum threshold numeric text.
     pub threshold_input: String,
+    /// `true` once the user explicitly edits the threshold (prevents auto smart-default overwrite).
+    pub threshold_user_edited: bool,
     /// Selected threshold unit index (`0` = Chaos, `1` = Divine, `2` = Exalted).
     pub unit_code: Option<u8>,
+    /// Normalized item names pinned into Value mode regex overrides.
+    pub pinned_names: Vec<String>,
+    /// Normalized item names excluded from Value mode regex overrides.
+    pub excluded_names: Vec<String>,
+    /// Active zero-based chunk index in multi-chunk Value mode output.
+    pub active_chunk: usize,
+    /// Value mode item board filter (`0` = Included, `1` = Below Min, `2` = Overridden, `3` = All).
+    pub value_filter: u8,
+    /// Value mode item board search query.
+    pub value_search: String,
+    /// In-progress Map / Waystone custom danger-phrase chip draft text.
+    pub custom_danger_input: String,
     /// Minimum Item Quantity text.
     pub min_quantity: String,
     /// Minimum Item Rarity text.
@@ -672,8 +688,6 @@ pub struct SavedRegexBuilderState {
     pub min_currency: String,
     /// Minimum Waystone Drop Chance text (PoE 2).
     pub min_waystone_drop: String,
-    /// Active list filter (`0` = Matched, `1` = Overflow).
-    pub list_tab: u8,
     /// Preserved PoE 2 Precursor Tablet rolling state.
     pub tablet: SavedTabletRegexState,
     /// Preserved PoE 2 Sekhema Relic rolling state.

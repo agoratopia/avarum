@@ -26,8 +26,8 @@ pub const MIN_SUBSTRING_LEN: usize = 3;
 /// Maximum substring length indexed in the O(1) excluded-substring hash set.
 const FAST_SUB_MAX: usize = 8;
 
-/// Common PoE tooltip boilerplate words avoided when shorter/equal-cost
-/// non-boilerplate discriminating substrings exist.
+/// Common PoE tooltip boilerplate and generic English words avoided when clean
+/// non-boilerplate discriminating tokens exist.
 const TOOLTIP_NOISE: &[&str] = &[
     "item class",
     "rarity",
@@ -56,6 +56,86 @@ const TOOLTIP_NOISE: &[&str] = &[
     " of ",
     " of",
     "of ",
+    "fire",
+    "cold",
+    "life",
+    "mana",
+    "ring",
+    "orb",
+    "gem",
+    "map",
+    "ward",
+    "gain",
+    "deal",
+    "hits",
+    "take",
+    "more",
+    "less",
+    "adds",
+    "with",
+    "from",
+    "your",
+    "when",
+    "that",
+    "have",
+    "this",
+    "each",
+    "for",
+    "the",
+    "and",
+    "all",
+    "max",
+    "min",
+    "per",
+    "area",
+    "item",
+    "skill",
+    "speed",
+    "power",
+    "chaos",
+    "armour",
+    "armor",
+    "evasion",
+    "shield",
+    "damage",
+    "attack",
+    "chance",
+    "effect",
+    "global",
+    "energy",
+    "socket",
+    "charge",
+    "target",
+    "nearby",
+    "active",
+    "spirit",
+    "honour",
+    "resist",
+    "strike",
+    "minion",
+    "curses",
+    "poison",
+    "ignite",
+    "freeze",
+    "bleed",
+    "shock",
+    "focus",
+    "flask",
+    "charm",
+    "jewel",
+    "staff",
+    "sword",
+    "boots",
+    "gloves",
+    "helmet",
+    "amulet",
+    "quiver",
+    "dagger",
+    "mace",
+    "claw",
+    "wand",
+    "bow",
+    "axe",
 ];
 
 /// Currency unit for Live Value Regex threshold filtering.
@@ -148,7 +228,7 @@ pub struct RegexEntry {
     pub name: String,
     /// Optional numeric price in the active threshold unit.
     pub value: Option<f64>,
-    /// Regex token covering this item or rule (empty for overflow entries).
+    /// Regex token covering this item or rule (empty only when no token was computed).
     pub token: String,
     /// `true` when this rule is a negative (`!`) exclusion rather than a positive match.
     pub negated: bool,
@@ -721,12 +801,516 @@ pub fn build_value_regex(
     pack_unambiguous_regex(&included, &excluded, MAX_SEARCH_REGEX_LEN)
 }
 
+/// Inclusion status of a candidate item in a multi-category Value Regex build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValueItemStatus {
+    /// Priced at or above the active threshold and included in the regex.
+    Included,
+    /// Priced below the active threshold and excluded from matching.
+    BelowThreshold,
+    /// Explicitly pinned into the regex by the user.
+    Pinned,
+    /// Explicitly excluded by the user (takes precedence over threshold and pins).
+    ManuallyExcluded,
+}
+
+/// One `<= MAX_SEARCH_REGEX_LEN` search-box regex chunk from a multi-chunk build.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueRegexChunk {
+    /// Zero-based sequential chunk index (`0`, `1`, ...).
+    pub index: usize,
+    /// Generated PoE search regex, guaranteed `<= MAX_SEARCH_REGEX_LEN` characters.
+    pub regex: String,
+    /// Character count (`regex.chars().count()`), always `<= MAX_SEARCH_REGEX_LEN`.
+    pub char_count: usize,
+    /// Items matched by this chunk in descending value order.
+    pub matched: Vec<RegexEntry>,
+}
+
+/// Per-item status and chunk assignment returned by [`build_multi_category_value_regex`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueRegexItem {
+    /// Display name as shown on the item tooltip in Path of Exile.
+    pub name: String,
+    /// Normalized lowercase lookup name used for pin/exclude override sets.
+    pub normalized_name: String,
+    /// Canonical category slug (e.g. `"uniques"`, `"divination_cards"`).
+    pub category_id: String,
+    /// Human-readable category label (e.g. `"Uniques"`, `"Divination Cards"`).
+    pub category_label: String,
+    /// Canonical item price in the active [`ThresholdUnit`].
+    pub value: f64,
+    /// Assigned regex token if packed into a chunk.
+    pub token: Option<String>,
+    /// Zero-based [`ValueRegexChunk::index`] if packed into a chunk.
+    pub chunk_index: Option<usize>,
+    /// Effective inclusion status after threshold and pin/exclude overrides.
+    pub status: ValueItemStatus,
+}
+
+/// Inputs to [`build_multi_category_value_regex`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueRegexRequest<'a> {
+    /// Canonical category slugs to combine into the search universe.
+    pub category_ids: &'a [String],
+    /// Minimum price in `unit` required for automatic inclusion.
+    pub min_threshold: f64,
+    /// Currency unit for `min_threshold` and item values.
+    pub unit: ThresholdUnit,
+    /// Normalized (case-insensitive) item names forced into the regex even when below threshold.
+    pub pinned_names: &'a HashSet<String>,
+    /// Normalized (case-insensitive) item names forced out of the regex (takes precedence over threshold and pins).
+    pub excluded_names: &'a HashSet<String>,
+}
+
+/// Structured output of [`build_multi_category_value_regex`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueRegexResult {
+    /// Sequential `<= MAX_SEARCH_REGEX_LEN` regex chunks covering all packable included items.
+    pub chunks: Vec<ValueRegexChunk>,
+    /// Deduplicated items across all selected categories, sorted by descending value then name.
+    pub items: Vec<ValueRegexItem>,
+    /// Count of items included in the regex (both threshold-matched and pinned).
+    pub total_included: usize,
+    /// Count of items below threshold and not pinned.
+    pub total_below: usize,
+    /// Count of items explicitly pinned by the user (subset of `total_included`).
+    pub total_pinned: usize,
+    /// Count of items explicitly excluded by the user.
+    pub total_manually_excluded: usize,
+    /// `true` when items required more than one 250-character chunk (`chunks.len() > 1`).
+    pub overflowed: bool,
+}
+
+impl ValueRegexResult {
+    /// Returns an empty multi-category value regex result.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            chunks: Vec::new(),
+            items: Vec::new(),
+            total_included: 0,
+            total_below: 0,
+            total_pinned: 0,
+            total_manually_excluded: 0,
+            overflowed: false,
+        }
+    }
+}
+
+struct DeduplicatedCategoryEntry {
+    name: String,
+    normalized_name: String,
+    base_type: Option<String>,
+    category_id: String,
+    category_label: String,
+    value: f64,
+}
+
+fn collect_multi_category_entries(
+    index: &PriceIndexResponse,
+    category_ids: &[String],
+    unit: ThresholdUnit,
+) -> Vec<DeduplicatedCategoryEntry> {
+    if category_ids.is_empty() {
+        return Vec::new();
+    }
+    let selected: HashSet<&str> = category_ids.iter().map(String::as_str).collect();
+    let (chaos_in_base, exalted_in_base, divine_in_base) = resolve_unit_rates(index);
+
+    let mut grouped: HashMap<String, Vec<(&PriceIndexEntry, f64, String, String)>> = HashMap::new();
+    for entry in &index.entries {
+        let (cat_id, cat_label) = classify_entry_category(entry, index.game);
+        if !selected.contains(cat_id.as_str()) {
+            continue;
+        }
+        let norm = normalize_lookup_name(&entry.display_name);
+        if norm.is_empty() {
+            continue;
+        }
+        let Some(price) =
+            entry_price_with_rates(entry, unit, chaos_in_base, exalted_in_base, divine_in_base)
+        else {
+            continue;
+        };
+        grouped
+            .entry(norm)
+            .or_default()
+            .push((entry, price, cat_id, cat_label));
+    }
+
+    let mut out = Vec::with_capacity(grouped.len());
+    for (norm, mut variants) in grouped {
+        let best_rank = variants
+            .iter()
+            .map(|(e, _, _, _)| canonical_variant_rank(e))
+            .min()
+            .unwrap_or((0, 0, 0, 0));
+        variants.retain(|(e, _, _, _)| canonical_variant_rank(e) == best_rank);
+        let Some((best_entry, best_price, cat_id, cat_label)) =
+            variants.into_iter().max_by(|a, b| {
+                a.1.total_cmp(&b.1)
+                    .then_with(|| a.0.display_name.cmp(&b.0.display_name))
+                    .then_with(|| b.2.cmp(&a.2))
+            })
+        else {
+            continue;
+        };
+        out.push(DeduplicatedCategoryEntry {
+            name: best_entry.display_name.clone(),
+            normalized_name: norm,
+            base_type: best_entry.base_type.clone(),
+            category_id: cat_id,
+            category_label: cat_label,
+            value: best_price,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.value
+            .total_cmp(&a.value)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+fn normalize_name_set(names: &HashSet<String>) -> HashSet<String> {
+    names
+        .iter()
+        .map(|name| normalize_lookup_name(name))
+        .filter(|norm| !norm.is_empty())
+        .collect()
+}
+
+fn partition_entries_for_threshold(
+    entries: &[DeduplicatedCategoryEntry],
+    threshold: f64,
+    norm_pinned: &HashSet<String>,
+    norm_excluded: &HashSet<String>,
+) -> (Vec<PackCandidate>, Vec<PackCandidate>, Vec<ValueItemStatus>) {
+    let mut included = Vec::new();
+    let mut excluded = Vec::new();
+    let mut statuses = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        let status = if norm_excluded.contains(&entry.normalized_name) {
+            ValueItemStatus::ManuallyExcluded
+        } else if norm_pinned.contains(&entry.normalized_name) {
+            ValueItemStatus::Pinned
+        } else if entry.value >= threshold {
+            ValueItemStatus::Included
+        } else {
+            ValueItemStatus::BelowThreshold
+        };
+        statuses.push(status);
+
+        let candidate = PackCandidate {
+            name: entry.name.clone(),
+            base_type: entry.base_type.clone(),
+            value: entry.value,
+        };
+        match status {
+            ValueItemStatus::Included | ValueItemStatus::Pinned => included.push(candidate),
+            ValueItemStatus::BelowThreshold | ValueItemStatus::ManuallyExcluded => {
+                excluded.push(candidate);
+            }
+        }
+    }
+
+    (included, excluded, statuses)
+}
+
+fn fits_in_single_chunk(
+    entries: &[DeduplicatedCategoryEntry],
+    threshold: f64,
+    norm_pinned: &HashSet<String>,
+    norm_excluded: &HashSet<String>,
+) -> bool {
+    let (included, excluded, _) =
+        partition_entries_for_threshold(entries, threshold, norm_pinned, norm_excluded);
+    if included.is_empty() {
+        return true;
+    }
+    let first = pack_unambiguous_regex(&included, &excluded, MAX_SEARCH_REGEX_LEN);
+    if !first.overflowed || first.matched.is_empty() {
+        return true;
+    }
+    // Check whether any remaining overflow item is actually packable into a second chunk.
+    let matched_keys: HashSet<String> = first
+        .matched
+        .iter()
+        .map(|entry| entry.name.trim().to_lowercase())
+        .collect();
+    let remaining: Vec<PackCandidate> = included
+        .into_iter()
+        .filter(|cand| !matched_keys.contains(&cand.name.trim().to_lowercase()))
+        .collect();
+    let second = pack_unambiguous_regex(&remaining, &excluded, MAX_SEARCH_REGEX_LEN);
+    second.matched.is_empty()
+}
+
+/// Builds a multi-category Live Value Regex with per-item pin/exclude overrides
+/// and sequential `<= MAX_SEARCH_REGEX_LEN` chunk packing.
+///
+/// Override precedence (highest to lowest):
+/// 1. `excluded_names` forces [`ValueItemStatus::ManuallyExcluded`], overriding
+///    both `min_threshold` and `pinned_names`.
+/// 2. `pinned_names` forces [`ValueItemStatus::Pinned`], overriding
+///    [`ValueItemStatus::BelowThreshold`].
+/// 3. Items priced at or above `min_threshold` become [`ValueItemStatus::Included`].
+/// 4. All remaining items become [`ValueItemStatus::BelowThreshold`].
+///
+/// Excluded haystacks include every non-included item across all selected
+/// categories (`BelowThreshold` and `ManuallyExcluded`) so generated tokens
+/// never collide with items the user does not want highlighted.
+#[must_use]
+pub fn build_multi_category_value_regex(
+    index: &PriceIndexResponse,
+    req: &ValueRegexRequest<'_>,
+) -> ValueRegexResult {
+    if req.category_ids.is_empty() || !req.min_threshold.is_finite() {
+        return ValueRegexResult::empty();
+    }
+    let threshold = req.min_threshold.max(0.0);
+    let entries = collect_multi_category_entries(index, req.category_ids, req.unit);
+    if entries.is_empty() {
+        return ValueRegexResult::empty();
+    }
+
+    let norm_pinned = normalize_name_set(req.pinned_names);
+    let norm_excluded = normalize_name_set(req.excluded_names);
+    let (mut remaining, excluded, statuses) =
+        partition_entries_for_threshold(&entries, threshold, &norm_pinned, &norm_excluded);
+
+    let mut chunks = Vec::new();
+    let mut assignments: HashMap<String, (String, usize)> = HashMap::new();
+
+    while !remaining.is_empty() {
+        let packed = pack_unambiguous_regex(&remaining, &excluded, MAX_SEARCH_REGEX_LEN);
+        if packed.matched.is_empty() {
+            break;
+        }
+        let chunk_index = chunks.len();
+        let mut packed_keys = HashSet::with_capacity(packed.matched.len());
+        for entry in &packed.matched {
+            let key = entry.name.trim().to_lowercase();
+            assignments.insert(key.clone(), (entry.token.clone(), chunk_index));
+            packed_keys.insert(key);
+        }
+        remaining.retain(|cand| !packed_keys.contains(&cand.name.trim().to_lowercase()));
+        chunks.push(ValueRegexChunk {
+            index: chunk_index,
+            regex: packed.regex,
+            char_count: packed.char_count,
+            matched: packed.matched,
+        });
+    }
+
+    let mut total_included = 0usize;
+    let mut total_below = 0usize;
+    let mut total_pinned = 0usize;
+    let mut total_manually_excluded = 0usize;
+    let mut items = Vec::with_capacity(entries.len());
+
+    for (entry, status) in entries.into_iter().zip(statuses) {
+        match status {
+            ValueItemStatus::Included => total_included += 1,
+            ValueItemStatus::Pinned => {
+                total_included += 1;
+                total_pinned += 1;
+            }
+            ValueItemStatus::BelowThreshold => total_below += 1,
+            ValueItemStatus::ManuallyExcluded => total_manually_excluded += 1,
+        }
+        let key = entry.name.trim().to_lowercase();
+        let (token, chunk_index) = match status {
+            ValueItemStatus::Included | ValueItemStatus::Pinned => match assignments.get(&key) {
+                Some((tok, idx)) => (Some(tok.clone()), Some(*idx)),
+                None => (None, None),
+            },
+            ValueItemStatus::BelowThreshold | ValueItemStatus::ManuallyExcluded => (None, None),
+        };
+        items.push(ValueRegexItem {
+            name: entry.name,
+            normalized_name: entry.normalized_name,
+            category_id: entry.category_id,
+            category_label: entry.category_label,
+            value: entry.value,
+            token,
+            chunk_index,
+            status,
+        });
+    }
+
+    let overflowed = chunks.len() > 1;
+    ValueRegexResult {
+        chunks,
+        items,
+        total_included,
+        total_below,
+        total_pinned,
+        total_manually_excluded,
+        overflowed,
+    }
+}
+
+fn compute_fit_threshold_from(
+    entries: &[DeduplicatedCategoryEntry],
+    unit: ThresholdUnit,
+    min_floor: f64,
+    norm_pinned: &HashSet<String>,
+    norm_excluded: &HashSet<String>,
+) -> Option<f64> {
+    const STANDARD_BASE_STEPS: &[f64] = &[
+        5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0, 200.0, 250.0, 300.0,
+        400.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 5000.0,
+    ];
+    const STANDARD_DIVINE_STEPS: &[f64] = &[
+        0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 15.0, 20.0, 25.0, 50.0, 100.0, 250.0,
+    ];
+
+    if entries.is_empty() {
+        return Some(min_floor);
+    }
+
+    let steps = match unit {
+        ThresholdUnit::Chaos | ThresholdUnit::Exalted => STANDARD_BASE_STEPS,
+        ThresholdUnit::Divine => STANDARD_DIVINE_STEPS,
+    };
+    let max_value = entries.first().map_or(0.0, |e| e.value);
+
+    let mut last_tested_step: Option<f64> = None;
+    for &step in steps {
+        if step < min_floor || step > max_value {
+            continue;
+        }
+        last_tested_step = Some(step);
+        if fits_in_single_chunk(entries, step, norm_pinned, norm_excluded) {
+            return Some(step);
+        }
+    }
+
+    // Fallback to exact item cutoffs when all items sit below the first step,
+    // between the last matching step and max_value, or above the highest step.
+    let mut cutoffs: Vec<f64> = entries
+        .iter()
+        .map(|e| e.value)
+        .filter(|&v| match last_tested_step {
+            Some(tested) => v > tested,
+            None => v >= min_floor,
+        })
+        .collect();
+    cutoffs.sort_by(f64::total_cmp);
+    cutoffs.dedup_by(|a, b| (*a - *b).abs() <= f64::EPSILON);
+
+    if cutoffs.is_empty() {
+        let candidate = max_value.max(min_floor);
+        return fits_in_single_chunk(entries, candidate, norm_pinned, norm_excluded)
+            .then_some(candidate);
+    }
+
+    // Binary search for the lowest exact item cutoff that fits in <= 1 chunk.
+    let mut lo = 0usize;
+    let mut hi = cutoffs.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if fits_in_single_chunk(entries, cutoffs[mid], norm_pinned, norm_excluded) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    if lo < cutoffs.len() {
+        return Some(cutoffs[lo]);
+    }
+
+    None
+}
+
+/// Computes the lowest clean threshold (`>= 0.0`) whose
+/// [`build_multi_category_value_regex`] fits cleanly in a single 250-character
+/// chunk (`chunks.len() <= 1`), returning `None` when no threshold can fit in
+/// a single chunk (for example when pinned items or tied top-value items alone
+/// exceed 250 characters). Returns `Some(0.0)` when no priced entries match.
+#[must_use]
+#[allow(clippy::implicit_hasher)]
+pub fn compute_fit_threshold(
+    index: &PriceIndexResponse,
+    category_ids: &[String],
+    unit: ThresholdUnit,
+    pinned_names: &HashSet<String>,
+    excluded_names: &HashSet<String>,
+) -> Option<f64> {
+    let entries = collect_multi_category_entries(index, category_ids, unit);
+    if entries.is_empty() {
+        return Some(0.0);
+    }
+    let norm_pinned = normalize_name_set(pinned_names);
+    let norm_excluded = normalize_name_set(excluded_names);
+    compute_fit_threshold_from(&entries, unit, 0.0, &norm_pinned, &norm_excluded)
+}
+
+/// Computes a smart default threshold for `category_ids` in `unit`.
+///
+/// Starts from the base floor (`10.0` for Chaos/Exalted, `0.5` for Divine). If
+/// that floor fits in a single 250-character chunk, returns the base floor;
+/// otherwise delegates to [`compute_fit_threshold`] for the lowest clean step
+/// that fits in a single chunk (falling back to the highest item price when
+/// even the top-value tie overflows 250 characters).
+#[must_use]
+pub fn smart_default_threshold(
+    index: &PriceIndexResponse,
+    category_ids: &[String],
+    unit: ThresholdUnit,
+) -> f64 {
+    let base_floor = match unit {
+        ThresholdUnit::Chaos | ThresholdUnit::Exalted => 10.0,
+        ThresholdUnit::Divine => 0.5,
+    };
+    let entries = collect_multi_category_entries(index, category_ids, unit);
+    if entries.is_empty() {
+        return base_floor;
+    }
+    let empty = HashSet::new();
+    if fits_in_single_chunk(&entries, base_floor, &empty, &empty) {
+        return base_floor;
+    }
+    let fallback = entries
+        .first()
+        .map_or(base_floor, |e| e.value.max(base_floor));
+    compute_fit_threshold_from(&entries, unit, base_floor, &empty, &empty).unwrap_or(fallback)
+}
+
+/// Returns the default Dump Tab category slugs for `game` filtered to those
+/// present in `available`, falling back to the first up to 4 available
+/// categories when none of the preferred slugs are present.
+#[must_use]
+pub fn dump_tab_categories(game: Game, available: &[RegexCategory]) -> Vec<String> {
+    const POE1_PREFERRED: &[&str] = &["uniques", "divination_cards", "scarabs", "essences"];
+    const POE2_PREFERRED: &[&str] = &["uniques", "precursor_tablets", "runes", "omens"];
+
+    let preferred = match game {
+        Game::Poe1 => POE1_PREFERRED,
+        Game::Poe2 => POE2_PREFERRED,
+    };
+    let available_ids: HashSet<&str> = available.iter().map(|c| c.id.as_str()).collect();
+    let matched: Vec<String> = preferred
+        .iter()
+        .filter(|&&slug| available_ids.contains(slug))
+        .map(|&slug| slug.to_owned())
+        .collect();
+    if !matched.is_empty() {
+        return matched;
+    }
+    available.iter().take(4).map(|c| c.id.clone()).collect()
+}
+
 #[derive(Debug, Clone)]
 struct CandidateToken {
     /// Escaped PoE regex token (possibly anchored with `^...$`).
     token: String,
-    /// Whether this token contains generic PoE tooltip noise.
-    noisy: bool,
+    /// Candidate quality tier (`0` = best readable word-aligned token, `3` = last resort).
+    tier: u8,
     /// Whether this token contains whitespace (forcing outer quotes).
     has_space: bool,
     /// Character length of `token`.
@@ -735,10 +1319,30 @@ struct CandidateToken {
     covers: Vec<usize>,
 }
 
-fn is_tooltip_noise(lower: &str) -> bool {
+fn is_noise_word(word: &str) -> bool {
     TOOLTIP_NOISE
         .iter()
-        .any(|&noise| noise == lower || noise.contains(lower))
+        .any(|&noise| noise == word || noise.contains(word))
+}
+
+fn is_tooltip_noise(lower: &str) -> bool {
+    let trimmed = lower.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if TOOLTIP_NOISE
+        .iter()
+        .any(|&noise| noise == lower || noise == trimmed || noise.contains(trimmed))
+    {
+        return true;
+    }
+    let mut words = trimmed.split_whitespace();
+    if words.next().is_some() && words.next().is_some() {
+        return trimmed
+            .split_whitespace()
+            .all(|w| w.chars().count() <= 2 || is_noise_word(w));
+    }
+    false
 }
 
 fn collect_char_substrings<'a>(
@@ -859,9 +1463,179 @@ fn build_excluded_haystacks(
     (excluded_lowers, excluded_exact_names)
 }
 
-/// Enumerates shortest unambiguous substrings (and `^...$` exact-line fallbacks)
-/// for each target name that match zero excluded names or base types, tracking
-/// tooltip-boilerplate noise so clean tokens can be prioritized during packing.
+#[derive(Debug, Clone)]
+struct RawCandidate {
+    plain_lower: Option<String>,
+    tier: u8,
+}
+
+fn upsert_candidate(
+    token_map: &mut HashMap<String, RawCandidate>,
+    token: String,
+    plain_lower: Option<String>,
+    tier: u8,
+) {
+    token_map
+        .entry(token)
+        .and_modify(|existing| {
+            if tier < existing.tier {
+                existing.tier = tier;
+            }
+        })
+        .or_insert(RawCandidate { plain_lower, tier });
+}
+
+fn collect_word_spans(s: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in s.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(st) = start.take() {
+                spans.push((st, idx));
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(st) = start {
+        spans.push((st, s.len()));
+    }
+    spans
+}
+
+fn collect_word_candidates<F>(
+    name_lower: &str,
+    clen: usize,
+    is_safe_plain: &F,
+    token_map: &mut HashMap<String, RawCandidate>,
+) -> bool
+where
+    F: Fn(&str) -> bool,
+{
+    let mut found_single_word = false;
+
+    // Short full names (<= 6 chars) that are safe and non-noisy earn Tier 0 directly.
+    if clen <= 6 && !is_tooltip_noise(name_lower) && is_safe_plain(name_lower) {
+        upsert_candidate(
+            token_map,
+            escape_poe_regex_literal(name_lower),
+            Some(name_lower.to_owned()),
+            0,
+        );
+        found_single_word = true;
+    }
+
+    let spans = collect_word_spans(name_lower);
+    for &(ws, we) in &spans {
+        let word = &name_lower[ws..we];
+        let mut wends: Vec<usize> = word.char_indices().map(|(i, _)| i).collect();
+        let wlen = wends.len();
+        if wlen < 4 {
+            continue;
+        }
+        wends.push(word.len());
+        for (plen, &end_b) in wends.iter().enumerate().skip(4) {
+            let prefix = &word[..end_b];
+            // Avoid intermediate word prefixes ending on punctuation like `kaom'`.
+            if plen < wlen && !prefix.chars().last().is_some_and(char::is_alphanumeric) {
+                continue;
+            }
+            if is_safe_plain(prefix) && !is_tooltip_noise(prefix) {
+                let tier = u8::from(plen < 5);
+                upsert_candidate(
+                    token_map,
+                    escape_poe_regex_literal(prefix),
+                    Some(prefix.to_owned()),
+                    tier,
+                );
+                found_single_word = true;
+                if tier == 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    if found_single_word {
+        return true;
+    }
+
+    // Clean 2-word word-boundary phrases when single words/prefixes were insufficient.
+    let mut found_phrase = false;
+    for pair in spans.windows(2) {
+        let phrase = &name_lower[pair[0].0..pair[1].1];
+        if is_safe_plain(phrase) && !is_tooltip_noise(phrase) {
+            upsert_candidate(
+                token_map,
+                escape_poe_regex_literal(phrase),
+                Some(phrase.to_owned()),
+                0,
+            );
+            found_phrase = true;
+        }
+    }
+    found_phrase
+}
+
+fn collect_substring_fallback<F>(
+    name_lower: &str,
+    min_l: usize,
+    max_extra_cap: usize,
+    require_non_noisy: bool,
+    tier: u8,
+    is_safe_plain: &F,
+    token_map: &mut HashMap<String, RawCandidate>,
+) -> bool
+where
+    F: Fn(&str) -> bool,
+{
+    let starts: Vec<usize> = name_lower.char_indices().map(|(i, _)| i).collect();
+    let clen = starts.len();
+    if clen < min_l {
+        return false;
+    }
+    let mut first_safe_len: Option<usize> = None;
+    for len in min_l..=clen {
+        for i in 0..=(clen - len) {
+            let end_b = if i + len == clen {
+                name_lower.len()
+            } else {
+                starts[i + len]
+            };
+            let sub = &name_lower[starts[i]..end_b];
+            if sub.trim().is_empty() || !is_safe_plain(sub) {
+                continue;
+            }
+            if require_non_noisy
+                && (sub.starts_with(char::is_whitespace)
+                    || sub.ends_with(char::is_whitespace)
+                    || is_tooltip_noise(sub))
+            {
+                continue;
+            }
+            upsert_candidate(
+                token_map,
+                escape_poe_regex_literal(sub),
+                Some(sub.to_owned()),
+                tier,
+            );
+            if first_safe_len.is_none() {
+                first_safe_len = Some(len);
+            }
+        }
+        if let Some(base_l) = first_safe_len
+            && len >= (base_l + 1).min(max_extra_cap)
+        {
+            break;
+        }
+    }
+    first_safe_len.is_some()
+}
+
+/// Enumerates unambiguous discriminating tokens for each target name that match
+/// zero excluded names or base types, ranking readable word-aligned tokens
+/// (Tier 0-1) ahead of mid-word `>= 4`-char substrings (Tier 2) and last-resort
+/// 3-char or noisy fragments (Tier 3).
 fn collect_safe_candidates(
     target_lowers: &[String],
     excluded_lowers: &[String],
@@ -890,73 +1664,42 @@ fn collect_safe_candidates(
         }
     };
 
-    let mut token_map: HashMap<String, (Option<String>, bool)> = HashMap::new();
+    let mut token_map: HashMap<String, RawCandidate> = HashMap::new();
     for name_lower in target_lowers {
         if excluded_exact_names.contains(name_lower) {
             continue;
         }
-        let starts: Vec<usize> = name_lower.char_indices().map(|(i, _)| i).collect();
-        let clen = starts.len();
+        let clen = name_lower.chars().count();
         let min_l = MIN_SUBSTRING_LEN.min(clen).max(1);
 
-        let mut first_safe_len: Option<usize> = None;
-        let mut found_non_noisy = false;
+        let mut has_tier_0_to_2 =
+            collect_word_candidates(name_lower, clen, &is_safe_plain, &mut token_map);
 
-        for len in min_l..=clen {
-            let mut found_at_len = false;
-            let mut non_noisy_at_len = false;
-            for i in 0..=(clen - len) {
-                let end_b = if i + len == clen {
-                    name_lower.len()
-                } else {
-                    starts[i + len]
-                };
-                let sub = &name_lower[starts[i]..end_b];
-                if sub.trim().is_empty() || !is_safe_plain(sub) {
-                    continue;
-                }
-                let noisy = is_tooltip_noise(sub);
-                let escaped = escape_poe_regex_literal(sub);
-                token_map
-                    .entry(escaped)
-                    .or_insert_with(|| (Some(sub.to_owned()), noisy));
-                found_at_len = true;
-                if !noisy {
-                    non_noisy_at_len = true;
-                }
-            }
-            if found_at_len && first_safe_len.is_none() {
-                first_safe_len = Some(len);
-            }
-            if non_noisy_at_len {
-                found_non_noisy = true;
-            }
-            if let Some(base_l) = first_safe_len
-                && found_non_noisy
-                && len >= (base_l + 1).min(5)
-            {
-                break;
-            }
-        }
-
-        for word in name_lower.split_whitespace() {
-            if word.chars().count() >= min_l && is_safe_plain(word) {
-                let noisy = is_tooltip_noise(word);
-                let escaped = escape_poe_regex_literal(word);
-                token_map
-                    .entry(escaped)
-                    .or_insert_with(|| (Some(word.to_owned()), noisy));
-            }
-        }
-
-        if first_safe_len.is_none() {
+        if !has_tier_0_to_2 {
             let anchored = format!("^{}$", escape_poe_regex_literal(name_lower));
             if !excluded_lowers
                 .iter()
                 .any(|ex| regex_pattern_matches(&anchored, ex))
             {
-                token_map.entry(anchored).or_insert((None, false));
+                upsert_candidate(&mut token_map, anchored, None, 1);
+                has_tier_0_to_2 = true;
             }
+            if collect_substring_fallback(name_lower, 4, 6, true, 2, &is_safe_plain, &mut token_map)
+            {
+                has_tier_0_to_2 = true;
+            }
+        }
+
+        if !has_tier_0_to_2 {
+            collect_substring_fallback(
+                name_lower,
+                min_l,
+                5,
+                false,
+                3,
+                &is_safe_plain,
+                &mut token_map,
+            );
         }
     }
 
@@ -964,16 +1707,16 @@ fn collect_safe_candidates(
 }
 
 /// Maps each deduplicated candidate token to the sorted target indices it covers,
-/// its whitespace flag, and its character length for deterministic greedy packing.
+/// its quality tier, whitespace flag, and character length for deterministic packing.
 fn build_coverage_index(
-    token_map: HashMap<String, (Option<String>, bool)>,
+    token_map: HashMap<String, RawCandidate>,
     target_lowers: &[String],
 ) -> Vec<CandidateToken> {
     let mut candidates: Vec<CandidateToken> = Vec::with_capacity(token_map.len());
-    for (token, (plain_lower, noisy)) in token_map {
+    for (token, raw) in token_map {
         let mut covers = Vec::new();
         for (idx, t_lower) in target_lowers.iter().enumerate() {
-            let matched = match &plain_lower {
+            let matched = match &raw.plain_lower {
                 Some(plain) if !plain.contains('"') => t_lower.contains(plain.as_str()),
                 _ => regex_pattern_matches(&token, t_lower),
             };
@@ -988,7 +1731,7 @@ fn build_coverage_index(
         let char_len = token.chars().count();
         candidates.push(CandidateToken {
             token,
-            noisy,
+            tier: raw.tier,
             has_space,
             char_len,
             covers,
@@ -1047,8 +1790,8 @@ impl PackLengthTracker {
     }
 }
 
-/// Runs global greedy set-cover over all targets, preferring non-boilerplate
-/// tokens first and then maximizing newly covered items per added character.
+/// Runs global greedy set-cover over all targets, preferring higher-quality
+/// word-aligned tiers first and then maximizing newly covered items per added character.
 fn run_global_set_cover(
     targets: &[PackCandidate],
     candidates: &[CandidateToken],
@@ -1064,7 +1807,7 @@ fn run_global_set_cover(
     while covered_count < n {
         let mut best_idx: Option<usize> = None;
         let mut best_new_len = 0usize;
-        let mut best_score = (false, 0.0f64, false, 0.0f64);
+        let mut best_score = (u8::MAX, 0.0f64, false, 0.0f64);
 
         for (ci, cand) in candidates.iter().enumerate() {
             let mut newly_covered = 0usize;
@@ -1084,12 +1827,12 @@ fn run_global_set_cover(
             let added = next_len.saturating_sub(cur_len).max(1);
             #[allow(clippy::cast_precision_loss)]
             let density = newly_covered as f64 / added as f64;
-            let score = (!cand.noisy, density, !cand.has_space, newly_value);
+            let score = (cand.tier, density, !cand.has_space, newly_value);
 
             let better = best_idx.is_none_or(|bi| {
-                score
+                best_score
                     .0
-                    .cmp(&best_score.0)
+                    .cmp(&score.0)
                     .then_with(|| score.1.total_cmp(&best_score.1))
                     .then_with(|| score.2.cmp(&best_score.2))
                     .then_with(|| score.3.total_cmp(&best_score.3))
@@ -1155,7 +1898,7 @@ fn run_value_prioritized_pack(
         }
         let mut best_idx: Option<usize> = None;
         let mut best_new_len = 0usize;
-        let mut best_score = (false, 0.0f64, false, 0.0f64);
+        let mut best_score = (u8::MAX, 0.0f64, false, 0.0f64);
 
         for &ci in &by_target[u] {
             let cand = &candidates[ci];
@@ -1173,12 +1916,12 @@ fn run_value_prioritized_pack(
             let added = next_len.saturating_sub(cur_len).max(1);
             #[allow(clippy::cast_precision_loss)]
             let density = newly_covered as f64 / added as f64;
-            let score = (!cand.noisy, density, !cand.has_space, newly_value);
+            let score = (cand.tier, density, !cand.has_space, newly_value);
 
             let better = best_idx.is_none_or(|bi| {
-                score
+                best_score
                     .0
-                    .cmp(&best_score.0)
+                    .cmp(&score.0)
                     .then_with(|| score.1.total_cmp(&best_score.1))
                     .then_with(|| score.2.cmp(&best_score.2))
                     .then_with(|| score.3.total_cmp(&best_score.3))
@@ -1332,7 +2075,7 @@ fn push_map_neg_rule(
         overflow.push(RegexEntry {
             name: label,
             value: None,
-            token: String::new(),
+            token: tok,
             negated: true,
         });
     }
@@ -1355,7 +2098,7 @@ pub fn build_map_rolling_regex(
     let mut overflow: Vec<RegexEntry> = Vec::new();
 
     for preset in DangerModPreset::ALL {
-        if danger.is_enabled(preset) {
+        if preset.applies_to(game) && danger.is_enabled(preset) {
             push_map_neg_rule(
                 preset.label().to_owned(),
                 danger_preset_regex_token(preset, game).to_owned(),
@@ -1383,7 +2126,7 @@ pub fn build_map_rolling_regex(
             overflow.push(RegexEntry {
                 name: label,
                 value: None,
-                token: String::new(),
+                token: clause,
                 negated: false,
             });
         }
@@ -1687,7 +2430,77 @@ impl TabletModPreset {
             Self::BossDrops => "boss.*drop|by map b",
         }
     }
+
+    /// Returns any [`TabletExcludePreset`] variants that directly contradict
+    /// requiring this positive modifier.
+    #[must_use]
+    pub const fn conflicting_excludes(self) -> &'static [TabletExcludePreset] {
+        match self {
+            Self::Experience => &[TabletExcludePreset::Experience],
+            Self::AdditionalStrongbox => &[TabletExcludePreset::Strongbox],
+            Self::SlowerBreach => &[TabletExcludePreset::BreachSpeed],
+            _ => &[],
+        }
+    }
 }
+
+/// Logical UI display groups covering every [`TabletModPreset`] variant exactly once.
+pub const TABLET_MOD_GROUPS: &[(&str, &[TabletModPreset])] = &[
+    (
+        "Map Juice",
+        &[
+            TabletModPreset::ItemQuantity,
+            TabletModPreset::ItemRarity,
+            TabletModPreset::RareMonsters,
+            TabletModPreset::PackSize,
+            TabletModPreset::RareModifiers,
+            TabletModPreset::Experience,
+            TabletModPreset::WaystoneDrop,
+        ],
+    ),
+    (
+        "Extras",
+        &[
+            TabletModPreset::AdditionalShrine,
+            TabletModPreset::AdditionalStrongbox,
+            TabletModPreset::AdditionalEssence,
+            TabletModPreset::BossDrops,
+        ],
+    ),
+    (
+        "Breach",
+        &[
+            TabletModPreset::AdditionalBreach,
+            TabletModPreset::BreachSplinters,
+            TabletModPreset::BreachDensity,
+            TabletModPreset::SlowerBreach,
+        ],
+    ),
+    (
+        "Delirium",
+        &[
+            TabletModPreset::DeliriumSplinters,
+            TabletModPreset::DeliriumReward,
+            TabletModPreset::DeliriumFog,
+        ],
+    ),
+    (
+        "Ritual",
+        &[
+            TabletModPreset::RitualDeferral,
+            TabletModPreset::RitualReroll,
+            TabletModPreset::RitualTribute,
+        ],
+    ),
+    (
+        "Expedition",
+        &[
+            TabletModPreset::ExpeditionLogbooks,
+            TabletModPreset::ExpeditionArtifacts,
+            TabletModPreset::ExpeditionExplosive,
+        ],
+    ),
+];
 
 /// Curated PoE 2 Precursor Tablet negative exclusion presets (`!`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1760,6 +2573,18 @@ impl TabletExcludePreset {
             Self::Experience => "ience ga",
             Self::Strongbox => "strongbox",
             Self::BreachSpeed => "open and",
+        }
+    }
+
+    /// Returns any [`TabletModPreset`] variants that directly contradict
+    /// excluding this modifier.
+    #[must_use]
+    pub const fn conflicting_requires(self) -> &'static [TabletModPreset] {
+        match self {
+            Self::Experience => &[TabletModPreset::Experience],
+            Self::Strongbox => &[TabletModPreset::AdditionalStrongbox],
+            Self::BreachSpeed => &[TabletModPreset::SlowerBreach],
+            _ => &[],
         }
     }
 }
@@ -2004,7 +2829,54 @@ impl RelicModPreset {
             Self::Fountains => "fountains",
         }
     }
+
+    /// Returns any [`RelicExcludePreset`] variants that directly contradict
+    /// requiring this positive modifier.
+    #[must_use]
+    pub const fn conflicting_excludes(self) -> &'static [RelicExcludePreset] {
+        match self {
+            Self::TrapDamage => &[RelicExcludePreset::TrapDamage],
+            Self::Fountains => &[RelicExcludePreset::Fountains],
+            Self::SacredWater => &[RelicExcludePreset::SacredWater],
+            Self::Keys => &[RelicExcludePreset::KeyUpgrade],
+            _ => &[],
+        }
+    }
 }
+
+/// Logical UI display groups covering every [`RelicModPreset`] variant exactly once.
+pub const RELIC_MOD_GROUPS: &[(&str, &[RelicModPreset])] = &[
+    (
+        "Survival & Honour",
+        &[
+            RelicModPreset::HonourResistance,
+            RelicModPreset::MaximumHonour,
+            RelicModPreset::Defences,
+            RelicModPreset::HonourRestored,
+            RelicModPreset::TrapDamage,
+            RelicModPreset::AvoidAffliction,
+        ],
+    ),
+    (
+        "Boss & Rewards",
+        &[
+            RelicModPreset::BossesTakeDamage,
+            RelicModPreset::RelicQuantity,
+            RelicModPreset::MovementSpeed,
+            RelicModPreset::Keys,
+        ],
+    ),
+    (
+        "Merchant & Trial",
+        &[
+            RelicModPreset::MerchantChoices,
+            RelicModPreset::MerchantDiscount,
+            RelicModPreset::RoomsRevealed,
+            RelicModPreset::SacredWater,
+            RelicModPreset::Fountains,
+        ],
+    ),
+];
 
 /// Curated PoE 2 Sekhema Relic negative exclusion presets (`!`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -2077,6 +2949,19 @@ impl RelicExcludePreset {
             Self::Fountains => "fountains",
             Self::SacredWater => "ed sacred|with.*sacred",
             Self::KeyUpgrade => "upgrade a",
+        }
+    }
+
+    /// Returns any [`RelicModPreset`] variants that directly contradict
+    /// excluding this modifier.
+    #[must_use]
+    pub const fn conflicting_requires(self) -> &'static [RelicModPreset] {
+        match self {
+            Self::TrapDamage => &[RelicModPreset::TrapDamage],
+            Self::Fountains => &[RelicModPreset::Fountains],
+            Self::SacredWater => &[RelicModPreset::SacredWater],
+            Self::KeyUpgrade => &[RelicModPreset::Keys],
+            _ => &[],
         }
     }
 }
@@ -2356,7 +3241,12 @@ pub fn build_tablet_rolling_regex(filters: &TabletRollFilters) -> RegexBuildResu
     }
 
     for preset in TabletModPreset::ALL {
-        if filters.positive_presets.contains(&preset) {
+        if filters.positive_presets.contains(&preset)
+            && !preset
+                .conflicting_excludes()
+                .iter()
+                .any(|ex| filters.exclude_presets.contains(ex))
+        {
             let label = preset.label().to_owned();
             let token = preset.token().to_owned();
             match filters.match_mode {
@@ -2435,7 +3325,12 @@ pub fn build_relic_rolling_regex(filters: &RelicRollFilters) -> RegexBuildResult
     }
 
     for preset in RelicModPreset::ALL {
-        if filters.positive_presets.contains(&preset) {
+        if filters.positive_presets.contains(&preset)
+            && !preset
+                .conflicting_excludes()
+                .iter()
+                .any(|ex| filters.exclude_presets.contains(ex))
+        {
             let label = preset.label().to_owned();
             let token = preset.token().to_owned();
             match filters.match_mode {
@@ -3492,6 +4387,7 @@ mod tests {
         assert_eq!(built.regex.chars().count(), built.char_count);
         assert!(built.overflowed);
         assert_ne!(built.overflow.len(), 0);
+        assert!(built.overflow.iter().all(|e| !e.token.is_empty()));
         // Built-in presets and positive filters fit ahead of excess custom phrases.
         assert!(built.matched.iter().any(|m| m.name == "Ele Reflect"));
         assert!(
@@ -4040,5 +4936,760 @@ Incense Relic
         assert!(packed.overflow.iter().all(|e| !e.token.is_empty()));
         assert!(!matches_poe_search_regex(&packed.regex, corrupted_urn));
         assert!(!matches_poe_search_regex(&packed.regex, unique_relic));
+    }
+
+    #[test]
+    fn packer_prefers_clean_word_tokens_over_opaque_three_char_fragments() {
+        let included = vec![
+            PackCandidate {
+                name: "Astramentis".to_owned(),
+                base_type: Some("Onyx Amulet".to_owned()),
+                value: 300.0,
+            },
+            PackCandidate {
+                name: "The Apothecary".to_owned(),
+                base_type: None,
+                value: 9000.0,
+            },
+            PackCandidate {
+                name: "The Sephirot".to_owned(),
+                base_type: None,
+                value: 450.0,
+            },
+            PackCandidate {
+                name: "Mageblood".to_owned(),
+                base_type: Some("Heavy Belt".to_owned()),
+                value: 15000.0,
+            },
+            PackCandidate {
+                name: "Temporalis".to_owned(),
+                base_type: Some("Silk Robe".to_owned()),
+                value: 12000.0,
+            },
+            PackCandidate {
+                name: "Voices".to_owned(),
+                base_type: Some("Large Cluster Jewel".to_owned()),
+                value: 1200.0,
+            },
+            PackCandidate {
+                name: "Shavronne's Wrappings".to_owned(),
+                base_type: Some("Occultist's Vestment".to_owned()),
+                value: 250.0,
+            },
+        ];
+        let excluded = vec![
+            PackCandidate {
+                name: "Voice of the Storm".to_owned(),
+                base_type: Some("Lapis Amulet".to_owned()),
+                value: 2.0,
+            },
+            PackCandidate {
+                name: "Shavronne's Pace".to_owned(),
+                base_type: Some("Scholar Boots".to_owned()),
+                value: 1.0,
+            },
+            PackCandidate {
+                name: "The Scholar".to_owned(),
+                base_type: None,
+                value: 0.5,
+            },
+            PackCandidate {
+                name: "Wurm's Molt".to_owned(),
+                base_type: Some("Leather Belt".to_owned()),
+                value: 1.0,
+            },
+        ];
+
+        let res = pack_unambiguous_regex(&included, &excluded, MAX_SEARCH_REGEX_LEN);
+        assert!(!res.overflowed);
+        assert_eq!(res.matched.len(), included.len());
+
+        let forbidden_fragments = ["emp", "ces", "ebl", "s w"];
+        for entry in &res.matched {
+            assert!(
+                entry.token.chars().count() >= 5,
+                "expected readable >=5-char word token for `{}`, got `{}`",
+                entry.name,
+                entry.token
+            );
+            assert!(
+                !forbidden_fragments.contains(&entry.token.as_str()),
+                "unexpected noisy fragment `{}` for `{}`",
+                entry.token,
+                entry.name
+            );
+            assert!(
+                !entry.token.contains(' '),
+                "expected space-free word token for `{}`, got `{}`",
+                entry.name,
+                entry.token
+            );
+            assert!(matches_poe_search_regex(&res.regex, &entry.name));
+        }
+
+        for ex in &excluded {
+            let tooltip = ex
+                .base_type
+                .as_deref()
+                .map_or_else(|| ex.name.clone(), |bt| format!("{}\n{bt}", ex.name));
+            assert!(
+                !matches_poe_search_regex(&res.regex, &tooltip),
+                "excluded `{tooltip}` falsely matched `{}`",
+                res.regex
+            );
+        }
+    }
+
+    #[test]
+    fn packer_avoids_expanded_tooltip_noise_words() {
+        let included = vec![PackCandidate {
+            name: "Fire Astramentis Ring".to_owned(),
+            base_type: None,
+            value: 500.0,
+        }];
+        let excluded = vec![PackCandidate {
+            name: "Cold Sapphire".to_owned(),
+            base_type: None,
+            value: 1.0,
+        }];
+
+        let res = pack_unambiguous_regex(&included, &excluded, MAX_SEARCH_REGEX_LEN);
+        assert_eq!(res.matched.len(), 1);
+        let token = &res.matched[0].token;
+        assert_ne!(token, "fire");
+        assert_ne!(token, "ring");
+        assert!(
+            token.starts_with("astra"),
+            "expected non-noisy word token starting with `astra`, got `{token}`"
+        );
+        let generic_ring_tooltip =
+            "Item Class: Rings\nRarity: Rare\nDoom Band\nRuby Ring\n+30% to Fire Resistance";
+        assert!(!matches_poe_search_regex(&res.regex, generic_ring_tooltip));
+        assert!(matches_poe_search_regex(
+            &res.regex,
+            "Fire Astramentis Ring"
+        ));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn multi_category_value_regex_applies_pins_excludes_and_multi_chunk_packing() {
+        let index = PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![
+                mk_entry(
+                    "Mageblood",
+                    "UniqueAccessory",
+                    Some("Heavy Belt"),
+                    15000.0,
+                    Some(100.0),
+                ),
+                mk_entry(
+                    "Headhunter",
+                    "UniqueAccessory",
+                    Some("Leather Belt"),
+                    8000.0,
+                    Some(53.3),
+                ),
+                mk_entry(
+                    "Wurm's Molt",
+                    "UniqueAccessory",
+                    Some("Leather Belt"),
+                    1.0,
+                    Some(0.006),
+                ),
+                mk_entry("The Apothecary", "DivinationCard", None, 9000.0, Some(60.0)),
+                mk_entry("The Doctor", "DivinationCard", None, 1200.0, Some(8.0)),
+                mk_entry("The Scholar", "DivinationCard", None, 0.5, Some(0.003)),
+                mk_entry("Rain of Chaos", "DivinationCard", None, 0.2, Some(0.001)),
+                mk_entry("Horned Scarab of Bloodlines", "Scarab", None, 80.0, None),
+            ],
+        };
+
+        let categories = vec!["uniques".to_owned(), "divination_cards".to_owned()];
+        let mut pinned = HashSet::new();
+        pinned.insert("The Scholar".to_owned());
+        // Item in both pinned and excluded: excluded must take precedence.
+        pinned.insert("The Doctor".to_owned());
+        let mut excluded = HashSet::new();
+        excluded.insert("headhunter".to_owned());
+        excluded.insert("the doctor".to_owned());
+
+        let res = build_multi_category_value_regex(
+            &index,
+            &ValueRegexRequest {
+                category_ids: &categories,
+                min_threshold: 500.0,
+                unit: ThresholdUnit::Chaos,
+                pinned_names: &pinned,
+                excluded_names: &excluded,
+            },
+        );
+
+        assert!(!res.overflowed);
+        assert_eq!(res.chunks.len(), 1);
+        assert_eq!(res.total_included, 3);
+        assert_eq!(res.total_pinned, 1);
+        assert_eq!(res.total_manually_excluded, 2);
+        assert_eq!(res.total_below, 2);
+        assert_eq!(res.items.len(), 7);
+
+        let find_item = |name: &str| res.items.iter().find(|i| i.name == name).unwrap();
+        assert_eq!(find_item("Mageblood").status, ValueItemStatus::Included);
+        assert_eq!(find_item("Mageblood").chunk_index, Some(0));
+        assert!(find_item("Mageblood").token.is_some());
+        assert_eq!(
+            find_item("The Apothecary").status,
+            ValueItemStatus::Included
+        );
+        assert_eq!(find_item("The Scholar").status, ValueItemStatus::Pinned);
+        assert_eq!(find_item("The Scholar").chunk_index, Some(0));
+        assert_eq!(
+            find_item("Headhunter").status,
+            ValueItemStatus::ManuallyExcluded
+        );
+        assert_eq!(find_item("Headhunter").chunk_index, None);
+        assert_eq!(find_item("Headhunter").token, None);
+        assert_eq!(
+            find_item("The Doctor").status,
+            ValueItemStatus::ManuallyExcluded
+        );
+        assert_eq!(
+            find_item("Wurm's Molt").status,
+            ValueItemStatus::BelowThreshold
+        );
+        assert_eq!(
+            find_item("Rain of Chaos").status,
+            ValueItemStatus::BelowThreshold
+        );
+
+        let regex = &res.chunks[0].regex;
+        assert!(matches_poe_search_regex(regex, "Mageblood"));
+        assert!(matches_poe_search_regex(regex, "The Apothecary"));
+        assert!(matches_poe_search_regex(regex, "The Scholar"));
+        assert!(!matches_poe_search_regex(regex, "Headhunter"));
+        assert!(!matches_poe_search_regex(regex, "The Doctor"));
+        assert!(!matches_poe_search_regex(regex, "Wurm's Molt"));
+        assert!(!matches_poe_search_regex(regex, "Rain of Chaos"));
+
+        // Empty category list returns an empty result.
+        let empty = build_multi_category_value_regex(
+            &index,
+            &ValueRegexRequest {
+                category_ids: &[],
+                min_threshold: 10.0,
+                unit: ThresholdUnit::Chaos,
+                pinned_names: &HashSet::new(),
+                excluded_names: &HashSet::new(),
+            },
+        );
+        assert_eq!(empty, ValueRegexResult::empty());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn multi_category_packs_multiple_chunks_and_computes_smart_fit_thresholds() {
+        let mut entries = Vec::new();
+        for i in 0..85u32 {
+            let c1 = char::from(b'a' + ((i / 26) % 26) as u8);
+            let c2 = char::from(b'a' + (i % 26) as u8);
+            let tag = format!("{c1}{c2}{:02}", i % 100);
+            let price = f64::from(10 + i * 5);
+            entries.push(mk_entry(
+                &format!("Relic {tag}x"),
+                "UniqueJewel",
+                None,
+                price,
+                Some(price / 150.0),
+            ));
+            entries.push(mk_entry(
+                &format!("Relic {tag}y"),
+                "UniqueJewel",
+                None,
+                1.0,
+                Some(1.0 / 150.0),
+            ));
+            entries.push(mk_entry(
+                &format!("Other {c2}{:02}x", i % 100),
+                "UniqueJewel",
+                None,
+                1.0,
+                Some(1.0 / 150.0),
+            ));
+        }
+
+        let index = PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries,
+        };
+        let cats = vec!["uniques".to_owned()];
+        let empty = HashSet::new();
+
+        // At threshold 10c, all 85 valuable items are included -> requires multiple chunks.
+        let multi = build_multi_category_value_regex(
+            &index,
+            &ValueRegexRequest {
+                category_ids: &cats,
+                min_threshold: 10.0,
+                unit: ThresholdUnit::Chaos,
+                pinned_names: &empty,
+                excluded_names: &empty,
+            },
+        );
+        assert!(multi.overflowed);
+        assert!(multi.chunks.len() >= 2);
+        let mut total_matched = 0usize;
+        for (expected_idx, chunk) in multi.chunks.iter().enumerate() {
+            assert_eq!(chunk.index, expected_idx);
+            assert!(chunk.char_count <= MAX_SEARCH_REGEX_LEN);
+            assert_eq!(chunk.regex.chars().count(), chunk.char_count);
+            total_matched += chunk.matched.len();
+            for entry in &chunk.matched {
+                assert!(matches_poe_search_regex(&chunk.regex, &entry.name));
+            }
+        }
+        assert_eq!(total_matched, 85);
+        assert_eq!(multi.total_included, 85);
+        assert!(
+            multi
+                .items
+                .iter()
+                .filter(|item| item.status == ValueItemStatus::Included)
+                .all(|item| item.chunk_index.is_some() && item.token.is_some())
+        );
+
+        // Auto-fit threshold must fit cleanly in <= 1 chunk.
+        let fit = compute_fit_threshold(&index, &cats, ThresholdUnit::Chaos, &empty, &empty)
+            .expect("auto-fit threshold should exist");
+        assert!(fit > 10.0);
+        let fitted = build_multi_category_value_regex(
+            &index,
+            &ValueRegexRequest {
+                category_ids: &cats,
+                min_threshold: fit,
+                unit: ThresholdUnit::Chaos,
+                pinned_names: &empty,
+                excluded_names: &empty,
+            },
+        );
+        assert!(fitted.chunks.len() <= 1);
+        assert!(!fitted.overflowed);
+
+        // smart_default_threshold raises above base floor 10.0 when 10.0 overflows.
+        let smart_c = smart_default_threshold(&index, &cats, ThresholdUnit::Chaos);
+        assert!((smart_c - fit).abs() <= f64::EPSILON);
+
+        // When base floor already fits in 1 chunk, smart_default_threshold returns it directly.
+        let small_index = PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![
+                mk_entry("Mageblood", "UniqueAccessory", None, 15000.0, Some(100.0)),
+                mk_entry("Headhunter", "UniqueAccessory", None, 8000.0, Some(53.3)),
+            ],
+        };
+        assert_eq!(
+            smart_default_threshold(&small_index, &cats, ThresholdUnit::Chaos),
+            10.0
+        );
+        assert_eq!(
+            smart_default_threshold(&small_index, &cats, ThresholdUnit::Divine),
+            0.5
+        );
+
+        // When all items are below the first standard step (5.0), compute_fit_threshold
+        // uses exact item cutoffs rather than jumping to an empty threshold.
+        let cheap_index = PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: vec![
+                mk_entry("Deafening Essence of Greed", "Essence", None, 4.0, None),
+                mk_entry("Deafening Essence of Anger", "Essence", None, 2.5, None),
+                mk_entry("Deafening Essence of Hatred", "Essence", None, 1.5, None),
+            ],
+        };
+        let ess_cats = vec!["essences".to_owned()];
+        let cheap_fit = compute_fit_threshold(
+            &cheap_index,
+            &ess_cats,
+            ThresholdUnit::Chaos,
+            &empty,
+            &empty,
+        );
+        assert_eq!(cheap_fit, Some(1.5));
+    }
+
+    #[test]
+    fn multi_category_and_fit_threshold_handle_non_finite_negative_and_unfit_boundaries() {
+        let mut tied_entries = Vec::new();
+        let mut all_pinned = HashSet::new();
+        for i in 0..85u32 {
+            let c1 = char::from(b'a' + ((i / 26) % 26) as u8);
+            let c2 = char::from(b'a' + (i % 26) as u8);
+            let name = format!("Artifact {c1}{c2}{:02}x", i % 100);
+            all_pinned.insert(name.to_lowercase());
+            tied_entries.push(mk_entry(&name, "UniqueJewel", None, 250.0, Some(1.5)));
+            tied_entries.push(mk_entry(
+                &format!("Artifact {c1}{c2}{:02}y", i % 100),
+                "UniqueJewel",
+                None,
+                1.0,
+                Some(0.01),
+            ));
+        }
+
+        let index = PriceIndexResponse {
+            game: Game::Poe1,
+            league: "Mirage".to_owned(),
+            base_unit: "c".to_owned(),
+            divine_rate: Some(150.0),
+            exalted_rate: None,
+            exchange_updated_at: None,
+            ninja_updated_at: None,
+            entries: tied_entries,
+        };
+        let cats = vec!["uniques".to_owned()];
+        let empty = HashSet::new();
+
+        // NaN and +INFINITY min_threshold return empty cleanly.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let res = build_multi_category_value_regex(
+                &index,
+                &ValueRegexRequest {
+                    category_ids: &cats,
+                    min_threshold: bad,
+                    unit: ThresholdUnit::Chaos,
+                    pinned_names: &empty,
+                    excluded_names: &empty,
+                },
+            );
+            assert_eq!(res, ValueRegexResult::empty());
+        }
+
+        // Negative min_threshold clamps to 0.0 and includes every priced item.
+        let neg = build_multi_category_value_regex(
+            &index,
+            &ValueRegexRequest {
+                category_ids: &cats,
+                min_threshold: -25.0,
+                unit: ThresholdUnit::Chaos,
+                pinned_names: &empty,
+                excluded_names: &empty,
+            },
+        );
+        assert_eq!(neg.total_included, 170);
+        assert_eq!(neg.total_below, 0);
+
+        // Empty categories returns Some(0.0).
+        assert_eq!(
+            compute_fit_threshold(&index, &[], ThresholdUnit::Chaos, &empty, &empty),
+            Some(0.0)
+        );
+
+        // Tied max-value items exceeding 250 chars cannot fit in 1 chunk -> None.
+        assert_eq!(
+            compute_fit_threshold(&index, &cats, ThresholdUnit::Chaos, &empty, &empty),
+            None
+        );
+
+        // Pinned items alone exceeding 250 chars cannot fit in 1 chunk even when prices differ -> None.
+        let mut varied_entries = Vec::new();
+        for i in 0..85u32 {
+            let c1 = char::from(b'a' + ((i / 26) % 26) as u8);
+            let c2 = char::from(b'a' + (i % 26) as u8);
+            varied_entries.push(mk_entry(
+                &format!("Artifact {c1}{c2}{:02}x", i % 100),
+                "UniqueJewel",
+                None,
+                f64::from(10 + i * 10),
+                None,
+            ));
+            varied_entries.push(mk_entry(
+                &format!("Artifact {c1}{c2}{:02}y", i % 100),
+                "UniqueJewel",
+                None,
+                1.0,
+                None,
+            ));
+        }
+        let varied_index = PriceIndexResponse {
+            entries: varied_entries,
+            ..index
+        };
+        assert_eq!(
+            compute_fit_threshold(
+                &varied_index,
+                &cats,
+                ThresholdUnit::Chaos,
+                &all_pinned,
+                &empty
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn dump_tab_categories_selects_game_preferred_or_falls_back() {
+        let mk_cat = |id: &str| RegexCategory {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            item_count: 10,
+        };
+
+        let poe1_avail = vec![
+            mk_cat("beasts"),
+            mk_cat("essences"),
+            mk_cat("uniques"),
+            mk_cat("divination_cards"),
+            mk_cat("scarabs"),
+            mk_cat("gems"),
+        ];
+        assert_eq!(
+            dump_tab_categories(Game::Poe1, &poe1_avail),
+            vec!["uniques", "divination_cards", "scarabs", "essences"]
+        );
+
+        let poe2_avail = vec![
+            mk_cat("currency"),
+            mk_cat("omens"),
+            mk_cat("uniques"),
+            mk_cat("precursor_tablets"),
+            mk_cat("runes"),
+            mk_cat("soul_cores"),
+        ];
+        assert_eq!(
+            dump_tab_categories(Game::Poe2, &poe2_avail),
+            vec!["uniques", "precursor_tablets", "runes", "omens"]
+        );
+
+        let fallback_avail = vec![
+            mk_cat("beasts"),
+            mk_cat("fossils"),
+            mk_cat("gems"),
+            mk_cat("maps"),
+            mk_cat("oils"),
+        ];
+        assert_eq!(
+            dump_tab_categories(Game::Poe1, &fallback_avail),
+            vec!["beasts", "fossils", "gems", "maps"]
+        );
+    }
+
+    #[test]
+    fn map_rolling_filters_poe1_only_danger_presets_on_poe2() {
+        let cfg = DangerModConfig {
+            enabled_presets: vec![
+                DangerModPreset::ElementalReflect,
+                DangerModPreset::PhysicalReflect,
+                DangerModPreset::StealCharges,
+                DangerModPreset::LessRecovery,
+            ],
+            custom_phrases: Vec::new(),
+        };
+
+        let poe2 = build_map_rolling_regex(Game::Poe2, &cfg, MapRollFilters::default());
+        assert_eq!(poe2.matched.len(), 1);
+        assert_eq!(poe2.matched[0].name, DangerModPreset::LessRecovery.label());
+        assert!(!poe2.regex.contains("ref.*ele"));
+        assert!(!poe2.regex.contains("ref.*phy"));
+        assert!(!poe2.regex.contains("steal"));
+
+        let poe1 = build_map_rolling_regex(Game::Poe1, &cfg, MapRollFilters::default());
+        assert_eq!(poe1.matched.len(), 4);
+        assert!(poe1.regex.contains("ref.*ele"));
+        assert!(poe1.regex.contains("ref.*phy"));
+        assert!(poe1.regex.contains("steal"));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tablet_and_relic_mutual_exclusions_are_symmetric_and_non_contradictory() {
+        // Symmetry check for tablets.
+        for req in TabletModPreset::ALL {
+            for &ex in req.conflicting_excludes() {
+                assert!(
+                    ex.conflicting_requires().contains(&req),
+                    "tablet conflict asymmetric: {req:?} -> {ex:?}"
+                );
+            }
+        }
+        for ex in TabletExcludePreset::ALL {
+            for &req in ex.conflicting_requires() {
+                assert!(
+                    req.conflicting_excludes().contains(&ex),
+                    "tablet conflict asymmetric: {ex:?} -> {req:?}"
+                );
+            }
+        }
+
+        // Symmetry check for relics.
+        for req in RelicModPreset::ALL {
+            for &ex in req.conflicting_excludes() {
+                assert!(
+                    ex.conflicting_requires().contains(&req),
+                    "relic conflict asymmetric: {req:?} -> {ex:?}"
+                );
+            }
+        }
+        for ex in RelicExcludePreset::ALL {
+            for &req in ex.conflicting_requires() {
+                assert!(
+                    req.conflicting_excludes().contains(&ex),
+                    "relic conflict asymmetric: {ex:?} -> {req:?}"
+                );
+            }
+        }
+
+        // Defensive precedence: exclude wins over conflicting require on tablets.
+        let tablet_conflict = build_tablet_rolling_regex(&TabletRollFilters {
+            positive_presets: vec![
+                TabletModPreset::ItemQuantity,
+                TabletModPreset::Experience,
+                TabletModPreset::AdditionalStrongbox,
+                TabletModPreset::SlowerBreach,
+            ],
+            exclude_presets: vec![
+                TabletExcludePreset::Experience,
+                TabletExcludePreset::Strongbox,
+                TabletExcludePreset::BreachSpeed,
+            ],
+            ..TabletRollFilters::default()
+        });
+        assert!(
+            tablet_conflict
+                .matched
+                .iter()
+                .any(|e| !e.negated && e.name == TabletModPreset::ItemQuantity.label())
+        );
+        assert!(
+            !tablet_conflict
+                .matched
+                .iter()
+                .any(|e| !e.negated && e.name == TabletModPreset::Experience.label())
+        );
+        assert!(
+            !tablet_conflict
+                .matched
+                .iter()
+                .any(|e| !e.negated && e.name == TabletModPreset::AdditionalStrongbox.label())
+        );
+        assert!(
+            !tablet_conflict
+                .matched
+                .iter()
+                .any(|e| !e.negated && e.name == TabletModPreset::SlowerBreach.label())
+        );
+        let clean_tablet = "7% increased Quantity of Items found in your Maps";
+        assert!(matches_poe_search_regex(
+            &tablet_conflict.regex,
+            clean_tablet
+        ));
+
+        // Defensive precedence: exclude wins over conflicting require on relics.
+        let relic_conflict = build_relic_rolling_regex(&RelicRollFilters {
+            positive_presets: vec![
+                RelicModPreset::HonourResistance,
+                RelicModPreset::TrapDamage,
+                RelicModPreset::Fountains,
+                RelicModPreset::SacredWater,
+                RelicModPreset::Keys,
+            ],
+            exclude_presets: vec![
+                RelicExcludePreset::TrapDamage,
+                RelicExcludePreset::Fountains,
+                RelicExcludePreset::SacredWater,
+                RelicExcludePreset::KeyUpgrade,
+            ],
+            ..RelicRollFilters::default()
+        });
+        assert!(
+            relic_conflict
+                .matched
+                .iter()
+                .any(|e| !e.negated && e.name == RelicModPreset::HonourResistance.label())
+        );
+        for skipped in [
+            RelicModPreset::TrapDamage,
+            RelicModPreset::Fountains,
+            RelicModPreset::SacredWater,
+            RelicModPreset::Keys,
+        ] {
+            assert!(
+                !relic_conflict
+                    .matched
+                    .iter()
+                    .any(|e| !e.negated && e.name == skipped.label()),
+                "conflicting relic require {skipped:?} should have been skipped"
+            );
+        }
+        let clean_relic = "+38% to Honour Resistance";
+        assert!(matches_poe_search_regex(&relic_conflict.regex, clean_relic));
+    }
+
+    #[test]
+    fn tablet_and_relic_mod_groups_cover_every_preset_exactly_once() {
+        let mut seen_tablet: HashSet<TabletModPreset> = HashSet::new();
+        let mut tablet_total = 0usize;
+        for &(group_name, presets) in TABLET_MOD_GROUPS {
+            assert_ne!(group_name, "");
+            assert_ne!(presets, []);
+            for &preset in presets {
+                assert!(
+                    seen_tablet.insert(preset),
+                    "duplicate tablet preset {preset:?} in group {group_name}"
+                );
+                tablet_total += 1;
+            }
+        }
+        assert_eq!(tablet_total, TabletModPreset::ALL.len());
+        for preset in TabletModPreset::ALL {
+            assert!(
+                seen_tablet.contains(&preset),
+                "missing tablet preset {preset:?} from TABLET_MOD_GROUPS"
+            );
+        }
+
+        let mut seen_relic: HashSet<RelicModPreset> = HashSet::new();
+        let mut relic_total = 0usize;
+        for &(group_name, presets) in RELIC_MOD_GROUPS {
+            assert_ne!(group_name, "");
+            assert_ne!(presets, []);
+            for &preset in presets {
+                assert!(
+                    seen_relic.insert(preset),
+                    "duplicate relic preset {preset:?} in group {group_name}"
+                );
+                relic_total += 1;
+            }
+        }
+        assert_eq!(relic_total, RelicModPreset::ALL.len());
+        for preset in RelicModPreset::ALL {
+            assert!(
+                seen_relic.contains(&preset),
+                "missing relic preset {preset:?} from RELIC_MOD_GROUPS"
+            );
+        }
     }
 }
