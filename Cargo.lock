@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "avarum-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "avarum-desktop"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "active-win-pos-rs",
  "arboard",
