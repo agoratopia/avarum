@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/agoratopia/avarum/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* **core,desktop:** redesign Regex view and improve value regex packing ([#91](https://github.com/agoratopia/avarum/issues/91)) ([1c4f5a9](https://github.com/agoratopia/avarum/commit/1c4f5a985e43ec05fba2134c0df01175565ee2c0))
+* **core,desktop:** show unique item artwork in Boss Tracker and unidentified unique overlay ([#93](https://github.com/agoratopia/avarum/issues/93)) ([4f07f9b](https://github.com/agoratopia/avarum/commit/4f07f9befd11bfc7566f8b2b30759398be277969))
+* **desktop:** hide unauthenticated boss drop-rate controls and Runs column ([#90](https://github.com/agoratopia/avarum/issues/90)) ([cb76c82](https://github.com/agoratopia/avarum/commit/cb76c828cb1f79b3dcf891fe133efd270b1c8e48))
+* **desktop:** improve multi-hop path layout in Loops and Router ([#89](https://github.com/agoratopia/avarum/issues/89)) ([e298520](https://github.com/agoratopia/avarum/commit/e298520c2b55407e9ef9e224adee9e678f268f4f))
+
+
+### Bug Fixes
+
+* **core,desktop:** remove PoE 2 Waystone Instilling calculator ([#86](https://github.com/agoratopia/avarum/issues/86)) ([89a0388](https://github.com/agoratopia/avarum/commit/89a03888b400c5620c880bf810455989d82a904d))
+* **desktop:** drop alternate-league switch prompts from empty boards ([#87](https://github.com/agoratopia/avarum/issues/87)) ([cd8b67e](https://github.com/agoratopia/avarum/commit/cd8b67e42a4be19b86d5d76c5c7eaace1f263b75))
+
 ## [0.4.0](https://github.com/agoratopia/avarum/compare/v0.3.1...v0.4.0) (2026-12-28)
 
 
